@@ -22,7 +22,7 @@
   against their PTS. Tested with `beta-60s-video.mkv`: ring=null, frames
   advance normally.
 
-## Audio track switch (AC-3) — remaining
+## Audio track switch (AC-3) — validated
 
 - Hardening done (`4c4af74`…`ca84886`): no video preroll for audio-only
   switches, MP4 seek without waiting, clock freeze/offset, 4 s watchdog and
@@ -30,9 +30,9 @@
 - E2E coverage added (`23f9dd9`): `av-sync-2audio.mkv`, switch at 2 s;
   Chromium post-switch A/V offsets 38/72 ms. Firefox headless is video-only
   (no audio device).
-- Still to confirm in a long real-browser session: occasional
-  freeze/unfreeze cycles and the pause/buffering state after an AC-3 switch.
-  Tracked in issue #1 (Review).
+- Validated by the owner in a real Firefox session: Big Buck Bunny 4K plays
+  smoothly, audio track switching and seeking are fast and stay in sync.
+  Issue #1 closed.
 
 ### Ideas
 
@@ -61,8 +61,8 @@
   the OS exposes an HEVC decoder (verified on Linux/VA-API). The fallback is
   now explicit: a notice says `HEVC (WxH) is decoded in software (WASM)…`
   with a **How to fix** panel (Firefox + LibreWolf), and `[stats]` exposes
-  `vDec=wasm|webcodecs` (`3d89e87`, `0cd1515`). Tracked in issue #3
-  (Review).
+  `vDec=wasm|webcodecs` (`3d89e87`, `0cd1515`). Issue #3 closed after
+  real-browser validation; the default-enablement upstream is #10.
 - **Background window**: audio and the worker pipeline kept running, but the
   UI clock/progress were driven by rAF and appeared frozen. The UI is now
   refreshed from the 200 ms media-time interval too (throttled in background
@@ -80,8 +80,8 @@
 - `BROWSERS.md`: verified Firefox/LibreWolf preferences (HEVC WebCodecs,
   RFP/FPP and canvas), plus Safari/Chromium/Opera status.
 - Upstream trackers: #10 (Firefox HEVC default), #11 (RFP/FPP hide
-  WebCodecs), #12 (Safari/WebKit), #13 (Chromium/Opera), #15
-  (WebKitGTK/Epiphany SharedArrayBuffer), #16 (Ladybird), meta #14;
+  WebCodecs), #12 (Safari/WebKit), #13 (Chromium/Opera), #22
+  (WebKitGTK SharedArrayBuffer), #16 (Ladybird), meta #14;
   milestone `Browser compatibility`.
 - Browser smoke test 2026-12-10: Chromium 159, Opera 142, Vivaldi 8.3 and
   Angelfish (QtWebEngine 6.140) work with H.264/AV1 WebCodecs and HEVC via
