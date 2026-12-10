@@ -445,10 +445,12 @@ export function diagnose(input) {
     if (!f.audioDecoder) {
       return {
         severity: "warn",
-        title: "Safari: video works, audio uses the LibAV fallback",
+        title: "Safari 17.x: audio codecs are missing",
         summary:
-          "Safari 16.4 has VideoDecoder but AudioDecoder arrived later. Video should play; audio is decoded by LibAV.js in WASM (higher CPU).",
-        steps: [{ kind: "text", text: "Update to a newer Safari for native AudioDecoder; otherwise playback still works with the WASM audio fallback." }],
+          "Safari 17.3 has VideoDecoder but no AudioDecoder, and the current LibAV audio fallback only covers Phase 4 codecs: files with AAC/Opus audio fail to start. Video-only H.264 works (tested in BrowserStack). Update to Safari 18.7/26 for native AudioDecoder, or use a video-only file.",
+        steps: [
+          { kind: "text", text: "Update macOS/Safari. Safari 26.4 exposes AudioDecoder, AAC and HEVC WebCodecs; Safari 17.3 cannot play common AAC/Opus files with this player." },
+        ],
         links: [["WebKit/Safari tracker (issue #12)", "https://git.kytech.fr/Kylian/avera-wasm/issues/12"]],
       };
     }

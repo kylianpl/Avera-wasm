@@ -1244,7 +1244,19 @@ class MediaWorker {
       this.streams[this.audioStreamIndex].codecpar,
     );
     this.audioConfig = audioConfig;
-    if ((await AudioDecoder.isConfigSupported(audioConfig)).supported) {
+    // Safari < 18.7 and some builds have no AudioDecoder at all; do not let a
+    // ReferenceError abort media init — use the LibAV.js audio fallback.
+    let audioWebCodecsSupported = false;
+    if (typeof AudioDecoder !== "undefined") {
+      try {
+        audioWebCodecsSupported = (await AudioDecoder.isConfigSupported(audioConfig)).supported;
+      } catch (e) {
+        console.warn("[audio] AudioDecoder.isConfigSupported failed:", e?.message ?? e);
+      }
+    } else {
+      console.info("[audio] AudioDecoder unavailable → LibAV.js fallback");
+    }
+    if (audioWebCodecsSupported) {
       this.audioUseWebCodecs = true;
       this.WCAudioDecoder = new AudioDecoder({
         output: this.bufferAudioSamples.bind(this),

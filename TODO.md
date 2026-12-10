@@ -101,3 +101,9 @@
 - In-player troubleshooting page (`app/troubleshoot.html`) with pure
   detection logic (`app/troubleshoot-core.mjs`) and unit tests; E2E
   `troubleshoot` scenario.
+- BrowserStack (cloud, HTTPS tunnel): Edge/Chrome 158 Windows play H.264
+  ~64 fps, HEVC false -> WASM; Firefox 161 H.264 ~37 fps; Safari 17.3
+  video-only H.264 works but has no AudioDecoder and AAC/Opus fallback fails
+  (#21); Safari 26.4 exposes HEVC/AudioDecoder but cloud canvas capture was
+  black (needs local Mac). HTTP `bs-local.com` is not a secure context;
+  WebCodecs/SAB require HTTPS.

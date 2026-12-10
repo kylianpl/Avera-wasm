@@ -209,6 +209,7 @@ function renderDetected(raw) {
     fact("HEVC", f.hevc ? "supported" : "missing", f.hevc),
     fact("AV1", f.av1 ? "supported" : "missing", f.av1),
     fact("AudioDecoder", f.audioDecoder ? "available" : "missing", f.audioDecoder),
+    fact("AAC audio", raw.audioAac === true ? "supported" : raw.audioAac === false ? "missing" : String(raw.audioAac ?? "?")),
     fact("VideoFrame", f.videoFrame ? "available" : "missing", f.videoFrame),
     fact("SharedArrayBuffer", f.sab ? "available" : "missing", f.sab),
     fact("Cross-origin isolated", f.coi ? "yes" : "no", f.coi),

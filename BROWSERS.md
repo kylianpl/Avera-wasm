@@ -181,11 +181,40 @@ Package versions move; these were checked on 2026-12-10.
 
 - `VideoDecoder` since Safari 16.4; HEVC is supported through the Apple
   platform decoder on macOS/iOS.
-- `AudioDecoder` arrived later (Safari 18.7/26 era); the LibAV.js audio
-  fallback covers older versions.
+- `AudioDecoder` arrived later (Safari 18.7/26 era). Safari 17.3 has no
+  AudioDecoder and the current LibAV audio fallback only covers Phase 4
+  codecs: AAC/Opus files fail to start even though video-only H.264 works.
+  This is tracked in issue #21.
+- Safari 26.4 (Tahoe) reports VideoDecoder, AudioDecoder, AAC, HEVC and SAB;
+  BrowserStack decode counters advanced but the cloud canvas capture stayed
+  black, so visible-frame verification needs a local Mac.
 - `OffscreenCanvas` in workers and cross-origin-isolated `SharedArrayBuffer`
   are required for the same pipeline as Chromium/Firefox.
-- Not tested in this repository (no Apple hardware in CI); tracked upstream.
+
+## BrowserStack cloud (2026-12-10)
+
+BrowserStack Automate was used with an HTTPS tunnel (cloudflared) to the local
+player. The BrowserStack Local tunnel over plain HTTP is **not a secure
+context** (`bs-local.com`), so WebCodecs and SharedArrayBuffer are undefined;
+serving the same app over HTTPS fixes both. Sessions were sandboxless cloud
+VMs, no GPU/HEVC extension guaranteed.
+
+| Browser | VideoCodecs API | H.264 | HEVC | AudioDecoder | Observed playback |
+|---|---|---|---|---|---|
+| Safari 17.3 (Sonoma) | VideoDecoder | yes | no | **missing** | Video-only H.264 works (vOut 506, pixel 101). Files with AAC/Opus audio fail: SW fallback does not cover those codecs. |
+| Safari 26.4 (Tahoe) | VideoDecoder | yes | **yes** | yes (AAC yes) | Decode counters advance (H.264 vOut 68, HEVC vOut 19) but the canvas capture stayed black in the cloud VM; needs a local Mac confirmation (GPU/render path). |
+| Edge 158 (Windows 11) | VideoDecoder | yes | no | yes | H.264 ~64 fps; HEVC falls back to WASM (73 frames), works. |
+| Chrome 158 (Windows 11) | VideoDecoder | yes | no | yes | H.264 ~64 fps; HEVC WASM, works. |
+| Firefox 161 (Windows 11) | VideoDecoder | yes | no | yes | H.264 ~37 fps (cloud CPU); HEVC WASM ~26 fps. |
+
+Conclusions:
+- Stock Windows browsers in BrowserStack have no HEVC WebCodecs without the
+  Microsoft HEVC extension; H.264/AAC works.
+- Modern Safari 26 exposes HEVC WebCodecs and AudioDecoder; Safari 17.3 does
+  not, and the current LibAV audio fallback cannot decode AAC/Opus, so most
+  real files fail there even though video-only H.264 works.
+- BrowserStack is useful for API coverage (Safari/Edge/Chrome/Firefox), not
+  for GPU/HEVC performance or custom browsers (Opera/Vivaldi/forks/Ladybird).
 
 ## WebKitGTK / Epiphany (Linux)
 

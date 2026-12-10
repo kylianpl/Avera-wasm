@@ -199,6 +199,12 @@
         </style>
     </head>
     <body>
+        <script>
+            // Lightweight fatal-error collector (also used by cloud test runs).
+            window.__averaErrors = [];
+            addEventListener("error", (e) => window.__averaErrors.push(String(e.message || e.error || e)));
+            addEventListener("unhandledrejection", (e) => window.__averaErrors.push("unhandledrejection: " + String(e.reason?.message || e.reason)));
+        </script>
         <div style="position: relative">
             <canvas id="videoCanvas" width="400" height="300"></canvas>
             <div class="loader" id="buffering" style="display: block"></div>

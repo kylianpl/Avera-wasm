@@ -794,6 +794,18 @@ document.addEventListener("DOMContentLoaded", async function () {
       if (Math.abs(e.data.driftMs) > 500) {
         console.warn(`[av] sustained drift ${Math.round(e.data.driftMs)}ms (recovered by dropping frames)`);
       }
+    } else if (e.data.type === "error") {
+      const msg = String(e.data.message ?? "unknown error");
+      window.__averaErrors = window.__averaErrors || [];
+      window.__averaErrors.push("worker: " + msg);
+      console.error("[worker] fatal:", msg);
+      const notice = document.getElementById("codecNotice");
+      const text = document.getElementById("codecNoticeText");
+      if (notice && text) {
+        text.textContent = "Playback failed: " + msg;
+        notice.style.display = "flex";
+      }
+      document.getElementById("buffering").style.display = "none";
     } else if (e.data.type === "workerLagReport") {
       const fpsCounter = document.getElementById("fpsCounter");
       const frameTimeCounter = document.getElementById("frameTimeCounter");
