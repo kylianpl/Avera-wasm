@@ -119,11 +119,11 @@ function fedoraCodecStep(browser) {
   const isChromium = ["chromium", "chrome", "brave"].includes(browser);
   if (isChromium) {
     return {
-      title: "Fedora: Chromium is built without proprietary codecs",
-      text: "Fedora's chromium package is compiled without H.264/AAC; chromium-freeworld was retired in 2023 and installing full ffmpeg does NOT change WebCodecs. Use Google Chrome, Flathub Chromium (with the Codecs extension), or Firefox instead.",
+      title: "Fedora: Chromium codecs",
+      text: "Fedora 45 Chromium 158 reports H.264/AAC through WebCodecs and plays H.264 out of the box (system libopenh264). If H.264 is missing, update Chromium first; chromium-freeworld was retired in 2023. Google Chrome or Flathub Chromium are fallbacks. HEVC is not exposed by Chromium on Linux.",
       command: [
-        "# Fedora Chromium cannot be fixed with ffmpeg (compile-time codec flags).",
-        "# Use Google Chrome or Flathub Chromium:",
+        "sudo dnf upgrade chromium",
+        "# If H.264 is still missing, try Google Chrome or Flathub Chromium:",
         "flatpak install flathub org.chromium.Chromium",
         "flatpak install flathub org.chromium.Chromium.Codecs",
       ].join("\n"),
@@ -133,17 +133,17 @@ function fedoraCodecStep(browser) {
     "sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm",
     "sudo dnf install https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm",
     "sudo dnf swap ffmpeg-free ffmpeg --allowerasing",
-    "sudo dnf install openh264 gstreamer1-plugin-openh264 mozilla-openh264",
+    "sudo dnf install openh264 mozilla-openh264",
   ];
   if (["epiphany", "webkitgtk"].includes(browser)) {
-    cmds.push("sudo dnf install gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav gstreamer1-vaapi");
+    cmds.push("sudo dnf install gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav gstreamer1-plugin-openh264 gstreamer1-vaapi");
   }
   if (browser === "firefox" || browser === "esr") {
     cmds.push("# Then restart Firefox and check about:support → Codec Support");
   }
   return {
-    title: "Fedora: install the full codec stack (RPM Fusion)",
-    text: "Fedora ships ffmpeg-free without native H.264/HEVC decoders. OpenH264 may decode some H.264 files but is aimed at WebRTC, and WebCodecs reports no H.264 decoder until RPM Fusion's full ffmpeg is installed. Silverblue/Kinoite: use rpm-ostree install and reboot, or install libavcodec-freeworld.",
+    title: "Fedora: full codec stack (RPM Fusion)",
+    text: "Fedora 45 Firefox 162 already decodes H.264 out of the box via libopenh264. RPM Fusion's full ffmpeg adds native H.264/HEVC decoders (and GStreamer adds them for WebKitGTK), but it does NOT enable HEVC WebCodecs in Firefox/Chromium: that is gated by the browser/platform. Use the HEVC pref with a platform decoder for Firefox, or WebKitGTK with gst-libav. Silverblue/Kinoite: rpm-ostree install + reboot, or libavcodec-freeworld.",
     command: cmds.join("\n"),
   };
 }
@@ -351,7 +351,7 @@ export function diagnose(input) {
         severity: "warn",
         title: "H.264 decoder missing",
         summary:
-          "WebCodecs exists but reports no H.264 decoder. This is usually a codec packaging issue (especially Fedora) or a platform build without H.264.",
+          "WebCodecs exists but reports no H.264 decoder. This is usually a codec packaging issue (an older build or a platform build without H.264); Fedora 45 Firefox/Chromium already pass H.264.",
         steps: [addCodecStep()].filter(Boolean),
         links: [],
       };
@@ -395,7 +395,7 @@ export function diagnose(input) {
         severity: "warn",
         title: "Chromium: H.264/AAC codecs are missing",
         summary:
-          "Chromium builds often omit proprietary codecs, especially Fedora and some Linux packages. HEVC is also unavailable on Linux in Chromium/Opera/Vivaldi; the player uses the WASM fallback for HEVC.",
+          "Chromium builds can omit proprietary codecs depending on the distro/build. Fedora 45 Chromium 158 and Debian 13 Chromium 156 tested with H.264/AAC. HEVC is not exposed on Linux Chromium/Opera/Vivaldi; the player uses the WASM fallback.",
         steps: [addCodecStep()].filter(Boolean),
         links: [["Chromium/Opera tracker (issue #13)", "https://git.kytech.fr/Kylian/avera-wasm/issues/13"]],
       };

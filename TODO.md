@@ -93,8 +93,11 @@
   Floorp 12.21.5 and Zen 1.26b need `dom.media.webcodecs.h265.enabled`;
   LibreWolf 161 hides WebCodecs via RFP by default; ESR 153 works (pref for
   HEVC), ESR 128/115 lack WebCodecs. Debian stable/bookworm ship ESR 153;
-  Fedora needs RPM Fusion for Firefox codecs and Chromium cannot use
-  proprietary codecs (chromium-freeworld retired). Issues #18/#19.
+  Fedora 45 was tested in containers: Firefox 162 and Chromium 158
+  already decode H.264 out of the box (libopenh264); RPM Fusion does not
+  change H.264, and HEVC stays browser-gated even with the native HEVC
+  decoder. chromium-freeworld is retired, but Fedora Chromium 158 passes
+  H.264. Issues #18/#19.
 - In-player troubleshooting page (`app/troubleshoot.html`) with pure
   detection logic (`app/troubleshoot-core.mjs`) and unit tests; E2E
   `troubleshoot` scenario.

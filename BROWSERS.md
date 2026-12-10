@@ -135,17 +135,24 @@ Package versions move; these were checked on 2026-12-10.
 - **Ubuntu**: Firefox is a snap; H.264/AAC/HEVC software decode works, but
   hardware decode can report Unsupported in `about:support` because of the
   snap's Mesa/FFmpeg stack. Chromium snap ships codecs.
-- **Fedora 45**: Fedora's `ffmpeg-free` lacks native H.264/HEVC decoders.
-  `mozilla-openh264` may decode some H.264 files but is aimed at WebRTC;
-  WebCodecs reports no H.264 decoder until RPM Fusion's full `ffmpeg` is
-  installed. Firefox needs it for general H.264/AAC/HEVC. Fedora Chromium is compiled without
-  proprietary codecs and **`chromium-freeworld` was retired in 2023**;
-  installing ffmpeg does not fix it. Use Google Chrome, Flathub Chromium
-  (with the Codecs extension) or Firefox. WebKitGTK needs
-  `gstreamer1-plugin-libav`, `gstreamer1-plugins-bad-freeworld`,
-  `gstreamer1-plugins-ugly`, `gstreamer1-plugin-openh264`, `gstreamer1-vaapi`.
-  Silverblue/Kinoite: `rpm-ostree install` + reboot (or
-  `libavcodec-freeworld`).
+- **Fedora 45** (tested in containers, 2026-12-10):
+  - Firefox 162: H.264 WebCodecs and real 5 s playback at 60 fps **out of
+    the box** via the libopenh264 decoder in `ffmpeg-free`. Installing
+    RPM Fusion full `ffmpeg` did not change H.264 (already true); HEVC
+    stayed false.
+  - Chromium 158: H.264/AAC WebCodecs and real playback out of the box;
+    HEVC false. `chromium-freeworld` was retired in 2023, but the Fedora
+    Chromium package itself passed H.264 here; update it if H.264 is
+    missing, with Google Chrome/Flathub Chromium as fallbacks.
+  - HEVC is gated at the browser/platform layer even with RPM Fusion's
+    native HEVC decoder installed. Use the Firefox HEVC pref + a platform
+    decoder, WebKitGTK with `gst-libav`, or a browser/OS that exposes HEVC
+    WebCodecs.
+  - WebKitGTK needs `gstreamer1-plugin-libav`,
+    `gstreamer1-plugins-bad-freeworld`, `gstreamer1-plugins-ugly`,
+    `gstreamer1-plugin-openh264`, `gstreamer1-vaapi`.
+  - Silverblue/Kinoite: `rpm-ostree install` + reboot (or
+    `libavcodec-freeworld`).
 - **Arch**: `firefox` links the full system ffmpeg (H.264/HEVC); `chromium`
   includes proprietary codecs, HEVC only through a hardware decoder; WebKitGTK
   needs `gst-libav gst-plugins-good gst-plugins-bad gst-plugins-ugly`.
@@ -229,6 +236,10 @@ headless and headed through `ladybird-driver` (WebDriver):
 | LibreWolf 161.0.1 | Gecko 161 | no (RFP) | no | yes | blocked by default; exemption + pref |
 | Firefox ESR 153.9 | Gecko 153 | yes | pref-gated | yes | yes; pref enables HEVC |
 | Firefox ESR 128/115 | Gecko 128/115 | no | no | yes | update: no WebCodecs |
+| Fedora 45 Firefox 162 | Gecko 162 | yes | no | yes | H.264 out of the box; HEVC false even with RPM Fusion |
+| Fedora 45 Chromium 158 | Chromium 158 | yes | no | yes | H.264 out of the box; HEVC false |
+| Debian 13 Firefox ESR 153.9 | Gecko 153 | yes | no | yes | H.264 out of the box; HEVC pref |
+| Debian 13 Chromium 156 | Chromium 156 | yes | no | yes | H.264 out of the box; HEVC false |
 | WebKitGTK 2.54.4 / MiniBrowser | WebKit | yes | yes | only with `JSC_useSharedArrayBuffer=true` | yes with that option; HEVC WebCodecs |
 | Epiphany 51.3 | WebKitGTK 2.54.4 | same | same | same | automation crashed; same engine |
 | Ladybird 2026.50.1 | Ladybird | no | no | yes | no video |

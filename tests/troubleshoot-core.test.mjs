@@ -122,7 +122,7 @@ test("Fedora codec guidance includes RPM Fusion and the Chromium caveat", () => 
   assert.ok(ff.steps.some((s) => s.kind === "command" && s.value.includes("ffmpeg-free ffmpeg")));
 
   const cr = run("chromium", { h264: false }, { version: "159", distro: "fedora" });
-  assert.ok(cr.steps.some((s) => s.kind === "command" && /Flathub|Google Chrome/i.test(s.value)));
+  assert.ok(cr.steps.some((s) => s.kind === "command" && /dnf upgrade chromium|Flathub|Google Chrome/i.test(s.value)));
   assert.ok(cr.steps.some((s) => s.text && /chromium-freeworld was retired/i.test(s.text)));
 
 });
