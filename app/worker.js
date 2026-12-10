@@ -59,6 +59,8 @@ class MediaWorker {
 
     this.audioUseWebCodecs = false;
     this.videoUseWebCodecs = false;
+    this._sabAvailable = true;
+    this.audioDisabled = false;
     this.audioConfig = null;
     this.videoConfig = null;
     this.WCAudioDecoder = null;
@@ -316,6 +318,7 @@ class MediaWorker {
   async init(data) {
     if (data && data.wasm !== undefined) this._wantWasm = !!data.wasm;
     if (data && data.forceSW !== undefined) this._forceSW = !!data.forceSW;
+    if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
     if (data && data.demuxPort) this.demuxPort = data.demuxPort;
     if (data && data.renderPort) {
       this.renderPort = data.renderPort;
@@ -341,6 +344,7 @@ class MediaWorker {
       this.libav = null; // force la réinit (change de backend parse)
     }
     if (data && data.forceSW !== undefined) this._forceSW = !!data.forceSW;
+    if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
     this.cancelRenderLoop();
     this.isPlaying = false;
     self.postMessage({ type: "videoStatus", isPlaying: false });
@@ -453,6 +457,17 @@ class MediaWorker {
         }
       }
 
+      if (!this._sabAvailable && this.audioStreamIndex !== -1) {
+        console.warn("[audio] SharedArrayBuffer unavailable → video-only mode (audio disabled)");
+        this.audioStreamIndex = -1;
+        this.audioDisabled = true;
+        for (const a of this.availableStreams.audio) a.selected = false;
+        self.postMessage({
+          type: "audioUnavailable",
+          message: "SharedArrayBuffer unavailable; audio disabled",
+        });
+      }
+
       // Notify main thread that initialization is complete
       const duration =
         (await this.libav.AVFormatContext_duration(this.formatContext)) /
@@ -475,6 +490,7 @@ class MediaWorker {
         availableStreams: this.availableStreams,
         duration: duration,
         mediaInfo,
+        audioDisabled: !!this.audioDisabled,
       });
       // Diagnostic : source + débit (lisible sans inspecter les workers).
       try {
@@ -504,9 +520,22 @@ class MediaWorker {
       console.log("Chapters:\n", chapters);
 
       // Audio
-      if (this.audioStreamIndex != -1) {
-        // Setup audio buffer
-        await this.setupAudioDecoder();
+      if (this.audioStreamIndex != -1 && !this.audioDisabled) {
+        // Setup audio buffer. A codec/build without a decoder must not abort
+        // the whole media (Safari 17 has no AudioDecoder; AAC/Opus SW fallback
+        // is not migrated yet): continue in video-only mode with a notice.
+        try {
+          await this.setupAudioDecoder();
+        } catch (audioError) {
+          console.warn("[audio] setup failed → video-only mode:", audioError);
+          this.audioDisabled = true;
+          this.audioStreamIndex = -1;
+          for (const a of this.availableStreams.audio) a.selected = false;
+          self.postMessage({
+            type: "audioUnavailable",
+            message: String(audioError?.message ?? audioError),
+          });
+        }
       }
       // Video
       if (this.videoStreamIndex != -1) {
@@ -862,6 +891,13 @@ class MediaWorker {
   }
 
   async changeStream(streamType, streamIndex) {
+    if (streamType === "audio" && (this.audioDisabled || !this._sabAvailable)) {
+      self.postMessage({
+        type: "audioUnavailable",
+        message: this._sabAvailable ? "audio decoder unavailable" : "SharedArrayBuffer unavailable",
+      });
+      return;
+    }
     const tSwitch = performance.now();
     console.log(`Changing ${streamType} stream to index ${streamIndex}`);
     const serial = ++this.seekSerial;
@@ -1224,6 +1260,7 @@ class MediaWorker {
   }
 
   async setupAudioDecoder() {
+    if (!this._sabAvailable) throw new Error("SharedArrayBuffer unavailable");
     // Try to setup WebCodecs AudioDecoder, fallback to libav if not supported
     this.audioUseWebCodecs = false;
     var codecpar = await this.libav.ff_copyout_codecpar(
@@ -1408,6 +1445,11 @@ class MediaWorker {
       console.warn(
         `[video] ${videoConfig.codec} not supported by WebCodecs → WASM software decoder (slow)`,
       );
+      if (typeof VideoFrame === "undefined") {
+        throw new Error(
+          "WebCodecs VideoFrame is unavailable; the software video fallback cannot render frames in this browser",
+        );
+      }
       await this.setupFallbackVideoDecoder();
       this.announceVideoDecoder("wasm", videoConfig, vs);
     }

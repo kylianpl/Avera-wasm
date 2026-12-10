@@ -137,10 +137,10 @@ test("Windows HEVC guidance distinguishes Chrome (D3D11VA) from Edge/Firefox (MF
   assert.ok(ff.steps.some((s) => /Media Foundation|HEVC Video Extensions/i.test(s.text || "")));
 });
 
-test("WebKitGTK without SAB gets the JSC workaround", () => {
+test("WebKitGTK without SAB degrades to video-only with the JSC workaround", () => {
   const r = run("webkitgtk", { sab: false }, { version: "2.54" });
-  assert.equal(r.severity, "blocked");
-  assert.match(r.title, /SharedArrayBuffer/i);
+  assert.equal(r.severity, "warn");
+  assert.match(r.title, /video-only/i);
   assert.ok(r.steps.some((s) => s.kind === "command" && s.value.includes("JSC_useSharedArrayBuffer=true")));
 });
 
@@ -152,7 +152,7 @@ test("WebKitGTK with SAB and codecs is OK", () => {
 test("Safari thresholds and AudioDecoder fallback", () => {
   const old = run("safari", {}, { version: "16.3", distro: "macos" });
   assert.equal(old.severity, "blocked");
-  const audio = run("safari", { audioDecoder: false, hevc: true }, { version: "18.0", distro: "macos" });
+  const audio = run("safari", { audioDecoder: false, hevc: true }, { version: "17.3", distro: "macos" });
   assert.equal(audio.severity, "warn");
   assert.match(audio.title, /audio/i);
   const ok = run("safari", { hevc: true }, { version: "18.0", distro: "macos" });

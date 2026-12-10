@@ -103,7 +103,11 @@
   `troubleshoot` scenario.
 - BrowserStack (cloud, HTTPS tunnel): Edge/Chrome 158 Windows play H.264
   ~64 fps, HEVC false -> WASM; Firefox 161 H.264 ~37 fps; Safari 17.3
-  video-only H.264 works but has no AudioDecoder and AAC/Opus fallback fails
-  (#21); Safari 26.4 exposes HEVC/AudioDecoder but cloud canvas capture was
+  video-only H.264 works; after the graceful-audio fix, Opus files also play
+  video-only with a notice (vOut 756, pixel 100). Audio needs Safari 18.7/26
+  (#21). Safari 26.4 exposes HEVC/AudioDecoder but cloud canvas capture was
   black (needs local Mac). HTTP `bs-local.com` is not a secure context;
   WebCodecs/SAB require HTTPS.
+- Degraded modes: WebKitGTK without SAB now plays video-only with an audio
+  notice; Ladybird without VideoFrame fails fast with a clear message and
+  disables Play (#15/#17).

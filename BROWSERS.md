@@ -197,8 +197,9 @@ Package versions move; these were checked on 2026-12-10.
   platform decoder on macOS/iOS.
 - `AudioDecoder` arrived later (Safari 18.7/26 era). Safari 17.3 has no
   AudioDecoder and the current LibAV audio fallback only covers Phase 4
-  codecs: AAC/Opus files fail to start even though video-only H.264 works.
-  This is tracked in issue #21.
+  codecs. The player now catches this, disables audio and plays video with a
+  clear notice (Opus file: vOut 756, pixel 100, 54 fps); audio still needs
+  Safari 18.7/26. Tracked in issue #21.
 - Safari 26.4 (Tahoe) reports VideoDecoder, AudioDecoder, AAC, HEVC and SAB;
   BrowserStack decode counters advanced but the cloud canvas capture stayed
   black, so visible-frame verification needs a local Mac.
@@ -215,7 +216,7 @@ VMs, no GPU/HEVC extension guaranteed.
 
 | Browser | VideoCodecs API | H.264 | HEVC | AudioDecoder | Observed playback |
 |---|---|---|---|---|---|
-| Safari 17.3 (Sonoma) | VideoDecoder | yes | no | **missing** | Video-only H.264 works (vOut 506, pixel 101). Files with AAC/Opus audio fail: SW fallback does not cover those codecs. |
+| Safari 17.3 (Sonoma) | VideoDecoder | yes | no | **missing** | H.264 video-only works (vOut 506, pixel 101). After the graceful-audio fix, a file with Opus audio plays **video-only** (vOut 756, pixel 100, 54 fps) with an "Audio unavailable" notice; audio still needs Safari 18.7/26. |
 | Safari 26.4 (Tahoe) | VideoDecoder | yes | **yes** | yes (AAC yes) | Decode counters advance (H.264 vOut 68, HEVC vOut 19) but the canvas capture stayed black in the cloud VM; needs a local Mac confirmation (GPU/render path). |
 | Edge 158 (Windows 11) | VideoDecoder | yes | no | yes | H.264 ~64 fps; HEVC falls back to WASM (73 frames), works. |
 | Chrome 158 (Windows 11) | VideoDecoder | yes | no | yes | H.264 ~64 fps; HEVC WASM, works. |
@@ -225,8 +226,8 @@ Conclusions:
 - Stock Windows browsers in BrowserStack have no HEVC WebCodecs without the
   Microsoft HEVC extension; H.264/AAC works.
 - Modern Safari 26 exposes HEVC WebCodecs and AudioDecoder; Safari 17.3 does
-  not, and the current LibAV audio fallback cannot decode AAC/Opus, so most
-  real files fail there even though video-only H.264 works.
+  not. The player now degrades Safari 17.x to video-only with a clear notice;
+  audio requires Safari 18.7/26 (issue #21).
 - BrowserStack is useful for API coverage (Safari/Edge/Chrome/Firefox), not
   for GPU/HEVC performance or custom browsers (Opera/Vivaldi/forks/Ladybird).
 
@@ -240,9 +241,11 @@ Tested with WebKitGTK 2.54.4 (MiniBrowser) on 2026-12-10:
   WebCodecs (`vDec=webcodecs`, frames displayed) — HEVC is smoother than the
   WASM fallback.
 - **Without `JSC_useSharedArrayBuffer=true`, `SharedArrayBuffer` is
-  `undefined`** even though `crossOriginIsolated` is true. The player
-  allocates a SAB at module load, so it never initializes. This is a
-  WebKitGTK/JSC default, not a COOP/COEP problem.
+  `undefined`** even though `crossOriginIsolated` is true. This is a
+  WebKitGTK/JSC default, not a COOP/COEP problem. The player now detects it,
+  disables audio, and plays video only with an "Audio unavailable" notice
+  (tested: vOut 117, 108 posted frames, H.264 WebCodecs); audio still needs
+  the JSC workaround.
 - Epiphany 51.3 (same engine) was installed, but its automation mode crashed
   here with `ephy_embed_container_get_active_child` assertion failures under
   both Wayland and Xvfb (portal/D-Bus warnings). MiniBrowser is the

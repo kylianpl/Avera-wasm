@@ -273,14 +273,14 @@ export function diagnose(input) {
   if (browser === "epiphany" || browser === "webkitgtk") {
     if (!f.sab) {
       return {
-        severity: "blocked",
-        title: "WebKitGTK disables SharedArrayBuffer by default",
+        severity: "warn",
+        title: "WebKitGTK: video-only without SharedArrayBuffer",
         summary:
-          "WebKitGTK 2.54 exposes WebCodecs (H.264/HEVC/AV1 after gst-libav), but SharedArrayBuffer is undefined even when crossOriginIsolated is true. The player allocates a SAB at load, so it never starts.",
+          "SharedArrayBuffer is undefined even when crossOriginIsolated is true. The player now detects this, disables audio, and plays video only; for audio, launch WebKitGTK with JSC_useSharedArrayBuffer=true (test workaround) or wait for the upstream fix.",
         steps: [
           {
             kind: "text",
-            text: "For testing only, launch the browser with JSC_useSharedArrayBuffer=true. A normal desktop launch does not have this setting; see the upstream issue.",
+            text: "Video-only mode is expected. For audio, this is a testing workaround only:",
           },
           {
             kind: "command",
@@ -469,13 +469,13 @@ export function diagnose(input) {
     if (!f.audioDecoder) {
       return {
         severity: "warn",
-        title: "Safari 17.x: audio codecs are missing",
+        title: "Safari 17.x: video-only with AAC/Opus audio",
         summary:
-          "Safari 17.3 has VideoDecoder but no AudioDecoder, and the current LibAV audio fallback only covers Phase 4 codecs: files with AAC/Opus audio fail to start. Video-only H.264 works (tested in BrowserStack). Update to Safari 18.7/26 for native AudioDecoder, or use a video-only file.",
+          "Safari 17.3 has VideoDecoder but no AudioDecoder, and the LibAV fallback does not cover AAC/Opus yet. The player now continues in video-only mode with a notice instead of aborting; update to Safari 18.7/26 for audio.",
         steps: [
-          { kind: "text", text: "Update macOS/Safari. Safari 26.4 exposes AudioDecoder, AAC and HEVC WebCodecs; Safari 17.3 cannot play common AAC/Opus files with this player." },
+          { kind: "text", text: "Video-only playback is expected on Safari 17.x. Update macOS/Safari for native AudioDecoder; Safari 26.4 exposes AudioDecoder, AAC and HEVC WebCodecs." },
         ],
-        links: [["WebKit/Safari tracker (issue #12)", "https://git.kytech.fr/Kylian/avera-wasm/issues/12"]],
+        links: [["Safari audio tracker (issue #21)", "https://git.kytech.fr/Kylian/avera-wasm/issues/21"]],
       };
     }
     if (!f.hevc) {

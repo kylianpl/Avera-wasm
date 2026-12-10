@@ -18,6 +18,7 @@ Voir aussi la matrice conteneur/codec/audio/sous-titres et les résultats distan
 | `subs` | `mkv-sub-srt-ass.mkv` | pistes listées, cue SRT/ASS affichée après seek |
 | `sw` | `hevc-sample.mkv` | décodage logiciel libde265, image visible et contrastée, notice « HEVC software » affichée/fermable, `vDec=wasm` |
 | `troubleshoot` | `app/troubleshoot.html` | détection navigateur/distro, verdicts (Ladybird bloqué, vieux Chromium, préf HEVC Firefox), guide Fedora/RPM Fusion, liens upstream |
+| `nosab` | `media/beta-60s-video.mkv` | SharedArrayBuffer absent → audio désactivé, notice, sélecteur audio désactivé, vidéo toujours décodée |
 
 ## Comment ça marche
 

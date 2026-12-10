@@ -413,6 +413,41 @@ async function scenarioSwitch(browser, name) {
   return { selected, flashes, audio: hasAudio ? { onsets: audio?.onsets ?? [] } : null, advanced };
 }
 
+async function scenarioNoSab(browser, name) {
+  console.log(`\n== [${name}] absence de SharedArrayBuffer → video seul`);
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await page.addInitScript(() => {
+    try {
+      Object.defineProperty(window, "SharedArrayBuffer", { value: undefined, configurable: true });
+    } catch {}
+  });
+  await openPlayer(page, MEDIA("beta-60s-video.mkv"), "&capture=1");
+  await play(page);
+  await page.waitForTimeout(2500);
+  const r = await page.evaluate(async () => {
+    const stats = await window.__averaDebug.stats();
+    const n = document.getElementById("audioNotice");
+    const sel = document.getElementById("audioStream");
+    return {
+      notice: n ? getComputedStyle(n).display : null,
+      text: document.getElementById("audioNoticeText")?.textContent ?? "",
+      selDisabled: sel?.disabled ?? null,
+      time: document.getElementById("currentTime")?.textContent,
+      vOut: stats?.vOut ?? 0,
+    };
+  });
+  check("SAB absent: notice audio affichée", r.notice === "flex", r.notice);
+  check("SAB absent: sélecteur audio désactivé", r.selDisabled === true, String(r.selDisabled));
+  check("SAB absent: vidéo toujours décodée", r.vOut > 0, `${r.vOut} frames, t=${r.time}`);
+  check("SAB absent: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return r;
+}
+
 async function scenarioTroubleshoot(browser, name) {
   console.log(`\n== [${name}] page de dépannage navigateur`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 720 } });
@@ -662,6 +697,7 @@ for (const name of BROWSERS) {
     if (SCENARIO === "all" || SCENARIO === "sync") entry.sync = await scenarioSync(browser, name);
     if (SCENARIO === "all" || SCENARIO === "switch") entry.switch = await scenarioSwitch(browser, name);
     if (SCENARIO === "all" || SCENARIO === "troubleshoot") entry.troubleshoot = await scenarioTroubleshoot(browser, name);
+    if (SCENARIO === "all" || SCENARIO === "nosab") entry.nosab = await scenarioNoSab(browser, name);
     if (SCENARIO === "all" || SCENARIO === "playback") entry.playback = await scenarioPlayback(browser, name);
     if (SCENARIO === "all" || SCENARIO === "hdr") entry.hdr = await scenarioHdr(browser, name);
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);

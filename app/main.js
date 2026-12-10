@@ -5,9 +5,10 @@ var audioWorkletScript;
 var totalTime = 0;
 var lastOffsetMediaTime = 0;
 var audioStreamActivated = false;
-var audioGenerationBuffer = new SharedArrayBuffer(4);
-var audioGenerationFlag = new Int32Array(audioGenerationBuffer);
-Atomics.store(audioGenerationFlag, 0, 0);
+var HAS_SAB = typeof SharedArrayBuffer !== "undefined";
+var audioGenerationBuffer = HAS_SAB ? new SharedArrayBuffer(4) : null;
+var audioGenerationFlag = HAS_SAB ? new Int32Array(audioGenerationBuffer) : null;
+if (HAS_SAB) Atomics.store(audioGenerationFlag, 0, 0);
 
 document.getElementById("playStopButton").disabled = true;
 
@@ -54,6 +55,10 @@ function settleAudio(promise, ms = 400) {
 }
 
 async function initializeAudio(channelCount, sampleRate, sharedArrayBuffer) {
+  if (!HAS_SAB || !audioGenerationFlag) {
+    console.warn("[audio] SharedArrayBuffer unavailable — audio disabled");
+    return null;
+  }
   if (audioContext && audioContext.sampleRate !== sampleRate) {
     console.warn(
       `initializeAudio: rate mismatch (ctx=${audioContext.sampleRate} vs stream=${sampleRate}), recreating`,
@@ -427,6 +432,9 @@ document.addEventListener("DOMContentLoaded", async function () {
   document.getElementById("codecNoticeClose")?.addEventListener("click", () => {
     document.getElementById("codecNotice").style.display = "none";
   });
+  document.getElementById("audioNoticeClose")?.addEventListener("click", () => {
+    document.getElementById("audioNotice").style.display = "none";
+  });
   const codecFixDialog = document.getElementById("codecFixDialog");
   document.getElementById("codecFixButton")?.addEventListener("click", () => {
     codecFixDialog?.showModal();
@@ -624,6 +632,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       video: document.getElementById("video").value || null,
       wasm: wantWasm,
       forceSW,
+      sabAvailable: HAS_SAB,
       renderPort: avChannel.port1,
       demuxPort: demuxChannel.port1,
     },
@@ -731,13 +740,31 @@ document.addEventListener("DOMContentLoaded", async function () {
       audioStream.onchange = (event) => {
         changeStream("audio", event.target.value);
       };
-      e.data.availableStreams.audio.forEach((stream) => {
-        var option = document.createElement("option");
-        option.value = stream.index;
-        option.text = `Audio Stream ${stream.index} - ${stream.codec} - ${stream.channelCount}ch ${stream.sampleRate}Hz`;
-        option.selected = stream.selected;
-        audioStream.appendChild(option);
-      });
+      if (e.data.audioDisabled || !HAS_SAB) {
+        audioStream.disabled = true;
+        const opt = document.createElement("option");
+        opt.value = -1;
+        opt.text = "Audio disabled (audio unavailable)";
+        opt.selected = true;
+        audioStream.appendChild(opt);
+        const audioNotice = document.getElementById("audioNotice");
+        const audioText = document.getElementById("audioNoticeText");
+        if (audioNotice && audioText) {
+          audioText.textContent = HAS_SAB
+            ? "Audio unavailable — video only (codec/decoder unsupported in this browser)."
+            : "Audio unavailable — video only: SharedArrayBuffer is not available in this browser.";
+          audioNotice.style.display = "flex";
+        }
+      } else {
+        audioStream.disabled = false;
+        e.data.availableStreams.audio.forEach((stream) => {
+          var option = document.createElement("option");
+          option.value = stream.index;
+          option.text = `Audio Stream ${stream.index} - ${stream.codec} - ${stream.channelCount}ch ${stream.sampleRate}Hz`;
+          option.selected = stream.selected;
+          audioStream.appendChild(option);
+        });
+      }
       var subtitleStream = document.getElementById("subtitleStream");
       subtitleStream.innerHTML = "";
       subtitleStream.onchange = (event) => {
@@ -794,6 +821,18 @@ document.addEventListener("DOMContentLoaded", async function () {
       if (Math.abs(e.data.driftMs) > 500) {
         console.warn(`[av] sustained drift ${Math.round(e.data.driftMs)}ms (recovered by dropping frames)`);
       }
+    } else if (e.data.type === "audioUnavailable") {
+      const notice = document.getElementById("audioNotice");
+      const text = document.getElementById("audioNoticeText");
+      if (notice && text) {
+        text.textContent = "Audio unavailable — video only: " + String(e.data.message ?? "audio decoder unavailable");
+        notice.style.display = "flex";
+      }
+      const audioStream = document.getElementById("audioStream");
+      if (audioStream) {
+        audioStream.disabled = true;
+        audioStream.innerHTML = '<option value="-1" selected>Audio disabled (audio unavailable)</option>';
+      }
     } else if (e.data.type === "error") {
       const msg = String(e.data.message ?? "unknown error");
       window.__averaErrors = window.__averaErrors || [];
@@ -806,6 +845,8 @@ document.addEventListener("DOMContentLoaded", async function () {
         notice.style.display = "flex";
       }
       document.getElementById("buffering").style.display = "none";
+      const playBtn = document.getElementById("playStopButton");
+      if (playBtn) playBtn.disabled = true;
     } else if (e.data.type === "workerLagReport") {
       const fpsCounter = document.getElementById("fpsCounter");
       const frameTimeCounter = document.getElementById("frameTimeCounter");
