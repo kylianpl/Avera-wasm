@@ -43,3 +43,6 @@ Open `http://localhost:8888`.
 Contributions welcome! Open issues and pull requests for features, bug fixes, or improvements.
 Particularly welcome: seeking accuracy, more media format support, and splitting the monolithic
 Worker into separate demuxer/decoder/renderer threads.
+
+UI redesign design brief (tokens, components, accessibility, slices):
+[UI-REDESIGN.md](./UI-REDESIGN.md).
