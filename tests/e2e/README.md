@@ -4,6 +4,9 @@ Vérifications **de bout en bout**, au-delà des tests unitaires : un vrai
 navigateur lit un vrai fichier, on enregistre ce qui est réellement affiché
 et joué, puis on analyse l'enregistrement.
 
+Voir aussi la matrice conteneur/codec/audio/sous-titres et les résultats distants dans
+[`MATRIX.md`](./MATRIX.md).
+
 ## Ce qui est vérifié
 
 | Scénario | Fixture | Contrôles |

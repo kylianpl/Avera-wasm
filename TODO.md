@@ -54,7 +54,9 @@
 - **HEVC in Firefox**: `about:support` reports HEVC hardware decoding, but
   Firefox **WebCodecs does not support HEVC** (`hvc1…` unsupported), so the
   player falls back to the WASM libde265 decoder. Measured in headed
-  Firefox: 1080p HEVC ~55 fps; 4K HEVC ~17–20 fps. Hardware HEVC is only
+  Firefox: 1080p and 4K HEVC decode at ~17–20 fps (`vOut`/`posted`); the FPS
+  monitor can read higher because it counts presentation attempts. Hardware
+  HEVC is only
   exposed through native `<video>` in Firefox. The fallback is now explicit:
   a dismissible notice says `HEVC (WxH) is decoded in software (WASM)…`,
   and `[stats]` exposes `vDec=wasm|webcodecs` (`3d89e87`). Tracked in
