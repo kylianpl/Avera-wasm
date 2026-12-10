@@ -64,16 +64,17 @@ RFP removes `VideoDecoder` entirely and randomizes canvas extraction; the FPP
 ### Recommended: per-site exemption
 
 Keep RFP/FPP for everything else and exempt only the player's hostname.
-Hostname only — no scheme, no port; separate multiple hosts with spaces.
+Hostname only — no scheme, no port; separate multiple hosts with commas.
 
 ```text
-privacy.resistFingerprinting.exemptedDomains = player.example.com
+privacy.resistFingerprinting.exemptedDomains = player.example.com,media.example.com
 dom.media.webcodecs.h265.enabled = true
 ```
 
 Verified: `exemptedDomains=127.0.0.1` restores both `VideoDecoder` and normal
 canvas reads while RFP and FPP stay enabled. The origin form
-(`http://127.0.0.1:8899`) does **not** work.
+(`http://127.0.0.1:8899`) does **not** work. Multiple hosts must be
+comma-separated; spaces and semicolons do not work.
 
 ### Global alternative (reduces privacy)
 
