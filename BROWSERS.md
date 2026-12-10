@@ -302,6 +302,7 @@ Floorp/Waterfox/Zen/LibreWolf were tested as real binaries.
 
 Upstream browser issues are tracked on the board with the `area/upstream`
 label. See the meta issue "Track upstream browser support for the playback
-stack" (#14) and the per-browser trackers: #10 Firefox HEVC, #11 RFP/FPP,
-#12 Safari/WebKit, #13 Chromium/Opera, #15 WebKitGTK/Epiphany SAB,
-#16 Ladybird.
+stack" (#14) and the active per-browser trackers: #10 Firefox HEVC,
+#12 Safari/WebKit, #13 Chromium/Opera, #16 Ladybird, #22 WebKitGTK SAB.
+RFP/FPP (#11), old ESR (#18) and Fedora packaging (#19) were closed as
+not planned; the manual workarounds and notes remain in this document.

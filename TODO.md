@@ -79,9 +79,9 @@
 
 - `BROWSERS.md`: verified Firefox/LibreWolf preferences (HEVC WebCodecs,
   RFP/FPP and canvas), plus Safari/Chromium/Opera status.
-- Upstream trackers: #10 (Firefox HEVC default), #11 (RFP/FPP hide
-  WebCodecs), #12 (Safari/WebKit), #13 (Chromium/Opera), #22
-  (WebKitGTK SharedArrayBuffer), #16 (Ladybird), meta #14;
+- Upstream trackers: #10 (Firefox HEVC default), #12 (Safari/WebKit),
+  #13 (Chromium/Opera), #22 (WebKitGTK SharedArrayBuffer), #16 (Ladybird),
+  meta #14;
   milestone `Browser compatibility`.
 - Browser smoke test 2026-12-10: Chromium 159, Opera 142, Vivaldi 8.3 and
   Angelfish (QtWebEngine 6.140) work with H.264/AV1 WebCodecs and HEVC via
@@ -98,7 +98,8 @@
   already decode H.264 out of the box (libopenh264); RPM Fusion does not
   change H.264, and HEVC stays browser-gated even with the native HEVC
   decoder. chromium-freeworld is retired, but Fedora Chromium 158 passes
-  H.264. Issues #18/#19.
+  H.264. #18 (old ESR) and #19 (Fedora packaging) were closed as not
+  planned; HEVC remains gated by #10/#13.
 - In-player troubleshooting page (`app/troubleshoot.html`) with pure
   detection logic (`app/troubleshoot-core.mjs`) and unit tests; E2E
   `troubleshoot` scenario.
