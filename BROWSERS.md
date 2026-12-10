@@ -259,13 +259,15 @@ Ladybird 2026.50.1 (alpha, official Arch package / AppImage) was tested
 headless and headed through `ladybird-driver` (WebDriver):
 
 - `VideoDecoder`, `AudioDecoder` and **`VideoFrame`** are undefined.
-- H.264 and HEVC playback produce zero decoded/presented frames. The HEVC
-  notice appears because the libde265 WASM fallback starts, but it calls
-  `new VideoFrame(...)` and throws `ReferenceError: 'VideoFrame' is not
-  defined`. `SharedArrayBuffer`, `OffscreenCanvas`, WebGL2 and cross-origin
-  isolation are available.
-- The player is not usable on Ladybird until it implements WebCodecs (or the
-  renderer path is fixed). Tracked upstream.
+- HEVC now plays through the libde265 WASM fallback **and the raw RGBA
+  renderer**: 73 decoded frames, 61 posted, visible image (pixel 129), no
+  errors. Raw RGBA frames are transferred to the render worker and uploaded
+  with `texImage2D` instead of a VideoFrame.
+- H.264 still fails: there is no software H.264 decoder in the fallback
+  (`SW fallback non migré pour h264`), and WebCodecs is absent. Most H.264
+  files remain unsupported until Ladybird implements WebCodecs (issue #16).
+- `SharedArrayBuffer`, `OffscreenCanvas`, WebGL2 and cross-origin isolation
+  are available.
 
 ## Browser smoke matrix (2026-12-10)
 
@@ -288,7 +290,7 @@ headless and headed through `ladybird-driver` (WebDriver):
 | Debian 13 Chromium 156 | Chromium 156 | yes | no | yes | H.264 out of the box; HEVC false |
 | WebKitGTK 2.54.4 / MiniBrowser | WebKit | yes | yes | only with `JSC_useSharedArrayBuffer=true` | yes with that option; HEVC WebCodecs |
 | Epiphany 51.3 | WebKitGTK 2.54.4 | same | same | same | automation crashed; same engine |
-| Ladybird 2026.50.1 | Ladybird | no | no | yes | no video |
+| Ladybird 2026.50.1 | Ladybird | no | no | yes | HEVC via WASM + raw RGBA; H.264 unsupported |
 
 Not tested separately: Edge, Brave, ungoogled Chromium (Chromium engine;
 Vivaldi's own ffmpeg build was spot-checked and behaves like Chromium),

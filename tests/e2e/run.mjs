@@ -479,7 +479,7 @@ async function scenarioTroubleshoot(browser, name) {
 
   await open("browser=ladybird&distro=arch");
   v = await verdict();
-  check("dépannage: Ladybird non supporté", v.badge === "Blocked" && /Ladybird/i.test(v.title), `${v.badge} ${v.title}`);
+  check("dépannage: Ladybird HEVC software only", v.badge === "Warning" && /Ladybird/i.test(v.title) && /HEVC/i.test(v.text), `${v.badge} ${v.title}`);
   check("dépannage: liens upstream Ladybird", v.links.some((h) => /issues\/16/.test(h)), v.links.join(", "));
 
   await open("browser=firefox&distro=arch&version=153");
@@ -676,6 +676,28 @@ async function scenarioSw(browser, name) {
   await page.click("#codecNoticeClose");
   const dismissed = await page.evaluate(() => getComputedStyle(document.getElementById("codecNotice")).display === "none");
   check("notice refermable", dismissed, "");
+
+  // Raw RGBA path (?raw=1): the renderer fallback used when WebCodecs
+  // VideoFrame is unavailable (Ladybird, raw buffers).
+  await openPlayer(page, FIX("hevc-sample.mkv"), "&capture=1&raw=1&render=webgl");
+  await play(page);
+  await page.waitForTimeout(1200);
+  const rawPx = await page.evaluate(() => {
+    const c = window.__capture.canvas;
+    const t = document.createElement("canvas"); t.width = 32; t.height = 18;
+    const g = t.getContext("2d"); g.drawImage(c, 0, 0, 32, 18);
+    const d = g.getImageData(0, 0, 32, 18).data;
+    let s = 0, s2 = 0, n = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      s += l; s2 += l * l;
+    }
+    return { mean: s / n, std: Math.sqrt(s2 / n - (s / n) ** 2) };
+  });
+  const rawStats = await statsFrom(page);
+  check("raw RGBA: image visible", rawPx.mean > 10 && rawPx.std > 8,
+    `moyenne=${rawPx.mean.toFixed(0)} écart-type=${rawPx.std.toFixed(0)}`);
+  check("raw RGBA: décodeur WASM", rawStats.vDec === "wasm", String(rawStats.vDec));
   await ctx.close();
   return px;
 }

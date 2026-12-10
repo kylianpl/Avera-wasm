@@ -190,8 +190,16 @@ class WebGLRenderer {
     const gl = this.#ctx;
     const source = frame.source || frame.bitmap || frame;
 
-    // Upload the frame.
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    // Upload the frame. Raw RGBA frames are used when WebCodecs VideoFrame
+    // is unavailable (e.g. Ladybird): upload the typed array directly.
+    if (source && source.kind === "rgba" && source.data) {
+      gl.texImage2D(
+        gl.TEXTURE_2D, 0, gl.RGBA, source.width, source.height, 0,
+        gl.RGBA, gl.UNSIGNED_BYTE, source.data,
+      );
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    }
 
     // Configure and draw the frame (tone mapping HDR → SDR).
     gl.uniform1i(this.#uToneMode, this.#toneMode);
@@ -397,6 +405,20 @@ class Canvas2DRenderer {
   }
 
   draw(frame) {
+    const source = frame.source || frame.bitmap || frame;
+    if (source && source.kind === "rgba" && source.data) {
+      // Raw RGBA fallback: putImageData cannot scale, so paint at source size
+      // and let CSS scale the canvas.
+      if (source.width !== this.#lastWidth || source.height !== this.#lastHeight) {
+        this.#canvas.width = source.width;
+        this.#canvas.height = source.height;
+        this.#lastWidth = source.width;
+        this.#lastHeight = source.height;
+      }
+      const img = new ImageData(source.data, source.width, source.height);
+      this.#ctx.putImageData(img, 0, 0);
+      return;
+    }
     const [w, h] = fitCanvasSize(frame, this.#maxWidth);
     if (w !== this.#lastWidth || h !== this.#lastHeight) {
       this.#canvas.width = w;
@@ -406,7 +428,7 @@ class Canvas2DRenderer {
     }
     // Destination = surface réelle du canvas (déjà bornée) : le navigateur
     // redimensionne ensuite via CSS.
-    this.#ctx.drawImage(frame.source || frame.bitmap || frame, 0, 0, w, h);
+    this.#ctx.drawImage(source, 0, 0, w, h);
   }
 
   clear() {

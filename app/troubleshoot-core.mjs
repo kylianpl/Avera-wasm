@@ -253,19 +253,19 @@ export function diagnose(input) {
 
   if (browser === "ladybird") {
     return {
-      severity: "blocked",
-      title: "Ladybird is not supported yet",
+      severity: "warn",
+      title: "Ladybird: HEVC software fallback only",
       summary:
-        "Sorry — Ladybird is in alpha and does not implement WebCodecs (VideoDecoder, AudioDecoder, VideoFrame). The player cannot decode video, even with the software fallback.",
+        "Ladybird alpha has no WebCodecs. HEVC now plays through libde265 WASM and the raw RGBA renderer (verified), but H.264 has no software decoder yet, so most H.264 files still fail.",
       steps: [
         {
           kind: "text",
-          text: "Use Firefox, Chromium/Opera/Vivaldi, Safari or WebKitGTK for now. Watch the upstream Ladybird and player issues for progress.",
+          text: "Try an HEVC file (the HEVC sample works). For H.264 and hardware decoding, wait for WebCodecs in Ladybird or use Firefox/Chromium/Safari.",
         },
       ],
       links: [
         ["Ladybird tracker (issue #16)", "https://git.kytech.fr/Kylian/avera-wasm/issues/16"],
-        ["WASM fallback needs VideoFrame (issue #17)", "https://git.kytech.fr/Kylian/avera-wasm/issues/17"],
+        ["Raw frame fallback (issue #17)", "https://git.kytech.fr/Kylian/avera-wasm/issues/17"],
       ],
     };
   }

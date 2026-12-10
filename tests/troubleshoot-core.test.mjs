@@ -52,11 +52,12 @@ test("normalizeFeatures accepts booleans and probe strings", () => {
   assert.equal(f.sab, true);
 });
 
-test("Ladybird is blocked as unimplemented", () => {
+test("Ladybird: HEVC through software fallback, H.264 unsupported", () => {
   const r = run("ladybird", { videoDecoder: false, audioDecoder: false, videoFrame: false, h264: false, hevc: false });
-  assert.equal(r.severity, "blocked");
+  assert.equal(r.severity, "warn");
   assert.match(r.title, /Ladybird/i);
   assert.match(r.summary, /WebCodecs/i);
+  assert.match(r.summary, /HEVC/i);
 });
 
 test("old Firefox and ESR 128 ask to update", () => {

@@ -633,6 +633,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       wasm: wantWasm,
       forceSW,
       sabAvailable: HAS_SAB,
+      rawFrames: new URLSearchParams(location.search).get("raw") === "1",
       renderPort: avChannel.port1,
       demuxPort: demuxChannel.port1,
     },

@@ -86,9 +86,10 @@
 - Browser smoke test 2026-12-10: Chromium 159, Opera 142, Vivaldi 8.3 and
   Angelfish (QtWebEngine 6.140) work with H.264/AV1 WebCodecs and HEVC via
   WASM; WebKitGTK 2.54.4 supports H.264/HEVC/AV1 WebCodecs but needs
-  `JSC_useSharedArrayBuffer=true`; Ladybird 2026.50.1 lacks `VideoDecoder`,
-  `AudioDecoder` and `VideoFrame`, so both WebCodecs and the WASM fallback
-  render no frames.
+  `JSC_useSharedArrayBuffer=true`; Ladybird 2026.50.1 lacks WebCodecs, but
+  HEVC now plays via libde265 WASM + raw RGBA renderer (73 frames, visible
+  image); H.264 still has no software decoder. WebKitGTK SAB upstream is
+  tracked in #22 (WebKit bug 269208).
 - Firefox forks/ESR: Waterfox 6.7.10 enables HEVC WebCodecs by default;
   Floorp 12.21.5 and Zen 1.26b need `dom.media.webcodecs.h265.enabled`;
   LibreWolf 161 hides WebCodecs via RFP by default; ESR 153 works (pref for

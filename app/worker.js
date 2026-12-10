@@ -60,6 +60,7 @@ class MediaWorker {
     this.audioUseWebCodecs = false;
     this.videoUseWebCodecs = false;
     this._sabAvailable = true;
+    this._forceRawFrames = false;
     this.audioDisabled = false;
     this.audioConfig = null;
     this.videoConfig = null;
@@ -1445,11 +1446,6 @@ class MediaWorker {
       console.warn(
         `[video] ${videoConfig.codec} not supported by WebCodecs → WASM software decoder (slow)`,
       );
-      if (typeof VideoFrame === "undefined") {
-        throw new Error(
-          "WebCodecs VideoFrame is unavailable; the software video fallback cannot render frames in this browser",
-        );
-      }
       await this.setupFallbackVideoDecoder();
       this.announceVideoDecoder("wasm", videoConfig, vs);
     }
@@ -1631,6 +1627,12 @@ class MediaWorker {
       return await this.libavNv12FrameToVideoFrame(frame);
     }
 
+    if (typeof VideoFrame === "undefined" || this._forceRawFrames) {
+      if (frame.format === 23) return await this.libavNv12FrameToRgbaVideoFrame(frame);
+      if (frame.format === 0) return await this.libavYuv420FrameToRgbaVideoFrame(frame);
+      console.warn("Raw/VideoFrame fallback unavailable for software frame format", frame.format);
+      return null;
+    }
     try {
       const yuv = LibAVJSWebCodecs.laFrameToVideoFrame(frame);
       const ts = yuv.timestamp;
@@ -1661,6 +1663,9 @@ class MediaWorker {
   }
 
   async libavI420FrameToVideoFrame(frame) {
+    if (typeof VideoFrame === "undefined" || this._forceRawFrames) {
+      return await this.libavYuv420FrameToRgbaVideoFrame(frame);
+    }
     const width = frame.width;
     const height = frame.height;
     const uvW = Math.ceil(width / 2);
@@ -1705,6 +1710,9 @@ class MediaWorker {
   }
 
   async libavNv12FrameToVideoFrame(frame) {
+    if (typeof VideoFrame === "undefined" || this._forceRawFrames) {
+      return await this.libavNv12FrameToRgbaVideoFrame(frame);
+    }
     const width = frame.width;
     const height = frame.height;
     const uvW = Math.ceil(width / 2) * 2;
@@ -1742,7 +1750,25 @@ class MediaWorker {
     return { bitmap, timestamp: ts, displayWidth: width, displayHeight: height, close() { bitmap.close() } };
   }
 
+  rawFrameFromImageData(imageData, timestamp) {
+    return {
+      source: {
+        kind: "rgba",
+        data: imageData.data,
+        width: imageData.width,
+        height: imageData.height,
+      },
+      timestamp,
+      displayWidth: imageData.width,
+      displayHeight: imageData.height,
+      close() {},
+    };
+  }
+
   async imageDataToVideoFrame(imageData, timestamp) {
+    if (typeof VideoFrame === "undefined" || typeof createImageBitmap !== "function") {
+      return this.rawFrameFromImageData(imageData, timestamp);
+    }
     const bitmap = await createImageBitmap(imageData);
     return { bitmap, timestamp, displayWidth: bitmap.width, displayHeight: bitmap.height, close() { bitmap.close(); } };
   }
@@ -2384,6 +2410,7 @@ class MediaWorker {
       const xfer = [];
       if (typeof VideoFrame !== "undefined" && source instanceof VideoFrame) xfer.push(source);
       else if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) xfer.push(source);
+      else if (source && source.kind === "rgba" && source.data?.buffer) xfer.push(source.data.buffer);
       this.renderPort.postMessage(payload, xfer);
       this._posted = (this._posted ?? 0) + 1;
       this._framesInFlight = (this._framesInFlight ?? 0) + 1;

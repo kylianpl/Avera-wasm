@@ -163,6 +163,8 @@ async function onPortMessage(d) {
 }
 
 async function pickRenderer(c, { preferWebGL = false } = {}) {
+  // Raw RGBA frames (no WebCodecs VideoFrame) cannot use importExternalTexture.
+  const rawOnly = typeof VideoFrame === "undefined";
   // Même ordre et mêmes sondes qu'AVERA d'origine (worker.js createRenderer).
   // ?render=webgl|canvas2d : diagnostic/contournement GPU (HDR = WebGL).
   if (!preferWebGL && renderPref === "canvas2d") {
@@ -188,7 +190,7 @@ async function pickRenderer(c, { preferWebGL = false } = {}) {
     }
     console.warn("WebGL unavailable, falling back automatically");
   }
-  if (!preferWebGL && renderPref !== "canvas2d" && typeof WebGPURenderer !== "undefined" && navigator.gpu) {
+  if (!preferWebGL && !rawOnly && renderPref !== "canvas2d" && typeof WebGPURenderer !== "undefined" && navigator.gpu) {
     try {
       const adapter = await navigator.gpu.requestAdapter();
       if (adapter) {
