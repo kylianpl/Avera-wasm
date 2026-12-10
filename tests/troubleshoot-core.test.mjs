@@ -127,6 +127,16 @@ test("Fedora codec guidance includes RPM Fusion and the Chromium caveat", () => 
 
 });
 
+test("Windows HEVC guidance distinguishes Chrome (D3D11VA) from Edge/Firefox (MFT)", () => {
+  const chrome = run("chrome", { hevc: false }, { version: "158", distro: "windows" });
+  assert.ok(chrome.steps.some((s) => /D3D11VA|hardware HEVC/i.test(s.text || "")));
+  const edge = run("edge", { hevc: false }, { version: "158", distro: "windows" });
+  assert.ok(edge.steps.some((s) => /HEVC Video Extensions|Media Foundation/i.test(s.text || "")));
+  const ff = run("firefox", { hevc: false }, { version: "161", distro: "windows" });
+  assert.ok(ff.steps.some((s) => /dom\.media\.webcodecs\.h265\.enabled/.test(s.value || "")));
+  assert.ok(ff.steps.some((s) => /Media Foundation|HEVC Video Extensions/i.test(s.text || "")));
+});
+
 test("WebKitGTK without SAB gets the JSC workaround", () => {
   const r = run("webkitgtk", { sab: false }, { version: "2.54" });
   assert.equal(r.severity, "blocked");

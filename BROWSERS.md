@@ -47,6 +47,12 @@ dom.media.webcodecs.h265.enabled = true
 Without a platform decoder (VA-API, Media Foundation, VideoToolbox), enabling
 the pref does not help and the WASM fallback remains.
 
+On Windows, native `<video>` HEVC uses Media Foundation (MFT) since Firefox
+133 and needs the HEVC Video Extensions. WebCodecs HEVC is still behind the
+pref above; the Windows WebCodecs enablement is tracked upstream in Bug
+1942421. A VM without the extension/hardware reports HEVC false even with the
+pref.
+
 ## In-player troubleshooting page
 
 `app/troubleshoot.html` (linked from the player footer and the HEVC **How to
@@ -58,7 +64,8 @@ the distribution/browser (auto-filled when possible) and renders a verdict:
 - Firefox/ESR older than 130 → update;
 - Firefox-family with HEVC missing → `dom.media.webcodecs.h265.enabled`;
 - LibreWolf/RFP → per-site exemption or global RFP/FPP changes;
-- Chromium/Opera/Vivaldi on Linux → HEVC falls back to WASM;
+- Chromium/Opera/Vivaldi → HEVC falls back to WASM when hardware/WebCodecs
+  HEVC is unavailable (Linux always; Windows without a HEVC GPU);
 - WebKitGTK without SAB → `JSC_useSharedArrayBuffer=true` test workaround;
 - Fedora → RPM Fusion commands, plus the Chromium caveat;
 - Debian/Ubuntu/Arch/openSUSE → distro-specific codec commands.
@@ -176,6 +183,13 @@ Package versions move; these were checked on 2026-12-10.
   falls back to WASM. Opera, Vivaldi and Angelfish behave like Chromium for
   these features. Vivaldi's `vivaldi-ffmpeg-codecs` adds H.264/AAC, not HEVC
   WebCodecs on Linux.
+- Windows differences: Chrome/Chromium/Opera/Vivaldi/Brave use **D3D11VA**
+  hardware HEVC and do **not** need the Microsoft Store extension, but they
+  have no software HEVC fallback. Edge uses **Media Foundation (MFT)** and
+  requires the HEVC Video Extensions. A VM/RDP session without a hardware
+  HEVC decoder reports HEVC false for all of them; our player then uses the
+  libde265 WASM fallback.
+- macOS: Chrome/Edge use VideoToolbox; HEVC is available on supported Macs.
 
 ## Safari
 

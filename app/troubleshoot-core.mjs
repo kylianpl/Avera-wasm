@@ -190,10 +190,33 @@ function distroCodecStep(distro, browser) {
     };
   }
   if (distro === "windows") {
+    const edge = browser === "edge";
+    const chromium = ["chromium", "chrome", "opera", "vivaldi", "brave"].includes(browser);
+    const firefox = ["firefox", "esr", "librewolf", "floorp", "waterfox", "zen"].includes(browser);
+    if (chromium) {
+      return {
+        title: "Windows: Chrome/Chromium uses hardware HEVC only",
+        text: "Chrome/Chromium/Opera/Vivaldi/Brave decode HEVC through D3D11VA and do NOT need the Microsoft Store extension, but they have no software HEVC fallback. The GPU/driver must expose HEVC; VMs/RDP sessions often do not. Check chrome://gpu → Video Decode / HEVC and keep the GPU driver updated.",
+        command: "chrome://gpu",
+      };
+    }
+    if (edge || firefox) {
+      return {
+        title: "Windows: HEVC via Media Foundation",
+        text: edge
+          ? "Edge decodes HEVC through Media Foundation (MFT) and needs the HEVC Video Extensions from the Microsoft Store, plus a GPU/driver with HEVC support."
+          : "Firefox native HEVC uses Media Foundation (MFT) since Firefox 133 and needs the HEVC Video Extensions; WebCodecs HEVC also needs dom.media.webcodecs.h265.enabled=true (Microsoft Windows enablement is still tracked upstream).",
+        command: [
+          "winget install --id 9NMZLZ57R3T7 --source msstore",
+          "# or open: ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7",
+          "# then check about:support / chrome://gpu for HEVC hardware decoding",
+        ].join("\n"),
+      };
+    }
     return {
       title: "Windows: HEVC support",
-      text: "Install the HEVC Video Extensions from the Microsoft Store for native HEVC, and keep the browser and GPU driver up to date.",
-      command: "",
+      text: "Install the HEVC Video Extensions and use a GPU/driver with HEVC decode; Chrome/Chromium additionally require hardware HEVC and have no software fallback.",
+      command: "winget install --id 9NMZLZ57R3T7 --source msstore",
     };
   }
   if (distro === "macos") {
@@ -408,7 +431,8 @@ export function diagnose(input) {
           "Chromium/Opera/Vivaldi on Linux generally do not expose HEVC through WebCodecs, even with hardware HEVC support in the OS. H.264 is fine; HEVC plays at ~17–20 fps in software.",
         steps: [
           { kind: "text", text: "If you need smooth HEVC on Linux: use Firefox/ESR/Floorp/Zen with dom.media.webcodecs.h265.enabled=true, or Waterfox (enabled by default). WebKitGTK also works but needs the SAB workaround." },
-          { kind: "text", text: "On Windows/macOS, Chromium can use the platform HEVC decoder; make sure the OS codec is installed." },
+          { kind: "text", text: "On macOS, Chromium can use the platform HEVC decoder; on Windows it needs a GPU with hardware HEVC (no software fallback)." },
+          ...(distro === "windows" ? [addCodecStep()].filter(Boolean) : []),
         ],
         links: [["Chromium/Opera tracker (issue #13)", "https://git.kytech.fr/Kylian/avera-wasm/issues/13"]],
       };
