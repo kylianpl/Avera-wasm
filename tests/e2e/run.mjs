@@ -486,6 +486,11 @@ async function scenarioTroubleshoot(browser, name) {
   v = await verdict();
   check("dépannage: Firefox HEVC -> préf", v.badge === "Warning" && /dom\.media\.webcodecs\.h265\.enabled/.test(v.text), `${v.badge} ${v.title}`);
 
+  await page.goto(`${BASE}/app/webkitgtk-sab.html`, { waitUntil: "load", timeout: 30000 });
+  const tutorial = await page.evaluate(() => document.body.innerText);
+  check("tuto WebKitGTK SAB: commande JSC", tutorial.includes("JSC_useSharedArrayBuffer=true") && /epiphany/i.test(tutorial), "");
+  check("tuto WebKitGTK SAB: lien upstream", tutorial.includes("269208"), "");
+
   check("dépannage: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return { last: v };

@@ -245,7 +245,8 @@ Tested with WebKitGTK 2.54.4 (MiniBrowser) on 2026-12-10:
   WebKitGTK/JSC default, not a COOP/COEP problem. The player now detects it,
   disables audio, and plays video only with an "Audio unavailable" notice
   (tested: vOut 117, 108 posted frames, H.264 WebCodecs); audio still needs
-  the JSC workaround.
+  the JSC workaround. Step-by-step tutorial:
+  [`app/webkitgtk-sab.html`](app/webkitgtk-sab.html).
 - Epiphany 51.3 (same engine) was installed, but its automation mode crashed
   here with `ephy_embed_container_get_active_child` assertion failures under
   both Wayland and Xvfb (portal/D-Bus warnings). MiniBrowser is the

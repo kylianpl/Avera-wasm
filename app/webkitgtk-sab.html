@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>WebKitGTK — enable SharedArrayBuffer (JSC)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: #101010; color: #e8e8e8;
+    font-family: system-ui, sans-serif; line-height: 1.55;
+  }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 24px 0 8px; color: #ffd479; }
+  p { margin: 8px 0; }
+  a { color: #8ecbff; }
+  .sub { color: #9a9a9a; margin-bottom: 18px; }
+  .card {
+    background: #181818; border: 1px solid #303030; border-radius: 8px;
+    padding: 16px 18px; margin: 12px 0;
+  }
+  code { background: #2a2a2a; padding: 1px 5px; border-radius: 3px; }
+  pre {
+    white-space: pre-wrap; word-break: break-word; background: #0b0b0b;
+    border: 1px solid #2d2d2d; border-radius: 6px; padding: 10px 12px;
+    font-size: 13px; color: #b8e6b8; margin: 8px 0;
+  }
+  .prewrap { position: relative; }
+  .prewrap button {
+    position: absolute; top: 6px; right: 6px; font-size: 12px;
+    padding: 2px 8px; background: #333; border: 1px solid #555;
+    color: #eee; border-radius: 4px; cursor: pointer;
+  }
+  .warn {
+    border-left: 4px solid #ffb300; background: #2a2308;
+    padding: 10px 14px; border-radius: 4px; color: #ffd479;
+  }
+  .muted { color: #9a9a9a; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>WebKitGTK — enable SharedArrayBuffer</h1>
+  <p class="sub">
+    <code>JSC_useSharedArrayBuffer=true</code> is an internal JavaScriptCore
+    option, not a browser preference. It is a testing workaround for
+    WebKitGTK/Epiphany. Without it the player disables audio and plays video
+    only. <a href="./troubleshoot.html">← Browser troubleshooting</a>
+  </p>
+
+  <div class="card">
+    <h2>1. Check whether you need it</h2>
+    <p>Open the player or the troubleshooting page and run this in the console:</p>
+    <div class="prewrap"><button data-copy type="button">Copy</button><pre>typeof SharedArrayBuffer
+globalThis.crossOriginIsolated</pre></div>
+    <p>
+      If <code>SharedArrayBuffer</code> is <code>undefined</code> while
+      <code>crossOriginIsolated</code> is <code>true</code>, the WebKitGTK
+      build does not expose SAB. If it is already a function, you do not need
+      this tutorial.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>2. Launch from a terminal</h2>
+    <p>Close every running Epiphany window first: the environment is read at process start.</p>
+    <div class="prewrap"><button data-copy type="button">Copy</button><pre>pkill -x epiphany
+JSC_useSharedArrayBuffer=true epiphany</pre></div>
+    <p>To open the player directly:</p>
+    <div class="prewrap"><button data-copy type="button">Copy</button><pre>JSC_useSharedArrayBuffer=true epiphany "http://localhost:8899/app/index.html"</pre></div>
+    <p>WebKitGTK MiniBrowser (path varies by distro):</p>
+    <div class="prewrap"><button data-copy type="button">Copy</button><pre>JSC_useSharedArrayBuffer=true /usr/lib/webkitgtk-6.0/MiniBrowser
+# Debian/Ubuntu: /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser
+# Fedora:         /usr/lib64/webkit2gtk-4.1/MiniBrowser
+find /usr/lib /usr/lib64 -name MiniBrowser 2>/dev/null</pre></div>
+  </div>
+
+  <div class="card">
+    <h2>3. Make a desktop launcher</h2>
+    <p>
+      Copy Epiphany's desktop entry to your user directory and prefix its
+      <code>Exec</code> line with <code>env JSC_useSharedArrayBuffer=true</code>.
+    </p>
+    <div class="prewrap"><button data-copy type="button">Copy</button><pre>mkdir -p ~/.local/share/applications
+cp /usr/share/applications/org.gnome.Epiphany.desktop ~/.local/share/applications/
+sed -i 's|^Exec=.*|Exec=env JSC_useSharedArrayBuffer=true epiphany %U|' \
+  ~/.local/share/applications/org.gnome.Epiphany.desktop
+update-desktop-database ~/.local/share/applications</pre></div>
+    <p>
+      Then close all Epiphany windows and start it again from the application
+      menu. If the desktop file has another name on your distro, copy the
+      matching <code>*epiphany*.desktop</code> file.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>4. Flatpak</h2>
+    <p>Flatpak runs the app in its own environment; pass the variable at launch:</p>
+    <div class="prewrap"><button data-copy type="button">Copy</button><pre>flatpak run --env=JSC_useSharedArrayBuffer=true org.gnome.Epiphany</pre></div>
+    <p class="muted">
+      If your Flatpak version or the sandbox ignores it, use the distro package
+      or MiniBrowser for testing.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>5. Verify</h2>
+    <p>Reload the troubleshooting page. You should see:</p>
+    <div class="prewrap"><button type="button" data-copy>Copy</button><pre>SharedArrayBuffer: available
+Cross-origin isolated: yes</pre></div>
+    <p>
+      Then open the player and check audio. If video works but audio is still
+      disabled, the browser is still running without the variable (check for an
+      existing process or a launcher that does not use the modified entry).
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>Why this is only a workaround</h2>
+    <p>
+      <code>JSC_useSharedArrayBuffer</code> is an internal JSC option; it can
+      weaken the Spectre-class isolation model. Use it only for trusted local
+      testing, not as a system-wide default in <code>/etc/environment</code>.
+      The proper fix is upstream: WebKit bug 269208 and the GTK/WPE
+      SharedArrayBuffer enablement (commit <code>104506c</code>). The player
+      tracks it in issue #22 and continues video-only when SAB is absent.
+    </p>
+    <p class="links">
+      <a href="https://bugs.webkit.org/show_bug.cgi?id=269208" target="_blank" rel="noopener">WebKit bug 269208</a>
+      · <a href="https://github.com/WebKit/WebKit/commit/104506cdb2c45aa547db1eb50313abc15473b815" target="_blank" rel="noopener">WebKit commit 104506c</a>
+      · <a href="https://git.kytech.fr/Kylian/avera-wasm/issues/22" target="_blank" rel="noopener">Player issue #22</a>
+    </p>
+  </div>
+
+  <p class="muted">
+    WebKitGTK 2.54.4 on Arch was used for the verification. Later builds may
+    expose SAB automatically when COOP/COEP are present; check step 1 first.
+  </p>
+</main>
+<script>
+  document.querySelectorAll("[data-copy]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const pre = button.parentElement.querySelector("pre");
+      try {
+        await navigator.clipboard.writeText(pre.textContent);
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 1500);
+      } catch {
+        button.textContent = "Select manually";
+      }
+    });
+  });
+</script>
+</body>
+</html>

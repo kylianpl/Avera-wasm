@@ -293,7 +293,8 @@ export function diagnose(input) {
           addCodecStep(),
         ].filter(Boolean),
         links: [
-          ["WebKitGTK SAB tracker (issue #15)", "https://git.kytech.fr/Kylian/avera-wasm/issues/15"],
+          ["WebKitGTK SAB tutorial", "./webkitgtk-sab.html"],
+          ["WebKitGTK SAB tracker (issue #22)", "https://git.kytech.fr/Kylian/avera-wasm/issues/22"],
           ["WebKit/Safari tracker (issue #12)", "https://git.kytech.fr/Kylian/avera-wasm/issues/12"],
         ],
       };
