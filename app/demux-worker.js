@@ -27,6 +27,7 @@ let ioBytes = 0;
 let ioRequests = 0;
 let ioMillis = 0;
 let ioStartedAt = 0;
+let ioRetries = 0; // timeouts/retries (diagnostic: flaky server/connection)
 
 // Prélecture séquentielle (Streams API, opportuniste) : pendant la lecture
 // le démuxeur avance de façon monotone, donc un GET ouvert (Range `N-`)
@@ -107,6 +108,7 @@ async function seqPump(fromOff, gen, epoch) {
         rd = await readWithTimeout(reader, 6000);
       } catch (e) {
         if (e?.name === "AbortError") return;
+        if (String(e?.message ?? "") === "stream timeout") ioRetries++;
         throw e;
       }
       if (gen !== generation || epoch !== seqEpoch) return;
@@ -234,6 +236,7 @@ async function fetchBlock(deviceName, blockStart, fetchLen, gen) {
         lastErr = e;
         if (gen !== generation || abort?.signal.aborted) return;
         if (attempt < 2) {
+          ioRetries++;
           console.debug(`[demux] range retry ${attempt + 1} @${blockStart}`, e?.message ?? e);
           await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
         }
@@ -391,6 +394,7 @@ async function handleRpc(d) {
           ioBytes,
           ioRequests,
           ioMillis: Math.round(ioMillis),
+          ioRetries,
           ioStartedAt,
           // Temps écoulé calculé ICI : performance.now() n'est pas comparable
           // entre la page et ce worker (origines distinctes).

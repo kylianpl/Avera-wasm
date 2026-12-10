@@ -272,6 +272,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       `[stats] t=${formatTime(getMediaTime())} ` +
         `| io ${mo(d.ioBytes)}/${mo(d.sizeBytes)} Mio (${mbps} Mb/s, ${d.ioRequests ?? "?"} req)` +
         ` | demux @${mo(d.pos)} Mio · lu @${mo(d.seqNext)} Mio${d.eof ? " EOF" : ""}` +
+        ` · retries ${d.ioRetries ?? 0}` +
         ` | ring ${ring}s (min ${ringMin}) refill ${st.aRefillMs ?? "?"}ms` +
         ` | vBuf ${st.vBuf}/${st.frameMax ?? "?"} dec ${st.decQ ?? "?"}` +
         ` | aQ ${st.aQ} | drops ${st.staleDropped} + tardives ${st.lateDropped ?? 0}` +

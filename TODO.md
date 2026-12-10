@@ -2,7 +2,13 @@
 
 ## Fixed (2026-12-10)
 
-- **4K60 playback stalls**: HTTP Range requests (or the long-lived stream)
+- **4K60 playback stalls** (diagnostic): a clean 18 s run now shows
+  `ioRetries=0` and ~60 fps, so the remote server/connection was not
+  provably stalling on its own; earlier freezes coincided with heavy local
+  test load (multiple browsers/CPU) and the player had no timeout, so any
+  hiccup used to freeze the whole pipeline. The retry counter is exposed in
+  `[stats]` to tell server stalls from CPU contention.
+- **HTTP Range requests (or the long-lived stream)
   could hang for seconds; the demux position and I/O froze together, and
   video `fed/out` stopped. Added a 6 s abort timeout with 3 attempts per
   block (`app/demux-worker.js`) and a 6 s read timeout on the stream.
