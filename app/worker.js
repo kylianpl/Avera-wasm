@@ -1098,7 +1098,7 @@ class MediaWorker {
     this.subtitleCues = cues;
     if (!this._subProgressLogged && cues.length) {
       this._subProgressLogged = true;
-      console.info(`[sub] progressive: ${cues.length} cue(s) while scanning`);
+      console.info(`[sub] progressive: ${cues.length} cue(s) collected so far`);
     }
     self.postMessage({ type: "subtitleCuesProgress", cues });
   }
@@ -1134,6 +1134,22 @@ class MediaWorker {
     // so cues appear while the full scan is still downloading the file.
     this._subParser = parse;
     this._subFamily = family;
+
+    // Large remote files: skip the full scan (it doubles the download and can
+    // take minutes). Progressive cues are collected from the playback reads;
+    // cues for regions never played may be missing until read.
+    let remote = false;
+    try {
+      remote = new URL(this._openUrl, self.location.href).origin !== self.location.origin;
+    } catch {}
+    const sizeBytes = Number(this._openCache?.sizeBytes ?? 0);
+    if (remote && sizeBytes > 200 * 1024 * 1024) {
+      console.info(
+        `[sub] progressive only (remote ${(sizeBytes / 1048576) | 0} MiB): full scan skipped`,
+      );
+      return;
+    }
+
     // Scan dans un WORKER DÉDIÉ : le démux de lecture n'est jamais bloqué
     // (le faire ici sérialisait le mutex RPC pendant des secondes → audio
     // affamé, dérive, stall — vu sur un épisode de 24 min).
