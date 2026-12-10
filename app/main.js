@@ -828,17 +828,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
     if (enabled) {
       const UPDATE_INTERVAL = 200;
-      mediaTimeUpdateInterval = setInterval(() => {
-        worker.postMessage({
-          type: "updateMediaTime",
-          pausedVideoTime: getMediaTime(),
-          // Date.now() : même horloge epoch dans la page et le worker
-          // (performance.now() n'est PAS comparable entre les deux globales).
-          videoTimeStart: Date.now(),
-        });
-      }, UPDATE_INTERVAL);
-
-      function updateUi() {
+      function renderUi() {
         if (isPlaying && totalTime > 0) {
           var currentTime = getMediaTime();
           document.getElementById("progress").style.width =
@@ -855,6 +845,24 @@ document.addEventListener("DOMContentLoaded", async function () {
             renderWorker.postMessage({ type: "pause" });
           }
         }
+      }
+
+      mediaTimeUpdateInterval = setInterval(() => {
+        worker.postMessage({
+          type: "updateMediaTime",
+          pausedVideoTime: getMediaTime(),
+          // Date.now() : même horloge epoch dans la page et le worker
+          // (performance.now() n'est PAS comparable entre les deux globales).
+          videoTimeStart: Date.now(),
+        });
+        // Met aussi à jour l'UI depuis l'intervalle : la rAF est
+        // throttle/suspendue quand la fenêtre est en arrière-plan, et
+        // l'heure affichée restait figée alors que la lecture continuait.
+        renderUi();
+      }, UPDATE_INTERVAL);
+
+      function updateUi() {
+        renderUi();
         uiRafId = self.requestAnimationFrame(updateUi);
       }
       updateUi();

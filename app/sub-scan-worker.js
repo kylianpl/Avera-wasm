@@ -15,6 +15,7 @@ let lib = null;
 let name = null;
 let abort = null;
 let size = 0;
+let fetchedBytes = 0;
 const inflight = new Map(); // blockStart -> Promise
 
 /** Prépare/expédie un bloc (dédupliqué). Le scan lit séquentiellement :
@@ -40,17 +41,45 @@ function ensureBlock(blockStart, gen) {
 
 async function fetchBlock(blockStart, fetchLen, gen) {
   const end = blockStart + fetchLen - 1;
-  const res = await fetch(url, {
-    headers: { Range: `bytes=${blockStart}-${end}` },
-    signal: abort.signal,
-  });
-  if (gen !== self.__gen) return;
-  if (!res.ok && res.status !== 206) {
-    throw new Error(`HTTP ${res.status} for range ${blockStart}-${end}`);
+  let lastErr = null;
+  // 3 attempts, 6 s each: a stalled remote Range request must not leave the
+  // subtitle scan hung forever (it has its own I/O, independent of the demux).
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (gen !== self.__gen || abort?.signal.aborted) return;
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort();
+    abort.signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => ctl.abort(), 6000);
+    try {
+      const res = await fetch(url, {
+        headers: { Range: `bytes=${blockStart}-${end}` },
+        signal: ctl.signal,
+      });
+      if (gen !== self.__gen) return;
+      if (!res.ok && res.status !== 206) {
+        throw new Error(`HTTP ${res.status} for range ${blockStart}-${end}`);
+      }
+      let data = new Uint8Array(await res.arrayBuffer());
+      if (res.status === 200) data = data.subarray(blockStart, blockStart + fetchLen);
+      fetchedBytes += fetchLen;
+      if (
+        Math.floor(fetchedBytes / (200 * 1048576)) !==
+        Math.floor((fetchedBytes - fetchLen) / (200 * 1048576))
+      ) {
+        console.log(`[sub-scan] ${(fetchedBytes / 1048576) | 0} MiB scanned`);
+      }
+      await lib.ff_block_reader_dev_send(name, blockStart, data);
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (gen !== self.__gen || abort?.signal.aborted) return;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
+      abort.signal.removeEventListener("abort", onAbort);
+    }
   }
-  let data = new Uint8Array(await res.arrayBuffer());
-  if (res.status === 200) data = data.subarray(blockStart, blockStart + fetchLen);
-  await lib.ff_block_reader_dev_send(name, blockStart, data);
+  throw lastErr ?? new Error(`range fetch failed ${blockStart}-${end}`);
 }
 
 self.__gen = 0;
@@ -64,10 +93,31 @@ self.onmessage = async (e) => {
   const t0 = performance.now();
   try {
     url = new URL(d.url, self.location.href).href;
-    const head = await fetch(url, { method: "HEAD", signal: abort.signal });
-    if (!head.ok) throw new Error(`HEAD ${head.status}`);
-    size = Number(head.headers.get("content-length"));
-    if (!Number.isFinite(size) || size <= 0) throw new Error("Content-Length absent");
+    // HEAD with retries: a stalled probe must not leave the scan pending
+    // forever without progress (seen on some remote MKVs).
+    size = 0;
+    let headErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ctl = new AbortController();
+      const onAbort = () => ctl.abort();
+      abort.signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => ctl.abort(), 6000);
+      try {
+        const head = await fetch(url, { method: "HEAD", signal: ctl.signal });
+        if (!head.ok) throw new Error(`HEAD ${head.status}`);
+        size = Number(head.headers.get("content-length"));
+        if (Number.isFinite(size) && size > 0) break;
+        throw new Error("Content-Length absent");
+      } catch (e) {
+        headErr = e;
+        if (abort.signal.aborted) return;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+      } finally {
+        clearTimeout(timer);
+        abort.signal.removeEventListener("abort", onAbort);
+      }
+    }
+    if (!(size > 0)) throw headErr ?? new Error("Content-Length absent");
     lib = new CompatLib();
     name = `subscan-${gen}`;
     lib.onblockread = async (file, pos) => {

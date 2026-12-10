@@ -144,7 +144,7 @@ class MediaWorker {
       const timer = setTimeout(() => {
         this._demuxPending.delete(id);
         reject(new Error(`demux ${op} timeout`));
-      }, 30000);
+      }, op === "read" ? 8000 : op === "seek" ? 10000 : 30000);
       this._demuxPending.set(id, { resolve, reject, timer });
       try {
         port.postMessage({ id, op, gen: this.demuxGen ?? 0, ...payload }, transfer);
@@ -790,10 +790,26 @@ class MediaWorker {
       this.audioStreamIndex != -1
         ? this.audioPacketQueue
         : this.videoPacketQueue; // audio is more accurate because of more data
-    const hasPackets = await this.refillUntilPacketsAvailable(queue, serial);
+    let hasPackets = await this.refillUntilPacketsAvailable(queue, serial, 4000);
+    if (!hasPackets && serial === this.seekSerial) {
+      hasPackets = await this.refillUntilPacketsAvailable(queue, serial, 4000);
+    }
     if (!hasPackets || serial !== this.seekSerial) {
-      console.warn("No packets available after seek");
+      // Never leave the player frozen after a failed remote seek: re-anchor
+      // and restart feeds/render loop, even without packets.
+      console.warn("No packets available after seek — resuming");
+      this.audioPrerollTargetSeconds = null;
+      this.pausedVideoTime = seconds * 1000;
+      this.videoTimeStart = performance.now();
+      this._clockFrozen = false;
+      this._playStartedAt = performance.now();
+      self.postMessage({ type: "offsetMediaTime", mediaTime: seconds });
       self.postMessage({ type: "buffering", buffering: false });
+      if (this.isPlaying) {
+        this.startAudioRefillTimer();
+        this.schedulePipelinePump();
+      }
+      this.scheduleRenderLoop();
       return;
     }
     let packet = queue[0];
@@ -1676,6 +1692,19 @@ class MediaWorker {
     this._audioTimer = setInterval(() => {
       if (!this.isPlaying || this.isSeeking) return;
       void this.feedAudioDecoder();
+      // Watchdog: a hung read RPC must not freeze the pump forever.
+      if (
+        this.pipelinePumpScheduled &&
+        performance.now() - (this._pumpStartedAt ?? 0) > 10000
+      ) {
+        console.warn("[pump] unblocking after 10 s (hung RPC/I-O)");
+        this.pipelinePumpScheduled = false;
+        this.queueFillInProgress = false;
+        this.videoFillInProgress = false;
+        this.audioFillInProgress = false;
+        this._pumpStartedAt = performance.now();
+        this.schedulePipelinePump();
+      }
       // Diagnostic : creux d'anneau = famine (audio décalé/perceptible).
       try {
         const ring = this.audioBufferSeconds();
@@ -1723,6 +1752,7 @@ class MediaWorker {
   schedulePipelinePump() {
     if (this.pipelinePumpScheduled || this.isSeeking) return;
     this.pipelinePumpScheduled = true;
+    this._pumpStartedAt = performance.now();
     // Macrotâche (pas microtâche) : une rafale de sorties décodeur ne doit
     // pas affamer les timers (refill audio, RPC) — vu sur 4K60.
     setTimeout(async () => {

@@ -41,3 +41,30 @@
   ready): switch at 2 s and measure the post-switch A/V offset objectively.
 - Investigate pause/stop propagation to the render/presentation loops and
   the demux worker.
+
+## Remote-file UX findings (2026-12-10, private sample server)
+
+- **Subtitle scan is slow on large remote MKVs**: a 1.39 GB episode took
+  **229 s** (~3.8 min) to scan; cues appeared only after the whole file was
+  downloaded (253 cues). Added scan block/HEAD timeouts, retries and a
+  progress log, but the UX is still poor. Ideas: piggyback subtitle packets
+  on the normal playback reads, cache cues, or show a clear progress/spinner
+  in the UI.
+- **HEVC in Firefox**: `about:support` has HEVC hardware decoding, but
+  Firefox **WebCodecs does not support HEVC** (`hvc1…` unsupported), so the
+  player falls back to the WASM libde265 decoder: 1080p HEVC runs at
+  ~17–20 fps (42% frames dropped). Hardware HEVC is only exposed through
+  native `<video>` in Firefox. Options: optional native `<video>` fallback
+  for HEVC, or recommend Chromium for HEVC MKVs.
+- **Background window**: audio and the worker pipeline kept running, but the
+  UI clock/progress were driven by rAF and appeared frozen. The UI is now
+  refreshed from the 200 ms media-time interval too (throttled in background
+  but still advancing).
+- **Remote seeks**: repeated `No packets available after seek` and a 10 s
+  video stall were observed after seeking a large remote MKV. Added read/
+  seek RPC timeouts (8 s/10 s), a pump watchdog (10 s) and a recovery path
+  that re-anchors and restarts feeds/render loop on failed seeks. To retest.
+- AAC audio-track switch on a remote MKV (two AAC tracks): ~1.25 s, playback
+  continued, no freeze. AC-3 switch issues above remain.
+- Diagnostics: `[stats]` now shows `retries N` (Range retries/stream
+  timeouts) to distinguish server stalls from CPU contention.
