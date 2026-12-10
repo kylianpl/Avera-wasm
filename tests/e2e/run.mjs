@@ -439,6 +439,9 @@ async function scenarioPlayback(browser, name) {
     getComputedStyle(document.getElementById("codecNotice")).display === "none");
   check("notice logicielle masquée en WebCodecs", noticeHidden && after.vDec === "webcodecs",
     `vDec=${after.vDec}`);
+  const fixHidden = await page.evaluate(() =>
+    getComputedStyle(document.getElementById("codecFixButton")).display === "none");
+  check("bouton How to fix masqué hors HEVC", fixHidden, "");
   const frames = analyzeVideo(join(OUT, `${name}-playback.webm`));
   const unique = new Set(frames.map((f) => f.hash)).size;
   const freezes = [];
@@ -578,6 +581,20 @@ async function scenarioSw(browser, name) {
   check("notice explique HEVC/WASM", /HEVC/i.test(notice.text) && /software/i.test(notice.text), notice.text.slice(0, 120));
   const st = await statsFrom(page);
   check("stats: décodeur WASM annoncé", st.vDec === "wasm", String(st.vDec));
+  await page.click("#codecFixButton");
+  const dialog = await page.evaluate(() => {
+    const d = document.getElementById("codecFixDialog");
+    return {
+      open: !!d && d.open,
+      text: d?.innerText ?? "",
+    };
+  });
+  check("bouton How to fix ouvre l'aide", dialog.open, "");
+  check("aide Firefox: pref h265", dialog.text.includes("dom.media.webcodecs.h265.enabled"), "");
+  check("aide LibreWolf: RFP + WebCodecs", dialog.text.includes("privacy.resistFingerprinting.exemptedDomains") && dialog.text.includes("-WebCodecs"), "");
+  await page.click("#codecFixClose");
+  const dialogClosed = await page.evaluate(() => !document.getElementById("codecFixDialog").open);
+  check("aide refermable", dialogClosed, "");
   await page.click("#codecNoticeClose");
   const dismissed = await page.evaluate(() => getComputedStyle(document.getElementById("codecNotice")).display === "none");
   check("notice refermable", dismissed, "");

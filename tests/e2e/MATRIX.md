@@ -19,11 +19,11 @@ audio device, so audio checks are skipped there).
 | `av-sync-10s.mkv` | H.264 640x360 | AAC 48 kHz 2ch | — | Chromium, Firefox | pass | flashes/beeps at 1/4/7 s, recorded A/V offset < 120 ms |
 | `av-sync-2audio.mkv` | H.264 640x360 | AAC + AC-3 48 kHz | — | Chromium, Firefox (video-only) | pass | switch at 2 s; Chromium post-switch offsets 38/72 ms |
 | `mkv-sub-srt-ass.mkv` | H.264 640x360 | AAC 48 kHz 2ch | SubRip + ASS | Chromium, Firefox | pass | tracks listed, SRT/ASS cue after seek |
-| `hevc-sample.mkv` | HEVC 640x360 | — | — | Chromium, Firefox | pass | libde265 fallback, image visible, software notice shown/dismissed, `vDec=wasm` |
+| `hevc-sample.mkv` | HEVC 640x360 | — | — | Chromium, Firefox | pass | libde265 fallback, image visible, software notice + **How to fix** panel (Firefox/LibreWolf prefs), `vDec=wasm` |
 | `mkv-hevc-hdr10-pq.mkv` | HEVC HDR10 640x360 | AAC | — | Chromium, Firefox | pass | PQ 100/1000 nits tone-mapped to ~204/253 |
 
-Current totals: 106/106 unit tests, 83/83 E2E checks (+3 skips) on
-2026-12-10 (`3d89e87`).
+Current totals: 106/106 unit tests, 93/93 E2E checks (+3 skips) on
+2026-12-10.
 
 ## Remote matrix (headed Firefox, Wayland, RX 6800)
 

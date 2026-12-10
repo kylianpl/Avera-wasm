@@ -19,6 +19,10 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 - **Packet queue** with byte budget (60 packets / 16 MiB max)
 - **`queueMicrotask`-based pipeline pump** — no `setTimeout(fn, 0)` in hot paths
 - Dynamic stream switching (video/audio track selection)
+- In-player browser help for HEVC/software decoding (Firefox, LibreWolf)
+
+See [BROWSERS.md](./BROWSERS.md) for WebCodecs/HEVC support, LibreWolf
+fingerprinting protections, and the exact `about:config` settings.
 
 ## Getting Started
 

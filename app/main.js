@@ -427,6 +427,33 @@ document.addEventListener("DOMContentLoaded", async function () {
   document.getElementById("codecNoticeClose")?.addEventListener("click", () => {
     document.getElementById("codecNotice").style.display = "none";
   });
+  const codecFixDialog = document.getElementById("codecFixDialog");
+  document.getElementById("codecFixButton")?.addEventListener("click", () => {
+    codecFixDialog?.showModal();
+  });
+  document.getElementById("codecFixClose")?.addEventListener("click", () => {
+    codecFixDialog?.close();
+  });
+  codecFixDialog?.querySelectorAll(".copy-pref").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const target = document.getElementById(button.dataset.target);
+      if (!target) return;
+      const text = target.textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const area = document.createElement("textarea");
+        area.value = text;
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        area.remove();
+      }
+      const label = button.textContent;
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = label; }, 1500);
+    });
+  });
 
   document.getElementById("progressBar").addEventListener("click", (event) => {
     if (totalTime > 0) {
@@ -618,6 +645,11 @@ document.addEventListener("DOMContentLoaded", async function () {
       const notice = document.getElementById("codecNotice");
       const text = document.getElementById("codecNoticeText");
       if (notice && text) {
+        const fixButton = document.getElementById("codecFixButton");
+        if (fixButton) {
+          fixButton.style.display = /^(hvc1|hev1)/i.test(e.data.codec || "")
+            ? "" : "none";
+        }
         if (e.data.mode === "wasm") {
           const rawCodec = e.data.codec || "video";
           const codec = /^(hvc1|hev1)/i.test(rawCodec)

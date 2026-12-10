@@ -135,6 +135,59 @@
                 cursor: pointer;
             }
             #codecNotice button:hover { background: #7a5c00; }
+            #codecFixDialog {
+                max-width: 760px;
+                width: calc(100vw - 40px);
+                background: #1b1b1b;
+                color: #eee;
+                border: 1px solid #444;
+                border-radius: 8px;
+                padding: 20px 24px;
+                font-family: sans-serif;
+                font-size: 14px;
+                line-height: 1.5;
+            }
+            #codecFixDialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+            #codecFixDialog h2 { margin: 0 0 8px; font-size: 18px; }
+            #codecFixDialog h3 { margin: 18px 0 4px; font-size: 15px; color: #ffd479; }
+            #codecFixDialog p { margin: 6px 0; }
+            #codecFixDialog ul { margin: 6px 0 6px 20px; padding: 0; }
+            #codecFixDialog li { margin: 3px 0; }
+            #codecFixDialog code { background: #2c2c2c; padding: 1px 5px; border-radius: 3px; }
+            .pref-block {
+                position: relative;
+                margin: 8px 0;
+                background: #111;
+                border: 1px solid #333;
+                border-radius: 6px;
+                padding: 10px 12px;
+                white-space: pre-wrap;
+                font-family: monospace;
+                font-size: 13px;
+                color: #b8e6b8;
+            }
+            .pref-block .copy-pref {
+                position: absolute;
+                top: 6px;
+                right: 6px;
+                background: #333;
+                border: 1px solid #555;
+                color: #eee;
+                border-radius: 4px;
+                padding: 2px 8px;
+                cursor: pointer;
+                font-size: 12px;
+            }
+            #codecFixClose {
+                margin-top: 18px;
+                background: #333;
+                border: 1px solid #555;
+                color: #eee;
+                border-radius: 4px;
+                padding: 6px 14px;
+                cursor: pointer;
+            }
+            .dialog-note { color: #aaa; font-size: 13px; }
             @keyframes spin {
                 0% {
                     transform: translate(-50%, -50%) rotate(0deg);
@@ -154,8 +207,65 @@
         </div>
         <div id="codecNotice" role="status">
             <span id="codecNoticeText"></span>
+            <button id="codecFixButton" type="button">How to fix</button>
             <button id="codecNoticeClose" type="button">Dismiss</button>
         </div>
+        <dialog id="codecFixDialog">
+            <h2>Enable HEVC decoding</h2>
+            <p>
+                This browser is decoding HEVC in software because WebCodecs does
+                not expose the HEVC decoder. If your operating system has an HEVC
+                decoder, enabling it in the browser can restore hardware decoding.
+            </p>
+
+            <h3>Firefox</h3>
+            <ul>
+                <li>Open <code>about:config</code> and accept the warning.</li>
+                <li>Set the preference below to <code>true</code>, then reload this page.</li>
+                <li>Check <code>about:support</code> → Codec Support to confirm HEVC is available.</li>
+            </ul>
+            <div class="pref-block"><button class="copy-pref" data-target="ffPrefs" type="button">Copy</button><span id="ffPrefs">dom.media.webcodecs.h265.enabled = true</span></div>
+            <p class="dialog-note">
+                This requires a platform HEVC decoder (VA-API on Linux, Media
+                Foundation on Windows, VideoToolbox on macOS). Without one, the
+                WASM fallback remains the only option.
+            </p>
+
+            <h3>LibreWolf</h3>
+            <p>
+                LibreWolf enables Resist Fingerprinting (RFP) and Fingerprinting
+                Protection (FPP) by default. RFP removes <code>VideoDecoder</code>
+                entirely and randomizes canvas extraction; the FPP
+                <code>WebCodecs</code> target also hides it.
+            </p>
+            <p>
+                Recommended: keep the protections and exempt only this player's
+                hostname (hostname only — no scheme, no port). Separate multiple
+                hosts with spaces.
+            </p>
+            <div class="pref-block"><button class="copy-pref" data-target="lwSitePrefs" type="button">Copy</button><span id="lwSitePrefs">privacy.resistFingerprinting.exemptedDomains = player.example.com
+dom.media.webcodecs.h265.enabled = true</span></div>
+            <p>
+                Or disable RFP and exclude the WebCodecs target from FPP (this
+                reduces fingerprinting protection for every site):
+            </p>
+            <div class="pref-block"><button class="copy-pref" data-target="lwGlobalPrefs" type="button">Copy</button><span id="lwGlobalPrefs">privacy.resistFingerprinting = false
+privacy.fingerprintingProtection.overrides = +AllTargets,-CSSPrefersColorScheme,-WebCodecs
+dom.media.webcodecs.h265.enabled = true</span></div>
+            <p class="dialog-note">
+                The exemption is what allows both WebCodecs and normal canvas
+                reads on that host; it is per-site, so other sites keep RFP/FPP.
+            </p>
+
+            <h3>Other browsers</h3>
+            <p>
+                Chromium-based browsers need a platform HEVC decoder and a build
+                with proprietary codecs; many Linux packages omit them. Safari
+                supports HEVC through WebCodecs on Apple platforms. When no
+                hardware decoder exists, software decoding is expected.
+            </p>
+            <button id="codecFixClose" type="button">Close</button>
+        </dialog>
         <div class="controls" style="width: 100%">
             <div id="progressBar">
                 <div id="progress"></div>
