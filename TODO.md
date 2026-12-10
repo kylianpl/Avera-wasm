@@ -54,14 +54,15 @@
 - **HEVC in Firefox**: `about:support` reports HEVC hardware decoding, but
   Firefox **WebCodecs does not support HEVC** (`hvc1…` unsupported), so the
   player falls back to the WASM libde265 decoder. Measured in headed
-  Firefox: 1080p and 4K HEVC decode at ~17–20 fps (`vOut`/`posted`); the FPS
-  monitor can read higher because it counts presentation attempts. Hardware
-  HEVC is only
-  exposed through native `<video>` in Firefox. The fallback is now explicit:
-  a dismissible notice says `HEVC (WxH) is decoded in software (WASM)…`,
-  and `[stats]` exposes `vDec=wasm|webcodecs` (`3d89e87`). Tracked in
-  issue #3 (Review). Options: optional native `<video>` fallback for HEVC,
-  or recommend Chromium/another browser for 4K HEVC.
+  Firefox: 1080p and 4K HEVC decode at ~17–20 fps (`vOut`/`posted`) when
+  using the WASM fallback; the FPS monitor can read higher because it counts
+  presentation attempts. Firefox hides HEVC WebCodecs behind
+  `dom.media.webcodecs.h265.enabled` (default false): enabling it works when
+  the OS exposes an HEVC decoder (verified on Linux/VA-API). The fallback is
+  now explicit: a notice says `HEVC (WxH) is decoded in software (WASM)…`
+  with a **How to fix** panel (Firefox + LibreWolf), and `[stats]` exposes
+  `vDec=wasm|webcodecs` (`3d89e87`, `0cd1515`). Tracked in issue #3
+  (Review).
 - **Background window**: audio and the worker pipeline kept running, but the
   UI clock/progress were driven by rAF and appeared frozen. The UI is now
   refreshed from the 200 ms media-time interval too (throttled in background
@@ -73,3 +74,11 @@
   continued, no freeze. AC-3 switch issues above remain.
 - Diagnostics: `[stats]` now shows `retries N` (Range retries/stream
   timeouts) to distinguish server stalls from CPU contention.
+
+## Browser support tracking
+
+- `BROWSERS.md`: verified Firefox/LibreWolf preferences (HEVC WebCodecs,
+  RFP/FPP and canvas), plus Safari/Chromium/Opera status.
+- Upstream trackers: #10 (Firefox HEVC default), #11 (RFP/FPP hide
+  WebCodecs), #12 (Safari), #13 (Chromium/Opera), meta #14; milestone
+  `Browser compatibility`.
