@@ -135,9 +135,10 @@ Package versions move; these were checked on 2026-12-10.
 - **Ubuntu**: Firefox is a snap; H.264/AAC/HEVC software decode works, but
   hardware decode can report Unsupported in `about:support` because of the
   snap's Mesa/FFmpeg stack. Chromium snap ships codecs.
-- **Fedora 45**: Fedora's `ffmpeg-free` lacks native H.264/HEVC decoders and
-  `mozilla-openh264` covers WebRTC only. Firefox needs RPM Fusion full
-  `ffmpeg` for general H.264/AAC/HEVC. Fedora Chromium is compiled without
+- **Fedora 45**: Fedora's `ffmpeg-free` lacks native H.264/HEVC decoders.
+  `mozilla-openh264` may decode some H.264 files but is aimed at WebRTC;
+  WebCodecs reports no H.264 decoder until RPM Fusion's full `ffmpeg` is
+  installed. Firefox needs it for general H.264/AAC/HEVC. Fedora Chromium is compiled without
   proprietary codecs and **`chromium-freeworld` was retired in 2023**;
   installing ffmpeg does not fix it. Use Google Chrome, Flathub Chromium
   (with the Codecs extension) or Firefox. WebKitGTK needs

@@ -143,7 +143,7 @@ function fedoraCodecStep(browser) {
   }
   return {
     title: "Fedora: install the full codec stack (RPM Fusion)",
-    text: "Fedora ships ffmpeg-free without native H.264/HEVC decoders; OpenH264 covers WebRTC only. RPM Fusion provides the full ffmpeg and GStreamer codecs. Silverblue/Kinoite: use rpm-ostree install and reboot, or install libavcodec-freeworld.",
+    text: "Fedora ships ffmpeg-free without native H.264/HEVC decoders. OpenH264 may decode some H.264 files but is aimed at WebRTC, and WebCodecs reports no H.264 decoder until RPM Fusion's full ffmpeg is installed. Silverblue/Kinoite: use rpm-ostree install and reboot, or install libavcodec-freeworld.",
     command: cmds.join("\n"),
   };
 }
