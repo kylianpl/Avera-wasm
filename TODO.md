@@ -86,5 +86,6 @@
 - Browser smoke test 2026-12-10: Chromium 159, Opera 142 and Angelfish
   (QtWebEngine 6.140) work with H.264/AV1 WebCodecs and HEVC via WASM;
   WebKitGTK 2.54.4 supports H.264/HEVC/AV1 WebCodecs but needs
-  `JSC_useSharedArrayBuffer=true`; Ladybird 2026.50.1 has no WebCodecs and
-  renders no frames.
+  `JSC_useSharedArrayBuffer=true`; Ladybird 2026.50.1 lacks `VideoDecoder`,
+  `AudioDecoder` and `VideoFrame`, so both WebCodecs and the WASM fallback
+  render no frames.

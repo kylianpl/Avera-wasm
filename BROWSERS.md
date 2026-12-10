@@ -125,21 +125,24 @@ Tested with WebKitGTK 2.54.4 (MiniBrowser) on 2026-12-10:
   `undefined`** even though `crossOriginIsolated` is true. The player
   allocates a SAB at module load, so it never initializes. This is a
   WebKitGTK/JSC default, not a COOP/COEP problem.
-- Epiphany 51.3 (same engine) was installed, but its WebDriver automation
-  session did not complete here (navigation timeout with xdg-desktop-portal /
-  D-Bus warnings). MiniBrowser is the engine-level result; Epiphany needs a
-  manual run.
+- Epiphany 51.3 (same engine) was installed, but its automation mode crashed
+  here with `ephy_embed_container_get_active_child` assertion failures under
+  both Wayland and Xvfb (portal/D-Bus warnings). MiniBrowser is the
+  engine-level result; Epiphany needs a manual desktop run.
+- No `JSC_useAtomics` option is needed; `JSC_useSharedArrayBuffer=true` alone
+  is sufficient.
 
 ## Ladybird
 
 Ladybird 2026.50.1 (alpha, official Arch package / AppImage) was tested
 headless and headed through `ladybird-driver` (WebDriver):
 
-- `VideoDecoder` and `AudioDecoder` are **undefined** — no WebCodecs.
+- `VideoDecoder`, `AudioDecoder` and **`VideoFrame`** are undefined.
 - H.264 and HEVC playback produce zero decoded/presented frames. The HEVC
-  notice appears because the WASM fallback path starts, but nothing is
-  rendered. `SharedArrayBuffer`, `OffscreenCanvas` and cross-origin isolation
-  are available.
+  notice appears because the libde265 WASM fallback starts, but it calls
+  `new VideoFrame(...)` and throws `ReferenceError: 'VideoFrame' is not
+  defined`. `SharedArrayBuffer`, `OffscreenCanvas`, WebGL2 and cross-origin
+  isolation are available.
 - The player is not usable on Ladybird until it implements WebCodecs (or the
   renderer path is fixed). Tracked upstream.
 
