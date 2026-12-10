@@ -55,3 +55,5 @@ monitor (which counts attempts and can read higher).
 2. For remote checks, record container/codecs/resolution/size and the
    measured `vOut`, `posted`, `ioRetries`, seek times and switch offsets.
 3. Update this table and the totals; keep the source description generic.
+
+Browser smoke results (Firefox, Chromium, Opera, Angelfish, WebKitGTK, Ladybird) are in [`BROWSERS.md`](../BROWSERS.md).

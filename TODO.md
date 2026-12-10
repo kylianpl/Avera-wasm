@@ -80,5 +80,11 @@
 - `BROWSERS.md`: verified Firefox/LibreWolf preferences (HEVC WebCodecs,
   RFP/FPP and canvas), plus Safari/Chromium/Opera status.
 - Upstream trackers: #10 (Firefox HEVC default), #11 (RFP/FPP hide
-  WebCodecs), #12 (Safari), #13 (Chromium/Opera), meta #14; milestone
-  `Browser compatibility`.
+  WebCodecs), #12 (Safari/WebKit), #13 (Chromium/Opera), #15
+  (WebKitGTK/Epiphany SharedArrayBuffer), #16 (Ladybird), meta #14;
+  milestone `Browser compatibility`.
+- Browser smoke test 2026-12-10: Chromium 159, Opera 142 and Angelfish
+  (QtWebEngine 6.140) work with H.264/AV1 WebCodecs and HEVC via WASM;
+  WebKitGTK 2.54.4 supports H.264/HEVC/AV1 WebCodecs but needs
+  `JSC_useSharedArrayBuffer=true`; Ladybird 2026.50.1 has no WebCodecs and
+  renders no frames.
