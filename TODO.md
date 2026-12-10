@@ -1,29 +1,37 @@
 # TODO
 
-## Audio track switch (AC-3) — remaining issues
+## Fixed (2026-12-10)
+
+- **4K60 playback stalls**: HTTP Range requests (or the long-lived stream)
+  could hang for seconds; the demux position and I/O froze together, and
+  video `fed/out` stopped. Added a 6 s abort timeout with 3 attempts per
+  block (`app/demux-worker.js`) and a 6 s read timeout on the stream.
+  Headed Firefox (Wayland, RX 6800) now plays BBB 4K60 at ~60 fps with no
+  stalls and no drops.
+- **Hardware decode confirmed**: `about:support` → Media → Codec Support:
+  H264, HEVC, VP9 and AV1 report **Hardware Decoding: Supported** (VP8 HW
+  unsupported, as expected).
+- **Video-only timing**: without an audio track there is no AudioContext;
+  the player falls back to its wall-clock timeline and frames are presented
+  against their PTS. Tested with `beta-60s-video.mkv`: ring=null, frames
+  advance normally.
+
+## Audio track switch (AC-3) — remaining
 
 - Occasional freeze/unfreeze cycles after switching to AC-3.
 - Sometimes the player does not enter the paused/buffering state (possibly
   another thread/worker keeps running).
 - AC-3 switches are slower than MP3 (WASM decoder init + demux read:
-  ~0.8–3.5 s vs ~0.1–0.3 s). The audio can start slightly before the video,
-  and the video catches up (short fast-forward).
-- Not fixed yet (deferred on purpose).
+  ~0.8–3.5 s vs ~0.1–0.3 s). Audio may start slightly before the video and
+  the video catches up (short fast-forward).
+- Not fixed yet (deferred).
 
 ### Ideas
 
-- Preload the E-AC-3/AC-3 WASM decoder at open time to cut the switch cost.
+- Preload the E-AC-3/AC-3 WASM decoder at open time.
 - Seamless switch: keep the old audio ring/worklet playing until the new
-  track is primed, then swap at the same media time (avoids silence and
-  audio-before-video).
-- Add a two-audio-track fixture (flashes + beeps at 1/4/7 s) and an E2E
-  scenario that switches at 2 s, then measures the A/V offset objectively.
-- Investigate pause/stop propagation: ensure the render and presentation
-  loops and the demux worker honor the paused state during a switch.
-
-## Known limitations
-
-- 4K60 H.264 decoded in software cannot run in real time: audio stays
-  master and smooth, video is best-effort (frames dropped when needed).
-  Hardware decoding or a lighter source is required for perfect 4K60.
-- No GOP skipping for slow decoders: it starved audio and was unreliable.
+  track is primed, then swap at the same media time.
+- Two-audio-track E2E fixture (`tests/fixtures/av-sync-2audio.mkv` is
+  ready): switch at 2 s and measure the post-switch A/V offset objectively.
+- Investigate pause/stop propagation to the render/presentation loops and
+  the demux worker.

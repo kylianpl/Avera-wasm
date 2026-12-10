@@ -47,6 +47,17 @@ let demandBlock = -1;   // dernier bloc explicitement demandé (feedTrigger)
 let seqFails = 0;       // échecs stream consécutifs (repli Range pur au-delà)
 const SEQ_MAX_FAILS = 3;
 
+/** read() with timeout: a stalled HTTP stream must not freeze the read-ahead. */
+function readWithTimeout(reader, ms) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("stream timeout")), ms);
+    reader.read().then(
+      (v) => { clearTimeout(t); resolve(v); },
+      (e) => { clearTimeout(t); reject(e); },
+    );
+  });
+}
+
 function seqCancel() {
   seqEpoch++;
   seqPumping = false;
@@ -93,7 +104,7 @@ async function seqPump(fromOff, gen, epoch) {
           seqNext >= sizeNow) return;
       let rd;
       try {
-        rd = await reader.read();
+        rd = await readWithTimeout(reader, 6000);
       } catch (e) {
         if (e?.name === "AbortError") return;
         throw e;
@@ -191,23 +202,47 @@ async function fetchBlock(deviceName, blockStart, fetchLen, gen) {
   if (rangePromises.has(key)) return rangePromises.get(key);
   const promise = (async () => {
     const end = blockStart + fetchLen - 1;
-    const t0 = performance.now();
-    const response = await fetch(url, {
-      headers: { Range: `bytes=${blockStart}-${end}` },
-      signal: abort?.signal,
-    });
-    if (gen !== generation) return;
-    if (!response.ok && response.status !== 206) {
-      throw new Error(`HTTP ${response.status} for range ${blockStart}-${end}`);
+    let lastErr = null;
+    // 3 attempts, 6 s max each: a server/connection that stops responding
+    // must not stall the demux (and therefore the whole player) for seconds.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (gen !== generation || abort?.signal.aborted) return;
+      const t0 = performance.now();
+      const ctl = new AbortController();
+      const onAbort = () => ctl.abort();
+      abort?.signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => ctl.abort(), 6000);
+      try {
+        const response = await fetch(url, {
+          headers: { Range: `bytes=${blockStart}-${end}` },
+          signal: ctl.signal,
+        });
+        if (gen !== generation) return;
+        if (!response.ok && response.status !== 206) {
+          throw new Error(`HTTP ${response.status} for range ${blockStart}-${end}`);
+        }
+        let data = new Uint8Array(await response.arrayBuffer());
+        const wire = data.length; // network bytes (200 = whole file)
+        if (response.status === 200) data = data.subarray(blockStart, blockStart + fetchLen);
+        ioRequests++;
+        ioBytes += wire;
+        ioMillis += performance.now() - t0;
+        if (!ioStartedAt) ioStartedAt = t0;
+        await lib.ff_block_reader_dev_send(deviceName, blockStart, data);
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (gen !== generation || abort?.signal.aborted) return;
+        if (attempt < 2) {
+          console.debug(`[demux] range retry ${attempt + 1} @${blockStart}`, e?.message ?? e);
+          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        }
+      } finally {
+        clearTimeout(timer);
+        abort?.signal.removeEventListener("abort", onAbort);
+      }
     }
-    let data = new Uint8Array(await response.arrayBuffer());
-    const wire = data.length; // octets réseau (200 = fichier entier, cf. dessous)
-    if (response.status === 200) data = data.subarray(blockStart, blockStart + fetchLen);
-    ioRequests++;
-    ioBytes += wire;
-    ioMillis += performance.now() - t0;
-    if (!ioStartedAt) ioStartedAt = t0;
-    await lib.ff_block_reader_dev_send(deviceName, blockStart, data);
+    throw lastErr ?? new Error(`range fetch failed ${blockStart}-${end}`);
   })().finally(() => {
     rangePromises.delete(key);
   });
