@@ -350,6 +350,19 @@ document.addEventListener("DOMContentLoaded", async function () {
       .replace(/"/g, "&quot;");
   }
 
+  function subtitleCueKey(c) {
+    return `${c.startNs}:${c.endNs}:${c.text}`;
+  }
+
+  function mergeSubtitleCues(cues) {
+    const byKey = new Map(subtitleCues.map((c) => [subtitleCueKey(c), c]));
+    for (const c of cues) {
+      const k = subtitleCueKey(c);
+      if (!byKey.has(k)) byKey.set(k, c);
+    }
+    subtitleCues = [...byKey.values()].sort((a, b) => a.startNs - b.startNs);
+  }
+
   function updateSubtitleOverlay(currentSeconds) {
     const ov = document.getElementById("subtitleOverlay");
     if (!ov) return;
@@ -672,6 +685,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       var subtitleStream = document.getElementById("subtitleStream");
       subtitleStream.innerHTML = "";
       subtitleStream.onchange = (event) => {
+        subtitleCues = [];
+        updateSubtitleOverlay(getMediaTime());
         worker.postMessage({
           type: "subtitle",
           index: parseInt(event.target.value),
@@ -692,6 +707,10 @@ document.addEventListener("DOMContentLoaded", async function () {
       updateSubtitleOverlay(getMediaTime());
     } else if (e.data.type === "subtitleCues") {
       subtitleCues = e.data.cues ?? [];
+      subtitleCues.sort((a, b) => a.startNs - b.startNs);
+      updateSubtitleOverlay(getMediaTime());
+    } else if (e.data.type === "subtitleCuesProgress") {
+      mergeSubtitleCues(e.data.cues ?? []);
       updateSubtitleOverlay(getMediaTime());
     } else if (e.data.type == "buffering") {
       document.getElementById("buffering").style.display = e.data.buffering

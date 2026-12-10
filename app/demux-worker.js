@@ -357,8 +357,8 @@ async function handleRpc(d) {
         // = sauts périodiques audio/vidéo en beta.) Le staging côté decode
         // (60 paquets/16Mo) borne déjà l'avance ; ici on borne le travail/RPC.
         if (!session) throw new Error("not open");
-        const vIdx = d.videoIdx, aIdx = d.audioIdx;
-        const video = [], audio = [];
+        const vIdx = d.videoIdx, aIdx = d.audioIdx, sIdx = d.subIdx;
+        const video = [], audio = [], subtitles = [];
         let bytes = 0, eof = false, guard = 0;
         const take = (arr, out) => {
           for (const p of arr) { out.push(p); bytes += p.size ?? 0; }
@@ -373,9 +373,10 @@ async function handleRpc(d) {
           if (res < 0) throw new Error(`demux read ${res}`);
           if (vIdx !== -1 && vIdx !== null) take(dict[vIdx] ?? [], video);
           if (aIdx !== -1 && aIdx !== null) take(dict[aIdx] ?? [], audio);
+          if (sIdx !== -1 && sIdx !== null) take(dict[sIdx] ?? [], subtitles);
           if (!Object.keys(dict).length) break; // fenêtre sans paquets : rend la main
         }
-        reply(true, { gen: d.gen, video, audio, eof, pos: session ? String(session.readPos) : null }, [...collectTransfer(video), ...collectTransfer(audio)]);
+        reply(true, { gen: d.gen, video, audio, subtitles, eof, pos: session ? String(session.readPos) : null }, [...collectTransfer(video), ...collectTransfer(audio), ...collectTransfer(subtitles)]);
         break;
       }
       case "seek": {

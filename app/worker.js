@@ -296,6 +296,9 @@ class MediaWorker {
           aFillAgo: this._aFillAt ? Math.round(performance.now() - this._aFillAt) : null,
           ringMin: this._ringMin == null ? null : this._ringMin,
           staleClock: this._staleClockUpdates ?? 0,
+          subIdx: this.subtitleStreamIndex ?? -1,
+          subPkts: this._subPkts ?? 0,
+          subCues: this._subProgress?.size ?? 0,
           ringSecs: (() => { try {
             return this.ringbuffer ? (this.ringbuffer.capacity() - this.ringbuffer.available_write()) / (this.channelCount * this.audioSampleRate) : null;
           } catch { return null; } })(),
@@ -538,6 +541,16 @@ class MediaWorker {
     this._subScan = null;
     this._subScanToken = (this._subScanToken ?? 0) + 1;
     this.subtitleCues = [];
+    this.subtitleStreamIndex = -1;
+    this._subParser = null;
+    this._subProgress = new Map();
+    this._subProgressLogged = false;
+    this._subPktLogged = false;
+    this._subPkts = 0;
+    if (this._subProgressTimer) {
+      clearTimeout(this._subProgressTimer);
+      this._subProgressTimer = null;
+    }
   }
 
   streamTimestamp(seconds, streamIndex) {
@@ -1064,9 +1077,42 @@ class MediaWorker {
   // Sélection sous-titres : scan complet sur session dédiée (curseurs A/V
   // intacts), décodage en cues absolues (le seek n'a rien à refaire).
   // Léger et sans seek : pas de buffering, pas de reset décodeurs.
+  subCueKey(c) {
+    return `${c.startNs}:${c.endNs}:${c.text}`;
+  }
+
+  postSubProgress(force = false) {
+    if (!this._subParser) return;
+    const now = performance.now();
+    if (!force && now - (this._subProgressPostedAt ?? 0) < 500) {
+      if (!this._subProgressTimer) {
+        this._subProgressTimer = setTimeout(() => {
+          this._subProgressTimer = null;
+          this.postSubProgress(true);
+        }, 500);
+      }
+      return;
+    }
+    this._subProgressPostedAt = now;
+    const cues = [...this._subProgress.values()].sort((a, b) => a.startNs - b.startNs);
+    this.subtitleCues = cues;
+    if (!this._subProgressLogged && cues.length) {
+      this._subProgressLogged = true;
+      console.info(`[sub] progressive: ${cues.length} cue(s) while scanning`);
+    }
+    self.postMessage({ type: "subtitleCuesProgress", cues });
+  }
+
   async selectSubtitle(streamIndex) {
     this.subtitleStreamIndex = streamIndex;
     this.subtitleCues = [];
+    this._subParser = null;
+    this._subProgress = new Map();
+    this._subProgressPostedAt = 0;
+    if (this._subProgressTimer) {
+      clearTimeout(this._subProgressTimer);
+      this._subProgressTimer = null;
+    }
     // Un scan précédent (ou un changement de piste) annule le précédent.
     try { this._subScan?.terminate(); } catch {}
     this._subScan = null;
@@ -1084,6 +1130,10 @@ class MediaWorker {
       self.postMessage({ type: "subtitleCues", cues: [] });
       return;
     }
+    // Progressive cues: the normal playback reads return subtitle packets too,
+    // so cues appear while the full scan is still downloading the file.
+    this._subParser = parse;
+    this._subFamily = family;
     // Scan dans un WORKER DÉDIÉ : le démux de lecture n'est jamais bloqué
     // (le faire ici sérialisait le mutex RPC pendant des secondes → audio
     // affamé, dérive, stall — vu sur un épisode de 24 min).
@@ -1102,6 +1152,7 @@ class MediaWorker {
           }
           cues.sort((a, b) => a.startNs - b.startNs);
           this.subtitleCues = cues;
+          this._subProgress = new Map(cues.map((c) => [this.subCueKey(c), c]));
           console.log(`[sub] track ${streamIndex} (${family}): ${cues.length} cues in ${d.ms} ms`);
           self.postMessage({ type: "subtitleCues", cues });
         } else if (d?.type === "error") {
@@ -1918,6 +1969,7 @@ class MediaWorker {
         videoIdx: this.videoStreamIndex,
         audioIdx: this.audioStreamIndex,
         audioFirst: !!(opts && opts.audioFirst),
+        subIdx: this.subtitleStreamIndex >= 0 && this._subParser ? this.subtitleStreamIndex : -1,
       });
       this._readRpcMs = performance.now() - tRpc;
       this._readRpcs = (this._readRpcs ?? 0) + 1;
@@ -1928,6 +1980,13 @@ class MediaWorker {
     if (ep !== this.seekSerial || serial !== this.seekSerial) return false; // périmé : on jette, on continue
     if (r.gen !== gen) return true; // périmé (seek entre-temps) : on ignore, on continue
     if (r.pos != null) this._demuxPos = r.pos; // debug beta (traçage EOF fantôme)
+    if (r.subtitles?.length) {
+      this._subPkts = (this._subPkts ?? 0) + r.subtitles.length;
+      if (!this._subPktLogged) {
+        this._subPktLogged = true;
+        console.info(`[sub] progressive packets flowing (${r.subtitles.length} in first batch)`);
+      }
+    }
     if (r.eof) this.fileEnded = true;
     let gotPackets = false;
     for (const packet of r.video ?? []) {
@@ -1937,6 +1996,20 @@ class MediaWorker {
     for (const packet of r.audio ?? []) {
       this.enqueuePacket("audio", packet);
       gotPackets = true;
+    }
+    if (r.subtitles?.length && this._subParser && this.subtitleStreamIndex >= 0) {
+      let added = false;
+      for (const packet of r.subtitles) {
+        let cue = null;
+        try { cue = packetToCue(packet, this._subParser(packet.data)); } catch {}
+        if (!cue) continue;
+        const k = this.subCueKey(cue);
+        if (!this._subProgress.has(k)) {
+          this._subProgress.set(k, cue);
+          added = true;
+        }
+      }
+      if (added) this.postSubProgress();
     }
     return gotPackets;
   }
