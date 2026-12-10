@@ -130,8 +130,8 @@ async function play(page) {
   await page.waitForFunction(() => !!window.__tapDest?.stream, null, { timeout: 8000 }).catch(() => {});
 }
 
-async function startRecording(page, seconds) {
-  return page.evaluate(async ({ seconds }) => {
+async function startRecording(page, seconds, opts = {}) {
+  return page.evaluate(async ({ seconds, switchAt }) => {
     const cap = window.__capture;
     if (!cap) throw new Error("mode capture absent (?capture=1)");
     const v = cap.canvas.captureStream(25);
@@ -144,6 +144,16 @@ async function startRecording(page, seconds) {
     window.__rec = { rec, chunks: [], started: performance.now() };
     rec.ondataavailable = (e) => { if (e.data.size) window.__rec.chunks.push(e.data); };
     rec.start(250);
+    if (switchAt != null) {
+      setTimeout(() => {
+        const sel = document.getElementById("audioStream");
+        if (!sel) return;
+        const opt = [...sel.options].find((o) => /ac3|eac3/i.test(o.textContent));
+        if (!opt) return;
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      }, switchAt * 1000);
+    }
     await new Promise((r) => setTimeout(r, seconds * 1000));
     await new Promise((resolve) => {
       rec.onstop = resolve;
@@ -157,7 +167,7 @@ async function startRecording(page, seconds) {
       bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
     }
     return { b64: btoa(bin), mime: blob.type, frames: cap.frames ?? 0 };
-  }, { seconds });
+  }, { seconds, switchAt: opts.switchAt ?? null });
 }
 
 function saveRecording(b64, path) {
@@ -331,6 +341,77 @@ async function scenarioSync(browser, name) {
   return { st, frames: frames.length };
 }
 
+async function scenarioSwitch(browser, name) {
+  console.log(`\n== [${name}] audio track switch (av-sync-2audio.mkv)`);
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  const logs = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    logs.push(m.text());
+    if (m.type() === "error") errors.push(m.text());
+  });
+  await page.addInitScript(INIT);
+  await openPlayer(page, FIX("av-sync-2audio.mkv"), "&capture=1");
+  await play(page);
+  const hasAudio = await audioAvailable(page);
+  if (!hasAudio) skip("audio (headless sans périphérique)", "AudioContext suspendu — sync audio non testable ici");
+  const before = await statsFrom(page);
+  const rec = await startRecording(page, 10, { switchAt: 2 });
+  const out = join(OUT, `${name}-switch.webm`);
+  await saveRecording(rec.b64, out);
+  const selected = await page.evaluate(() => {
+    const s = document.getElementById("audioStream");
+    return {
+      value: s.value,
+      text: s.selectedOptions[0]?.textContent ?? "",
+      options: [...s.options].map((o) => o.textContent),
+    };
+  });
+  check("switch vers AC-3 effectué", /ac3/i.test(selected.text), `${selected.value}: ${selected.text}`);
+  check("log [stream] audio → 2", logs.some((l) => /\[stream\] audio → 2/.test(l)), "");
+  const frames = analyzeVideo(out);
+  const audio = analyzeAudio(out);
+  const flashes = firstFlashes(frames).filter((t) => t > 0.2);
+  check("enregistrement vidéo non vide", frames.length > 100, `${frames.length} frames`);
+  check("frames non noires", frames.some((f) => f.mean > 100), `max mean=${Math.round(Math.max(...frames.map((f) => f.mean)))}`);
+  check("flashs 1/4/7 s présents après switch", flashes.length >= 3, `t=${flashes.map((t) => t.toFixed(2)).join(", ")}`);
+  const afterSwitch = flashes.filter((t) => t > 2.5);
+  check("flashs après le switch", afterSwitch.length >= 2, `t=${afterSwitch.map((t) => t.toFixed(2)).join(", ")}`);
+  if (hasAudio && audio) {
+    const onsets = audio.onsets.filter((_, i) => i < 5);
+    check("audio présent et non silencieux après switch", audio.peak > 0.05, `pic=${audio.peak.toFixed(3)} durée=${audio.duration.toFixed(1)}s`);
+    const postOnsets = onsets.filter((t) => t > 2.5);
+    check("beeps après le switch", postOnsets.length >= 2, `onsets=${onsets.map((t) => t.toFixed(2)).join(", ")}`);
+    if (afterSwitch.length && postOnsets.length) {
+      const latMs = await page.evaluate(() => {
+        const a = window.__e2e?.audioState?.();
+        return a ? ((a.outputLatency ?? 0) + (a.baseLatency ?? 0)) * 1000 : 0;
+      });
+      const offsets = afterSwitch.map((f) => {
+        const near = postOnsets.reduce((b, o) => (Math.abs(o - f) < Math.abs(b - f) ? o : b), postOnsets[0]);
+        return near - f + latMs / 1000;
+      });
+      check("synchro A/V après switch (< 150 ms)", Math.max(...offsets.map(Math.abs)) < 0.15,
+        `décalages=${offsets.map((o) => (o * 1000).toFixed(0) + "ms").join(", ")}` +
+        ` (latence sortie ${latMs.toFixed(0)} ms compensée)`);
+    }
+  }
+  await page.waitForTimeout(1500);
+  const advanced = await page.evaluate(() => document.getElementById("currentTime").textContent);
+  check("lecture toujours active après le switch", advanced !== "Loading..." && advanced !== "00:00", advanced);
+  const after = await statsFrom(page);
+  check("frames postées après le switch", after.posted > before.posted, `${before.posted} → ${after.posted}`);
+  if (hasAudio) {
+    check("aucune dérive A/V > 100 ms signalée après switch", after.driftMax < 100,
+      after.driftSamples ? `${after.driftMax.toFixed(0)} ms sur ${after.driftSamples} mesures` : "aucune alerte (seuil 100 ms)");
+  }
+  check("aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return { selected, flashes, audio: hasAudio ? { onsets: audio?.onsets ?? [] } : null, advanced };
+}
+
 async function scenarioPlayback(browser, name) {
   console.log(`\n== [${name}] lecture + seek + rythme (beta-60s.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
@@ -500,6 +581,7 @@ for (const name of BROWSERS) {
   const entry = {};
   try {
     if (SCENARIO === "all" || SCENARIO === "sync") entry.sync = await scenarioSync(browser, name);
+    if (SCENARIO === "all" || SCENARIO === "switch") entry.switch = await scenarioSwitch(browser, name);
     if (SCENARIO === "all" || SCENARIO === "playback") entry.playback = await scenarioPlayback(browser, name);
     if (SCENARIO === "all" || SCENARIO === "hdr") entry.hdr = await scenarioHdr(browser, name);
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);

@@ -9,6 +9,7 @@ et joué, puis on analyse l'enregistrement.
 | Scénario | Fixture | Contrôles |
 |---|---|---|
 | `sync` | `av-sync-10s.mkv` (flashs blancs + beeps à 1/4/7 s) | flashs réellement affichés, période 3 s, audio non silencieux, beeps 3 s, **décalage A/V dans l'enregistrement** (< 120 ms), dérive interne |
+| `switch` | `av-sync-2audio.mkv` | bascule audio AAC→AC-3 en cours de lecture ; flashs/bips après le switch, synchro mesurée |
 | `playback` | `media/beta-60s.mkv` | frames dessinées, taux d'unicité (pas d'image figée), freeze > 500 ms, frames décodées affichées (≥ 85 %), **seek** effectif + reprise |
 | `hdr` | `mkv-hevc-hdr10-pq.mkv` (PQ 100/1000 nits) | tone mapping actif, valeurs SDR attendues (~204/253) |
 | `subs` | `mkv-sub-srt-ass.mkv` | pistes listées, cue SRT/ASS affichée après seek |
