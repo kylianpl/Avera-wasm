@@ -265,6 +265,7 @@ async function statsFrom(page) {
       drawn: lastRender.drawn ?? 0, replaced: lastRender.replaced ?? 0,
       fps: lag.length ? lag[lag.length - 1].fps : null,
       captureFrames: window.__capture?.frames ?? 0,
+      vDec: last.vDec ?? null,
     };
   });
 }
@@ -434,6 +435,10 @@ async function scenarioPlayback(browser, name) {
   }, null, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(800);
   const after = await statsFrom(page);
+  const noticeHidden = await page.evaluate(() =>
+    getComputedStyle(document.getElementById("codecNotice")).display === "none");
+  check("notice logicielle masquée en WebCodecs", noticeHidden && after.vDec === "webcodecs",
+    `vDec=${after.vDec}`);
   const frames = analyzeVideo(join(OUT, `${name}-playback.webm`));
   const unique = new Set(frames.map((f) => f.hash)).size;
   const freezes = [];
@@ -547,6 +552,13 @@ async function scenarioSw(browser, name) {
   await openPlayer(page, FIX("hevc-sample.mkv"), "&capture=1");
   await play(page);
   await page.waitForTimeout(900);
+  const notice = await page.evaluate(() => {
+    const el = document.getElementById("codecNotice");
+    return {
+      visible: !!el && getComputedStyle(el).display !== "none",
+      text: document.getElementById("codecNoticeText")?.textContent ?? "",
+    };
+  });
   const px = await page.evaluate(() => {
     const c = window.__capture.canvas;
     const t = document.createElement("canvas"); t.width = 32; t.height = 18;
@@ -562,6 +574,13 @@ async function scenarioSw(browser, name) {
   check("libde265 utilisé", logs.some((l) => l.includes("libde265")), "");
   check("image SW visible (non noire, contrastée)", px.mean > 10 && px.std > 8,
     `moyenne=${px.mean.toFixed(0)} écart-type=${px.std.toFixed(0)}`);
+  check("notice décodage logiciel affichée", notice.visible, notice.text.slice(0, 90));
+  check("notice explique HEVC/WASM", /HEVC/i.test(notice.text) && /software/i.test(notice.text), notice.text.slice(0, 120));
+  const st = await statsFrom(page);
+  check("stats: décodeur WASM annoncé", st.vDec === "wasm", String(st.vDec));
+  await page.click("#codecNoticeClose");
+  const dismissed = await page.evaluate(() => getComputedStyle(document.getElementById("codecNotice")).display === "none");
+  check("notice refermable", dismissed, "");
   await ctx.close();
   return px;
 }

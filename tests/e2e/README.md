@@ -13,7 +13,7 @@ et joué, puis on analyse l'enregistrement.
 | `playback` | `media/beta-60s.mkv` | frames dessinées, taux d'unicité (pas d'image figée), freeze > 500 ms, frames décodées affichées (≥ 85 %), **seek** effectif + reprise |
 | `hdr` | `mkv-hevc-hdr10-pq.mkv` (PQ 100/1000 nits) | tone mapping actif, valeurs SDR attendues (~204/253) |
 | `subs` | `mkv-sub-srt-ass.mkv` | pistes listées, cue SRT/ASS affichée après seek |
-| `sw` | `hevc-sample.mkv` | décodage logiciel libde265, image visible et contrastée |
+| `sw` | `hevc-sample.mkv` | décodage logiciel libde265, image visible et contrastée, notice « HEVC software » affichée/fermable, `vDec=wasm` |
 
 ## Comment ça marche
 

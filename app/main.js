@@ -424,6 +424,10 @@ document.addEventListener("DOMContentLoaded", async function () {
   const playStopButton = document.getElementById("playStopButton");
   playStopButton.addEventListener("click", toggleVideo);
 
+  document.getElementById("codecNoticeClose")?.addEventListener("click", () => {
+    document.getElementById("codecNotice").style.display = "none";
+  });
+
   document.getElementById("progressBar").addEventListener("click", (event) => {
     if (totalTime > 0) {
       const rect = event.currentTarget.getBoundingClientRect();
@@ -610,6 +614,26 @@ document.addEventListener("DOMContentLoaded", async function () {
       }
       if (DEBUG_STATS) logStatsLine(e.data);
       else console.debug("[av-stats]", JSON.stringify(e.data));
+    } else if (e.data.type === "videoDecoderMode") {
+      const notice = document.getElementById("codecNotice");
+      const text = document.getElementById("codecNoticeText");
+      if (notice && text) {
+        if (e.data.mode === "wasm") {
+          const rawCodec = e.data.codec || "video";
+          const codec = /^(hvc1|hev1)/i.test(rawCodec)
+            ? "HEVC"
+            : rawCodec.toUpperCase();
+          const res = e.data.width && e.data.height
+            ? ` (${e.data.width}x${e.data.height})` : "";
+          text.textContent =
+            `${codec}${res} is decoded in software (WASM) in this browser: ` +
+            "playback may be slow, especially above 1080p. " +
+            "A browser with hardware HEVC support, or a lower-resolution source, will play smoother.";
+          notice.style.display = "flex";
+        } else {
+          notice.style.display = "none";
+        }
+      }
     } else if (e.data.type === "videoStatus") {
       // Update animation state
       isPlaying = e.data.isPlaying;

@@ -299,6 +299,7 @@ class MediaWorker {
           subIdx: this.subtitleStreamIndex ?? -1,
           subPkts: this._subPkts ?? 0,
           subCues: this._subProgress?.size ?? 0,
+          vDec: this.videoDecoderMode ?? null,
           ringSecs: (() => { try {
             return this.ringbuffer ? (this.ringbuffer.capacity() - this.ringbuffer.available_write()) / (this.channelCount * this.audioSampleRate) : null;
           } catch { return null; } })(),
@@ -1336,6 +1337,18 @@ class MediaWorker {
     }
   }
 
+  announceVideoDecoder(mode, videoConfig, vs) {
+    this.videoDecoderMode = mode;
+    self.postMessage({
+      type: "videoDecoderMode",
+      mode,
+      codec: videoConfig?.codec ?? null,
+      width: vs?.width ?? null,
+      height: vs?.height ?? null,
+      softwareForced: !!this._forceSW,
+    });
+  }
+
   async setupVideoDecoder() {
     this.videoUseWebCodecs = false;
     let videoConfig = await LibAVJSWebCodecs.videoStreamToConfig(
@@ -1366,6 +1379,7 @@ class MediaWorker {
         error: (e) => console.error("VideoDecoder error:", e),
       });
       this.WCVideoDecoder.configure(videoConfig);
+      this.announceVideoDecoder("webcodecs", videoConfig, vs);
       const px = Number(vs?.width ?? 0) * Number(vs?.height ?? 0);
       console.info(
         `[video] ${videoConfig.codec} ${vs?.width ?? "?"}x${vs?.height ?? "?"}` +
@@ -1383,6 +1397,7 @@ class MediaWorker {
         `[video] ${videoConfig.codec} not supported by WebCodecs → WASM software decoder (slow)`,
       );
       await this.setupFallbackVideoDecoder();
+      this.announceVideoDecoder("wasm", videoConfig, vs);
     }
   }
 
