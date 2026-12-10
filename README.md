@@ -20,9 +20,13 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 - **`queueMicrotask`-based pipeline pump** — no `setTimeout(fn, 0)` in hot paths
 - Dynamic stream switching (video/audio track selection)
 - In-player browser help for HEVC/software decoding (Firefox, LibreWolf)
+- Browser troubleshooting page (`app/troubleshoot.html`): detects the
+  browser/codecs, asks for the distro, and gives steps (Fedora RPM Fusion,
+  ESR updates, LibreWolf/RFP, WebKitGTK SAB, Ladybird)
 
 See [BROWSERS.md](./BROWSERS.md) for WebCodecs/HEVC support, LibreWolf
-fingerprinting protections, and the exact `about:config` settings.
+fingerprinting protections, the exact `about:config` settings, and the
+tested browser matrix.
 
 ## Getting Started
 

@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>AVera Player — Browser troubleshooting</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: #101010; color: #e8e8e8;
+    font-family: system-ui, sans-serif; line-height: 1.5;
+  }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 24px 0 8px; color: #ffd479; }
+  p { margin: 6px 0; }
+  a { color: #8ecbff; }
+  .sub { color: #9a9a9a; margin-bottom: 18px; }
+  .card {
+    background: #181818; border: 1px solid #303030; border-radius: 8px;
+    padding: 16px 18px; margin: 12px 0;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+  .fact { background: #111; border: 1px solid #2a2a2a; border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+  .fact b { display: block; color: #9a9a9a; font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  .ok { color: #8ee28e; }
+  .bad { color: #ff8f8f; }
+  .warn { color: #ffd479; }
+  label { display: block; font-size: 13px; color: #bdbdbd; margin: 12px 0 4px; }
+  select, input, button {
+    font: inherit; color: #eee; background: #1f1f1f; border: 1px solid #3a3a3a;
+    border-radius: 6px; padding: 7px 9px;
+  }
+  select, input { width: 100%; max-width: 420px; }
+  button { cursor: pointer; }
+  button:hover { border-color: #666; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .verdict { border-left: 4px solid #666; }
+  .verdict.ok { border-left-color: #4caf50; }
+  .verdict.warn { border-left-color: #ffb300; }
+  .verdict.blocked { border-left-color: #e53935; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; text-transform: uppercase; letter-spacing: .04em; }
+  .badge.ok { background: #1d3a1d; color: #8ee28e; }
+  .badge.warn { background: #3a2d00; color: #ffd479; }
+  .badge.blocked { background: #3a1414; color: #ff8f8f; }
+  pre {
+    white-space: pre-wrap; word-break: break-word; background: #0b0b0b;
+    border: 1px solid #2d2d2d; border-radius: 6px; padding: 10px 12px;
+    font-size: 13px; color: #b8e6b8; margin: 8px 0;
+  }
+  .prewrap { position: relative; }
+  .prewrap button { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; }
+  .step { margin: 10px 0; }
+  .step-title { font-weight: 600; margin-bottom: 2px; }
+  details { margin-top: 12px; color: #9a9a9a; font-size: 13px; }
+  .links a { display: inline-block; margin-right: 14px; }
+  .muted { color: #8a8a8a; font-size: 13px; }
+  .hidden { display: none !important; }
+  @media (max-width: 640px) { body { padding: 14px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Browser troubleshooting</h1>
+  <p class="sub">
+    AVera Player needs WebCodecs, cross-origin isolation, SharedArrayBuffer and a
+    video decoder. This page detects what your browser exposes, then gives the
+    steps for your distribution and browser.
+    <a href="./index.html">← Back to the player</a>
+  </p>
+
+  <div class="card">
+    <h2>Detected environment</h2>
+    <p class="muted" id="detectedSummary">Detecting…</p>
+    <div class="grid" id="features"></div>
+    <details id="rawDetails">
+      <summary>Raw values</summary>
+      <pre id="raw"></pre>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>Your setup</h2>
+    <div class="row">
+      <div style="flex:1 1 260px">
+        <label for="browser">Browser</label>
+        <select id="browser"></select>
+      </div>
+      <div style="flex:1 1 220px">
+        <label for="distro">Distribution / OS</label>
+        <select id="distro"></select>
+      </div>
+      <div style="flex:0 1 160px">
+        <label for="version">Version (if known)</label>
+        <input id="version" placeholder="e.g. 153.0" />
+      </div>
+      <div>
+        <button id="redetect" type="button">Re-detect</button>
+      </div>
+    </div>
+    <p class="muted" id="selectionNote"></p>
+  </div>
+
+  <div class="card verdict" id="verdict" aria-live="polite">
+    <div class="badge warn" id="badge">…</div>
+    <h2 id="verdictTitle" style="margin-top:0">Diagnosis</h2>
+    <p id="verdictSummary"></p>
+    <div id="steps"></div>
+    <div class="links" id="links"></div>
+  </div>
+
+  <p class="muted">
+    Full matrix and verified notes: <a href="https://git.kytech.fr/Kylian/avera-wasm/src/branch/main/BROWSERS.md">BROWSERS.md</a>.
+    Preferences are changed in <code>about:config</code> (Firefox family) or the browser settings; commands are copy/paste only.
+  </p>
+</main>
+
+<script type="module">
+import {
+  BROWSERS, DISTROS, detectBrowser, detectOs, normalizeFeatures, diagnose,
+} from "./troubleshoot-core.mjs";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+}[c]));
+
+const params = new URLSearchParams(location.search);
+const forcedBrowser = params.get("browser");
+const forcedDistro = params.get("distro");
+const forcedVersion = params.get("version");
+
+function fillSelect(el, options, value) {
+  el.innerHTML = options.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join("");
+  if (options.some(([v]) => v === value)) el.value = value;
+}
+
+fillSelect($("browser"), BROWSERS, forcedBrowser || "auto");
+fillSelect($("distro"), DISTROS, forcedDistro || "auto");
+if (forcedVersion) $("version").value = forcedVersion;
+
+let detected = { browser: "other", engine: "unknown", version: "", os: "unknown" };
+let features = null;
+
+const timeout = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
+
+async function canVideo(codec) {
+  if (typeof VideoDecoder === "undefined") return "no VideoDecoder";
+  try {
+    return await timeout(VideoDecoder.isConfigSupported({ codec }), 3000, "timeout")
+      .then((r) => (r && typeof r === "object" ? !!r.supported : r));
+  } catch (e) {
+    return String(e?.message ?? e);
+  }
+}
+
+async function detectFeatures() {
+  const raw = {
+    ua: navigator.userAgent,
+    platform: navigator.userAgentData?.platform ?? navigator.platform ?? "",
+    secureContext: globalThis.isSecureContext,
+    crossOriginIsolated: globalThis.crossOriginIsolated,
+    sharedArrayBuffer: typeof SharedArrayBuffer,
+    videoDecoder: typeof VideoDecoder,
+    audioDecoder: typeof AudioDecoder,
+    videoFrame: typeof VideoFrame,
+    offscreenCanvas: typeof OffscreenCanvas,
+  };
+  let webgl2 = false;
+  try {
+    const c = document.createElement("canvas");
+    webgl2 = !!c.getContext("webgl2");
+  } catch {}
+  const h264 = await canVideo("avc1.42E01E");
+  const hevc = await canVideo("hvc1.1.6.L93.B0");
+  const av1 = await canVideo("av01.0.04M.08");
+  let audioAac = "no AudioDecoder";
+  if (typeof AudioDecoder !== "undefined") {
+    try {
+      audioAac = !!(await timeout(
+        AudioDecoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2 }),
+        3000, null,
+      ))?.supported;
+    } catch (e) { audioAac = String(e?.message ?? e); }
+  }
+  raw.webgl2 = webgl2;
+  raw.h264 = h264;
+  raw.hevc = hevc;
+  raw.av1 = av1;
+  raw.audioAac = audioAac;
+  return raw;
+}
+
+function fact(label, value, good) {
+  const cls = good === true ? "ok" : good === false ? "bad" : "";
+  return `<div class="fact"><b>${esc(label)}</b><span class="${cls}">${esc(value)}</span></div>`;
+}
+
+function renderDetected(raw) {
+  const f = normalizeFeatures(raw);
+  const items = [
+    fact("Browser", `${detected.browser} ${detected.version || ""}`.trim()),
+    fact("Engine", detected.engine),
+    fact("OS", detected.os),
+    fact("WebCodecs", f.videoDecoder ? "VideoDecoder" : "missing", f.videoDecoder),
+    fact("H.264", f.h264 ? "supported" : "missing", f.h264),
+    fact("HEVC", f.hevc ? "supported" : "missing", f.hevc),
+    fact("AV1", f.av1 ? "supported" : "missing", f.av1),
+    fact("AudioDecoder", f.audioDecoder ? "available" : "missing", f.audioDecoder),
+    fact("VideoFrame", f.videoFrame ? "available" : "missing", f.videoFrame),
+    fact("SharedArrayBuffer", f.sab ? "available" : "missing", f.sab),
+    fact("Cross-origin isolated", f.coi ? "yes" : "no", f.coi),
+    fact("WebGL2", f.webgl2 ? "yes" : "no", f.webgl2),
+  ];
+  $("features").innerHTML = items.join("");
+  $("detectedSummary").textContent =
+    `${detected.browser} ${detected.version || ""} (${detected.engine}) on ${detected.os}`.trim();
+  $("raw").textContent = JSON.stringify(raw, null, 2);
+}
+
+function renderVerdict(result) {
+  const v = $("verdict");
+  v.classList.remove("ok", "warn", "blocked");
+  v.classList.add(result.severity);
+  const badge = $("badge");
+  badge.className = `badge ${result.severity}`;
+  badge.textContent = result.severity === "ok" ? "OK" : result.severity === "warn" ? "Warning" : "Blocked";
+  $("verdictTitle").textContent = result.title;
+  $("verdictSummary").textContent = result.summary;
+
+  const steps = [];
+  for (const step of result.steps || []) {
+    if (!step) continue;
+    const heading = `${step.title ? `<div class="step-title">${esc(step.title)}</div>` : ""}${step.text ? `<div>${esc(step.text)}</div>` : ""}`;
+    if (step.kind === "prefs") {
+      steps.push(`<div class="step">${heading}<div class="prewrap"><button type="button" data-copy>Copy</button><pre>${esc(step.value)}</pre></div></div>`);
+    } else if (step.kind === "command") {
+      steps.push(`<div class="step">${heading}<div class="prewrap"><button type="button" data-copy>Copy</button><pre>${esc(step.value)}</pre></div></div>`);
+    } else {
+      steps.push(`<div class="step">${heading}</div>`);
+    }
+  }
+  $("steps").innerHTML = steps.join("");
+  $("links").innerHTML = (result.links || [])
+    .map(([label, href]) => `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a>`)
+    .join("");
+  $("steps").querySelectorAll("[data-copy]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const pre = button.parentElement.querySelector("pre");
+      try {
+        await navigator.clipboard.writeText(pre.textContent);
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 1500);
+      } catch {
+        button.textContent = "Select manually";
+      }
+    });
+  });
+}
+
+function run() {
+  if (!features) return;
+  const selectedBrowser = $("browser").value;
+  const browser = selectedBrowser === "auto" ? detected.browser : selectedBrowser;
+  const distro = $("distro").value === "auto" ? detected.os : $("distro").value;
+  const version = $("version").value.trim() || detected.version;
+  const note = [];
+  if (selectedBrowser !== "auto" && selectedBrowser !== detected.browser) {
+    note.push(`Detected ${detected.browser}; verdict uses your selection (${selectedBrowser}).`);
+  }
+  if (selectedBrowser === "auto" && detected.browser === "firefox") {
+    note.push("Firefox-based forks (LibreWolf, Floorp, Waterfox, Zen) share this user agent — select yours above.");
+  }
+  $("selectionNote").textContent = note.join(" ");
+  const result = diagnose({ browser, distro, version, os: detected.os, features });
+  renderVerdict(result);
+  params.set("browser", selectedBrowser);
+  params.set("distro", $("distro").value);
+  if ($("version").value.trim()) params.set("version", $("version").value.trim());
+  else params.delete("version");
+  history.replaceState(null, "", `?${params.toString()}`);
+}
+
+async function init() {
+  detected = detectBrowser(navigator.userAgent);
+  detected.os = detectOs(navigator.userAgent, navigator.userAgentData?.platform ?? "");
+  if (detected.browser === "safari" && detected.os === "linux") detected.browser = "webkitgtk";
+
+  let suggestedDistro = detected.os;
+  if (detected.os === "linux") suggestedDistro = "linux-other";
+  if (forcedDistro) fillSelect($("distro"), DISTROS, forcedDistro);
+  else if (suggestedDistro) $("distro").value = suggestedDistro;
+
+  if (forcedBrowser) $("browser").value = forcedBrowser;
+  else $("browser").value = detected.browser === "other" ? "other" : detected.browser;
+  if (!forcedVersion && detected.version) $("version").value = detected.version;
+
+  features = await detectFeatures();
+  renderDetected(features);
+  run();
+}
+
+$("browser").addEventListener("change", run);
+$("distro").addEventListener("change", run);
+$("version").addEventListener("input", run);
+$("redetect").addEventListener("click", async () => {
+  features = await detectFeatures();
+  renderDetected(features);
+  run();
+});
+
+init().catch((e) => {
+  $("detectedSummary").textContent = `Detection failed: ${e?.message ?? e}`;
+});
+</script>
+</body>
+</html>

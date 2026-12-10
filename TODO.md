@@ -83,9 +83,18 @@
   WebCodecs), #12 (Safari/WebKit), #13 (Chromium/Opera), #15
   (WebKitGTK/Epiphany SharedArrayBuffer), #16 (Ladybird), meta #14;
   milestone `Browser compatibility`.
-- Browser smoke test 2026-12-10: Chromium 159, Opera 142 and Angelfish
-  (QtWebEngine 6.140) work with H.264/AV1 WebCodecs and HEVC via WASM;
-  WebKitGTK 2.54.4 supports H.264/HEVC/AV1 WebCodecs but needs
+- Browser smoke test 2026-12-10: Chromium 159, Opera 142, Vivaldi 8.3 and
+  Angelfish (QtWebEngine 6.140) work with H.264/AV1 WebCodecs and HEVC via
+  WASM; WebKitGTK 2.54.4 supports H.264/HEVC/AV1 WebCodecs but needs
   `JSC_useSharedArrayBuffer=true`; Ladybird 2026.50.1 lacks `VideoDecoder`,
   `AudioDecoder` and `VideoFrame`, so both WebCodecs and the WASM fallback
   render no frames.
+- Firefox forks/ESR: Waterfox 6.7.10 enables HEVC WebCodecs by default;
+  Floorp 12.21.5 and Zen 1.26b need `dom.media.webcodecs.h265.enabled`;
+  LibreWolf 161 hides WebCodecs via RFP by default; ESR 153 works (pref for
+  HEVC), ESR 128/115 lack WebCodecs. Debian stable/bookworm ship ESR 153;
+  Fedora needs RPM Fusion for Firefox codecs and Chromium cannot use
+  proprietary codecs (chromium-freeworld retired). Issues #18/#19.
+- In-player troubleshooting page (`app/troubleshoot.html`) with pure
+  detection logic (`app/troubleshoot-core.mjs`) and unit tests; E2E
+  `troubleshoot` scenario.

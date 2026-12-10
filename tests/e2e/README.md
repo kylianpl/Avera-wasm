@@ -17,6 +17,7 @@ Voir aussi la matrice conteneur/codec/audio/sous-titres et les résultats distan
 | `hdr` | `mkv-hevc-hdr10-pq.mkv` (PQ 100/1000 nits) | tone mapping actif, valeurs SDR attendues (~204/253) |
 | `subs` | `mkv-sub-srt-ass.mkv` | pistes listées, cue SRT/ASS affichée après seek |
 | `sw` | `hevc-sample.mkv` | décodage logiciel libde265, image visible et contrastée, notice « HEVC software » affichée/fermable, `vDec=wasm` |
+| `troubleshoot` | `app/troubleshoot.html` | détection navigateur/distro, verdicts (Ladybird bloqué, vieux Chromium, préf HEVC Firefox), guide Fedora/RPM Fusion, liens upstream |
 
 ## Comment ça marche
 

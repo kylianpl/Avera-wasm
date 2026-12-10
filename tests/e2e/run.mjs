@@ -413,6 +413,49 @@ async function scenarioSwitch(browser, name) {
   return { selected, flashes, audio: hasAudio ? { onsets: audio?.onsets ?? [] } : null, advanced };
 }
 
+async function scenarioTroubleshoot(browser, name) {
+  console.log(`\n== [${name}] page de dépannage navigateur`);
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 720 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  const open = async (query) => {
+    await page.goto(`${BASE}/app/troubleshoot.html?${query}`, { waitUntil: "load", timeout: 30000 });
+    await page.waitForFunction(() => {
+      const t = document.getElementById("detectedSummary")?.textContent ?? "";
+      const b = document.getElementById("badge")?.textContent ?? "";
+      return t && !/Detecting/.test(t) && b && b !== "…";
+    }, null, { timeout: 30000 });
+  };
+  const verdict = () => page.evaluate(() => ({
+    badge: document.getElementById("badge")?.textContent ?? "",
+    title: document.getElementById("verdictTitle")?.textContent ?? "",
+    text: document.getElementById("verdict")?.innerText ?? "",
+    features: document.getElementById("features")?.innerText ?? "",
+    links: [...document.querySelectorAll("#links a")].map((a) => a.href),
+  }));
+
+  await open("browser=chromium&distro=fedora&version=90");
+  let v = await verdict();
+  check("dépannage: Chromium 90 bloqué", v.badge === "Blocked" && /too old/i.test(v.title), `${v.badge} ${v.title}`);
+  check("dépannage: guide Fedora/RPM Fusion", /rpmfusion|chromium-freeworld/i.test(v.text), v.text.slice(0, 120));
+  check("dépannage: H.264 détecté", /H\.264/.test(v.features) && /supported/i.test(v.features), v.features.slice(0, 100));
+
+  await open("browser=ladybird&distro=arch");
+  v = await verdict();
+  check("dépannage: Ladybird non supporté", v.badge === "Blocked" && /Ladybird/i.test(v.title), `${v.badge} ${v.title}`);
+  check("dépannage: liens upstream Ladybird", v.links.some((h) => /issues\/16/.test(h)), v.links.join(", "));
+
+  await open("browser=firefox&distro=arch&version=153");
+  v = await verdict();
+  check("dépannage: Firefox HEVC -> préf", v.badge === "Warning" && /dom\.media\.webcodecs\.h265\.enabled/.test(v.text), `${v.badge} ${v.title}`);
+
+  check("dépannage: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return { last: v };
+}
+
 async function scenarioPlayback(browser, name) {
   console.log(`\n== [${name}] lecture + seek + rythme (beta-60s.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
@@ -618,6 +661,7 @@ for (const name of BROWSERS) {
   try {
     if (SCENARIO === "all" || SCENARIO === "sync") entry.sync = await scenarioSync(browser, name);
     if (SCENARIO === "all" || SCENARIO === "switch") entry.switch = await scenarioSwitch(browser, name);
+    if (SCENARIO === "all" || SCENARIO === "troubleshoot") entry.troubleshoot = await scenarioTroubleshoot(browser, name);
     if (SCENARIO === "all" || SCENARIO === "playback") entry.playback = await scenarioPlayback(browser, name);
     if (SCENARIO === "all" || SCENARIO === "hdr") entry.hdr = await scenarioHdr(browser, name);
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);

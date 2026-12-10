@@ -47,6 +47,25 @@ dom.media.webcodecs.h265.enabled = true
 Without a platform decoder (VA-API, Media Foundation, VideoToolbox), enabling
 the pref does not help and the WASM fallback remains.
 
+## In-player troubleshooting page
+
+`app/troubleshoot.html` (linked from the player footer and the HEVC **How to
+fix** dialog) detects the browser/engine, WebCodecs, H.264/HEVC/AV1,
+AudioDecoder, VideoFrame, SAB, cross-origin isolation and WebGL2. It asks for
+the distribution/browser (auto-filled when possible) and renders a verdict:
+
+- Ladybird → blocked (no WebCodecs implementation);
+- Firefox/ESR older than 130 → update;
+- Firefox-family with HEVC missing → `dom.media.webcodecs.h265.enabled`;
+- LibreWolf/RFP → per-site exemption or global RFP/FPP changes;
+- Chromium/Opera/Vivaldi on Linux → HEVC falls back to WASM;
+- WebKitGTK without SAB → `JSC_useSharedArrayBuffer=true` test workaround;
+- Fedora → RPM Fusion commands, plus the Chromium caveat;
+- Debian/Ubuntu/Arch/openSUSE → distro-specific codec commands.
+
+The diagnosis logic is pure and unit-tested in
+`app/troubleshoot-core.mjs` / `tests/troubleshoot-core.test.mjs`.
+
 ## LibreWolf
 
 LibreWolf enables Resist Fingerprinting (RFP) and Fingerprinting Protection
@@ -87,6 +106,52 @@ dom.media.webcodecs.h265.enabled = true
 Verified: with RFP off and the `WebCodecs` target removed from FPP, HEVC
 WebCodecs works. Removing only `-WebCodecs` is not enough while RFP is on.
 
+## Firefox forks and ESR
+
+| Browser | Base | HEVC by default | Result |
+|---|---|---|---|
+| Floorp 12.21.5 | Firefox 162 | no | pref `dom.media.webcodecs.h265.enabled` → HEVC WebCodecs, frames at ~60 fps |
+| Waterfox 6.7.10 | Firefox 153 | **yes** | H.264 + HEVC WebCodecs work without changes |
+| Zen Browser 1.26b | Firefox 162 | no | same pref as Firefox; H.264 works |
+| LibreWolf 161.0.1 | Firefox 161 | **no WebCodecs at all** | RFP removes VideoDecoder/AudioDecoder; per-site `privacy.resistFingerprinting.exemptedDomains` + h265 pref (tested with LibreWolf-style prefs) |
+| Firefox ESR 153.9 | Firefox 153 | no | H.264 works; HEVC with the pref; current ESR is fine |
+| Firefox ESR 128.14 | Firefox 128 | no | **no WebCodecs** (shipped in 130) → update |
+| Firefox ESR 115.21 | Firefox 115 | no | **no WebCodecs** → update |
+
+The four forks use a plain Firefox user agent, so the troubleshooting page
+cannot distinguish them automatically; select the fork in the form.
+
+## Distro packages
+
+Package versions move; these were checked on 2026-12-10.
+
+- **Debian 13 (trixie)**: `firefox-esr` 153.9 (140.15 in the release pocket,
+  153.x via security). Debian's main ffmpeg keeps native H.264/HEVC decoders,
+  so Firefox works out of the box. Debian Chromium is built with
+  `proprietary_codecs=true`: H.264/AAC play; HEVC needs a hardware decoder.
+- **Debian 12 (bookworm)**: `firefox-esr` 140.12/153.x via security; same
+  codec situation. **Debian 11 (bullseye)** has Firefox ESR 140.14, still
+  WebCodecs-capable. Only ESR ≤128 is a hard blocker.
+- **Ubuntu**: Firefox is a snap; H.264/AAC/HEVC software decode works, but
+  hardware decode can report Unsupported in `about:support` because of the
+  snap's Mesa/FFmpeg stack. Chromium snap ships codecs.
+- **Fedora 45**: Fedora's `ffmpeg-free` lacks native H.264/HEVC decoders and
+  `mozilla-openh264` covers WebRTC only. Firefox needs RPM Fusion full
+  `ffmpeg` for general H.264/AAC/HEVC. Fedora Chromium is compiled without
+  proprietary codecs and **`chromium-freeworld` was retired in 2023**;
+  installing ffmpeg does not fix it. Use Google Chrome, Flathub Chromium
+  (with the Codecs extension) or Firefox. WebKitGTK needs
+  `gstreamer1-plugin-libav`, `gstreamer1-plugins-bad-freeworld`,
+  `gstreamer1-plugins-ugly`, `gstreamer1-plugin-openh264`, `gstreamer1-vaapi`.
+  Silverblue/Kinoite: `rpm-ostree install` + reboot (or
+  `libavcodec-freeworld`).
+- **Arch**: `firefox` links the full system ffmpeg (H.264/HEVC); `chromium`
+  includes proprietary codecs, HEVC only through a hardware decoder; WebKitGTK
+  needs `gst-libav gst-plugins-good gst-plugins-bad gst-plugins-ugly`.
+- **openSUSE**: Packman provides the full ffmpeg/GStreamer codecs
+  (`sudo zypper install opi && opi codecs`, or install from
+  `packman-essentials` with `--allow-vendor-change`).
+
 ## Chromium, Chrome, Edge, Opera
 
 - WebCodecs is available since Chromium 94; HEVC decode depends on the
@@ -97,10 +162,12 @@ WebCodecs works. Removing only `-WebCodecs` is not enough while RFP is on.
 - Our headless Chromium in CI has no HEVC, so HEVC is exercised through the
   WASM fallback there.
 - Tested 2026-12-10: Chromium 159.0.8154.58 (Arch), Opera 142.0.6098.32
-  (Chromium 159 + ModLabs libffmpeg 159) and Angelfish 26.08.3 /
-  QtWebEngine 6.140 (Chromium 140) all expose H.264/AV1 WebCodecs and
-  `SharedArrayBuffer`, but **HEVC is false** and falls back to WASM. Opera
-  and Angelfish behave like Chromium for these features.
+  (Chromium 159 + ModLabs libffmpeg 159), Vivaldi 8.3.4191.57 and
+  Angelfish 26.08.3 / QtWebEngine 6.140 (Chromium 140) all expose
+  H.264/AV1 WebCodecs and `SharedArrayBuffer`, but **HEVC is false** and
+  falls back to WASM. Opera, Vivaldi and Angelfish behave like Chromium for
+  these features. Vivaldi's `vivaldi-ffmpeg-codecs` adds H.264/AAC, not HEVC
+  WebCodecs on Linux.
 
 ## Safari
 
@@ -153,15 +220,22 @@ headless and headed through `ladybird-driver` (WebDriver):
 | Firefox 159 (Playwright) | Gecko | yes | pref-gated | yes | H.264 yes; HEVC WASM by default, WebCodecs with pref |
 | Chromium 159.0.8154.58 | Chromium 159 | yes | no | yes | yes; HEVC WASM |
 | Opera 142.0.6098.32 | Chromium 159 | yes | no | yes | yes; HEVC WASM |
+| Vivaldi 8.3.4191.57 | Chromium 156/159 reporting | yes | no | yes | yes; HEVC WASM |
 | Angelfish 26.08.3 | QtWebEngine 6.140 (Chromium 140) | yes | no | yes | yes; HEVC WASM |
+| Floorp 12.21.5 | Gecko 162 | yes | pref-gated | yes | yes; pref enables HEVC WebCodecs |
+| Waterfox 6.7.10 | Gecko 153 | yes | yes | yes | yes by default |
+| Zen 1.26b | Gecko 162 | yes | pref-gated | yes | yes; pref enables HEVC WebCodecs |
+| LibreWolf 161.0.1 | Gecko 161 | no (RFP) | no | yes | blocked by default; exemption + pref |
+| Firefox ESR 153.9 | Gecko 153 | yes | pref-gated | yes | yes; pref enables HEVC |
+| Firefox ESR 128/115 | Gecko 128/115 | no | no | yes | update: no WebCodecs |
 | WebKitGTK 2.54.4 / MiniBrowser | WebKit | yes | yes | only with `JSC_useSharedArrayBuffer=true` | yes with that option; HEVC WebCodecs |
-| Epiphany 51.3 | WebKitGTK 2.54.4 | same | same | same | automation not completed; same engine |
+| Epiphany 51.3 | WebKitGTK 2.54.4 | same | same | same | automation crashed; same engine |
 | Ladybird 2026.50.1 | Ladybird | no | no | yes | no video |
 
-Not tested separately: Edge, Brave, Vivaldi, ungoogled Chromium (Chromium
-engine; Vivaldi ships its own ffmpeg codecs, so a spot check is worthwhile if
-we target it), Floorp (Gecko, follows Firefox prefs), Falkon/Qutebrowser
-(QtWebEngine, covered by Angelfish at engine level).
+Not tested separately: Edge, Brave, ungoogled Chromium (Chromium engine;
+Vivaldi's own ffmpeg build was spot-checked and behaves like Chromium),
+Falkon/Qutebrowser (QtWebEngine, covered by Angelfish at engine level).
+Floorp/Waterfox/Zen/LibreWolf were tested as real binaries.
 
 ## Upstream tracking
 
