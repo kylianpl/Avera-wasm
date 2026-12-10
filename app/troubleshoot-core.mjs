@@ -233,7 +233,7 @@ export function diagnose(input) {
       severity: "blocked",
       title: "Ladybird is not supported yet",
       summary:
-        "Ladybird is in alpha and does not implement WebCodecs (VideoDecoder, AudioDecoder, VideoFrame). The player cannot decode video, even with the software fallback.",
+        "Sorry — Ladybird is in alpha and does not implement WebCodecs (VideoDecoder, AudioDecoder, VideoFrame). The player cannot decode video, even with the software fallback.",
       steps: [
         {
           kind: "text",
