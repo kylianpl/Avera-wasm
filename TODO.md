@@ -24,46 +24,49 @@
 
 ## Audio track switch (AC-3) — remaining
 
-- Occasional freeze/unfreeze cycles after switching to AC-3.
-- Sometimes the player does not enter the paused/buffering state (possibly
-  another thread/worker keeps running).
-- AC-3 switches are slower than MP3 (WASM decoder init + demux read:
-  ~0.8–3.5 s vs ~0.1–0.3 s). Audio may start slightly before the video and
-  the video catches up (short fast-forward).
-- Not fixed yet (deferred).
+- Hardening done (`4c4af74`…`ca84886`): no video preroll for audio-only
+  switches, MP4 seek without waiting, clock freeze/offset, 4 s watchdog and
+  recovery, no fast-forward.
+- E2E coverage added (`23f9dd9`): `av-sync-2audio.mkv`, switch at 2 s;
+  Chromium post-switch A/V offsets 38/72 ms. Firefox headless is video-only
+  (no audio device).
+- Still to confirm in a long real-browser session: occasional
+  freeze/unfreeze cycles and the pause/buffering state after an AC-3 switch.
+  Tracked in issue #1 (Review).
 
 ### Ideas
 
 - Preload the E-AC-3/AC-3 WASM decoder at open time.
 - Seamless switch: keep the old audio ring/worklet playing until the new
   track is primed, then swap at the same media time.
-- Two-audio-track E2E fixture (`tests/fixtures/av-sync-2audio.mkv` is
-  ready): switch at 2 s and measure the post-switch A/V offset objectively.
 - Investigate pause/stop propagation to the render/presentation loops and
   the demux worker.
 
 ## Remote-file UX findings (2026-12-10, private sample server)
 
-- **Subtitle scan is slow on large remote MKVs**: a 1.39 GB episode took
-  **229 s** (~3.8 min) to scan; cues appeared only after the whole file was
-  downloaded (253 cues). Added scan block/HEAD timeouts, retries and a
-  progress log, but the UX is still poor. Ideas: piggyback subtitle packets
-  on the normal playback reads, cache cues, or show a clear progress/spinner
-  in the UI.
-- **HEVC in Firefox**: `about:support` has HEVC hardware decoding, but
+- **Subtitle scan on large remote MKVs — fixed** (`8f21e62`, `8f9773f`):
+  subtitle packets are piggybacked on the normal playback reads, so cues
+  appear within seconds (`subPkts`/`subCues` in `[stats]`). Cross-origin
+  files >200 MiB skip the full scan entirely; on a 1.39 GB episode the log
+  shows `progressive only (remote 1388 MiB): full scan skipped`, cues are
+  shown immediately and a 50% seek collects new ones. Local/small files keep
+  the full scan for complete backward-seek coverage.
+- **HEVC in Firefox**: `about:support` reports HEVC hardware decoding, but
   Firefox **WebCodecs does not support HEVC** (`hvc1…` unsupported), so the
-  player falls back to the WASM libde265 decoder: 1080p HEVC runs at
-  ~17–20 fps (42% frames dropped). Hardware HEVC is only exposed through
-  native `<video>` in Firefox. Options: optional native `<video>` fallback
-  for HEVC, or recommend Chromium for HEVC MKVs.
+  player falls back to the WASM libde265 decoder. Measured in headed
+  Firefox: 1080p HEVC ~55 fps; 4K HEVC ~17–20 fps. Hardware HEVC is only
+  exposed through native `<video>` in Firefox. The fallback is now explicit:
+  a dismissible notice says `HEVC (WxH) is decoded in software (WASM)…`,
+  and `[stats]` exposes `vDec=wasm|webcodecs` (`3d89e87`). Tracked in
+  issue #3 (Review). Options: optional native `<video>` fallback for HEVC,
+  or recommend Chromium/another browser for 4K HEVC.
 - **Background window**: audio and the worker pipeline kept running, but the
   UI clock/progress were driven by rAF and appeared frozen. The UI is now
   refreshed from the 200 ms media-time interval too (throttled in background
   but still advancing).
-- **Remote seeks**: repeated `No packets available after seek` and a 10 s
-  video stall were observed after seeking a large remote MKV. Added read/
-  seek RPC timeouts (8 s/10 s), a pump watchdog (10 s) and a recovery path
-  that re-anchors and restarts feeds/render loop on failed seeks. To retest.
+- **Remote seeks — verified**: on a 1.39 GB MKV, seeks to 30% and 65%
+  resumed in ~2–4 s with frames/audio advancing and `ioRetries=0` (read/seek
+  RPC timeouts 8 s/10 s, 10 s pump watchdog, seek recovery). Issue #4 closed.
 - AAC audio-track switch on a remote MKV (two AAC tracks): ~1.25 s, playback
   continued, no freeze. AC-3 switch issues above remain.
 - Diagnostics: `[stats]` now shows `retries N` (Range retries/stream
