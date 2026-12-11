@@ -1,6 +1,6 @@
 import { RingBuffer } from "./libs/ringbuf.js";
 import * as LibAVJSWebCodecs from "../packages/wc-bridge/src/bridge.js";
-import { parseSrtPacket, parseAssPacket, parseAssStyledPacket, parseTx3gSample, packetToCue } from "../packages/sub-decode/src/index.js";
+import { parseSrtPacket, parseAssPacket, parseAssStyledPacket, parseTx3gSample, packetToCue, sanitizeAssHeader } from "../packages/sub-decode/src/index.js";
 import { hdrMode, toWebCodecsColorSpace } from "../packages/color-meta/src/index.js";
 import { LibAV } from "../packages/demux-compat/src/compat.js";
 import {
@@ -105,6 +105,15 @@ class MediaWorker {
     this.sourceName = null; // legacy (I/O côté demux-worker) : gardé, inutilisé
     this.seekSerial = 0;
     this.audioPrerollTargetSeconds = null;
+    // FIFO de secours pour les échantillons décodés qui ne rentrent pas dans
+    // le ring (rafales WebCodecs / décodeur en avance). On les rejoue dès que
+    // le consommateur libère de la place : aucune donnée audio n'est perdue,
+    // donc pas de saut d'horloge à chaque « Buffer full ».
+    this._audioOverflow = [];
+    this._audioOverflowSamples = 0;
+    this._audioOverflowTimer = null;
+    this._audioOverflowDropped = 0;
+    this._audioFrameSecs = 0.1;
     this.lastAVDifference = 0;
     this.avDriftReportInterval = null;
 
@@ -672,6 +681,59 @@ class MediaWorker {
     if (this.ringbuffer) {
       this.ringbuffer.pop(new Float32Array(this.ringbuffer.available_read()));
     }
+    this.clearAudioOverflow();
+  }
+
+  clearAudioOverflow() {
+    this._audioOverflow = [];
+    this._audioOverflowSamples = 0;
+    if (this._audioOverflowTimer) {
+      clearTimeout(this._audioOverflowTimer);
+      this._audioOverflowTimer = null;
+    }
+  }
+
+  // Append interleaved samples that did not fit in the ring. Bounded to one
+  // ring worth of audio; if it ever overflows (consumer stalled), drop the
+  // oldest chunk rather than growing without limit.
+  pushAudioOverflow(interleaved) {
+    if (!interleaved?.length) return;
+    this._audioOverflow.push(interleaved);
+    this._audioOverflowSamples += interleaved.length;
+    const maxSamples =
+      this.DATA_BUFFER_DURATION * this.audioSampleRate * this.channelCount;
+    while (this._audioOverflowSamples > maxSamples && this._audioOverflow.length > 1) {
+      const dropped = this._audioOverflow.shift();
+      this._audioOverflowSamples -= dropped.length;
+      this._audioOverflowDropped += dropped.length;
+    }
+    this.scheduleAudioOverflowFlush();
+  }
+
+  // Move as much overflow as possible back into the ring, preserving order.
+  flushAudioOverflow() {
+    if (!this.ringbuffer || !this._audioOverflow.length) return;
+    while (this._audioOverflow.length) {
+      const chunk = this._audioOverflow[0];
+      const wrote = this.ringbuffer.push(chunk);
+      if (wrote <= 0) break;
+      this._audioOverflowSamples -= wrote;
+      if (wrote < chunk.length) {
+        this._audioOverflow[0] = chunk.subarray(wrote);
+        break;
+      }
+      this._audioOverflow.shift();
+    }
+  }
+
+  scheduleAudioOverflowFlush() {
+    if (this._audioOverflowTimer || !this._audioOverflowSamples) return;
+    this._audioOverflowTimer = setTimeout(() => {
+      this._audioOverflowTimer = null;
+      this.flushAudioOverflow();
+      if (this._audioOverflowSamples) this.scheduleAudioOverflowFlush();
+      else this.schedulePipelinePump();
+    }, 50);
   }
 
   closeVideoFrames() {
@@ -1209,7 +1271,8 @@ class MediaWorker {
       this._subMode = family === "ass" ? "ass" : "bitmap";
       this._subParser = null;
       this._subFamily = family;
-      const header = st.codecpar?.extradata ?? st.codecpar?.codecPrivate ?? null;
+      const rawHeader = st.codecpar?.extradata ?? st.codecpar?.codecPrivate ?? null;
+      const header = family === "ass" ? sanitizeAssHeader(rawHeader) : rawHeader;
       self.postMessage({
         type: "subtitleMode",
         mode: this._subMode,
@@ -2566,7 +2629,12 @@ class MediaWorker {
       this.ringbuffer.capacity() - this.ringbuffer.available_write();
     let usedBufferSecs =
       usedBufferElements / (this.channelCount * this.audioSampleRate);
-    if (usedBufferSecs >= this.DATA_BUFFER_DECODE_TARGET_DURATION) {
+    // Account for chunks already queued in the decoder: they will be emitted
+    // asynchronously and must not overflow the ring.
+    const queuedSecs = this.audioUseWebCodecs && this.WCAudioDecoder
+      ? this.WCAudioDecoder.decodeQueueSize * this._audioFrameSecs
+      : 0;
+    if (usedBufferSecs + queuedSecs >= this.DATA_BUFFER_DECODE_TARGET_DURATION) {
       // Buffer is sufficiently full, wait before decoding more
       if (this.isPlaying) {
         this.feedAudioDecoderTimeout = setTimeout(
@@ -2579,7 +2647,9 @@ class MediaWorker {
 
     try {
       while (
-        usedBufferSecs < this.DATA_BUFFER_DECODE_TARGET_DURATION &&
+        usedBufferSecs + (this.audioUseWebCodecs && this.WCAudioDecoder
+          ? this.WCAudioDecoder.decodeQueueSize * this._audioFrameSecs
+          : 0) < this.DATA_BUFFER_DECODE_TARGET_DURATION &&
         (!this.audioUseWebCodecs ||
           (this.WCAudioDecoder &&
             this.WCAudioDecoder.decodeQueueSize < this.DECODER_QUEUE_SIZE_MAX))
@@ -2765,10 +2835,15 @@ class MediaWorker {
         }
       }
     }
+    // Replay any samples that were left over from a previous burst before
+    // appending this frame, so ordering stays correct.
+    this.flushAudioOverflow();
+
     // Write the data to the ring buffer. Because it wraps around, there is
     // potentially two copyTo to do.
+    const totalSamples = frameNumber * this.channelCount;
     let wrote = this.ringbuffer.writeCallback(
-      frameNumber * this.channelCount,
+      totalSamples,
       (first_part, second_part) => {
         this.interleave(planarBuffers, 0, first_part.length, first_part, 0);
         this.interleave(
@@ -2781,13 +2856,22 @@ class MediaWorker {
       },
     );
 
-    // FIXME - this could theoretically happen since we're pretty agressive
-    // about saturating the decoder without knowing the size of the
-    // AudioData.duration vs ring buffer capacity.
-    console.assert(
-      wrote == this.channelCount * frameNumber,
-      "Buffer full, dropping data!",
-    );
+    // A short write means a WebCodecs burst (or a decoder running ahead)
+    // produced more audio than the ring could hold. Keep the remainder in the
+    // overflow FIFO instead of dropping it: dropping shifts the media clock and
+    // is audible as a jump/click.
+    if (wrote != totalSamples) {
+      const remain = new Float32Array(totalSamples - wrote);
+      this.interleave(planarBuffers, wrote, remain.length, remain, 0);
+      this.pushAudioOverflow(remain);
+      if (!this._audioShortWarned) {
+        this._audioShortWarned = true;
+        console.warn(
+          `[audio] ring short write ${wrote}/${totalSamples}; buffering overflow`,
+        );
+      }
+    }
+    this._audioFrameSecs = frameNumber / this.audioSampleRate;
     if (isAudioData) data.close();
 
     // Logging maxBufferHealth below shows we currently max around 73%, so we're

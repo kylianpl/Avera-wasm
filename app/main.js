@@ -402,10 +402,12 @@ document.addEventListener("DOMContentLoaded", async function () {
         advancedSubtitleWorker.postMessage(init);
       }
       if (!advancedSubtitleTimer) {
+        // ASS animations are often authored at 25–30 fps (Bad Apple uses
+        // 30 ms vector events), so tick at ~30 fps instead of 10 fps.
         advancedSubtitleTimer = setInterval(() => {
           if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) return;
           advancedSubtitleWorker.postMessage({ type: "render", timeMs: getMediaTime() * 1000 });
-        }, 100);
+        }, 33);
       }
     } else {
       subtitleCanvas?.classList.remove("show");

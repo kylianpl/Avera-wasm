@@ -148,3 +148,5 @@ export function packetToCue(pkt, parsed) {
   if (typeof parsed === "object" && parsed?.runs?.length) cue.runs = parsed.runs;
   return cue;
 }
+
+export { sanitizeAssHeader, inflateIfZlib, looksZlib } from "./ass-zlib.js";

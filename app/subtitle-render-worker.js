@@ -4,6 +4,7 @@
 // the main thread only sends packets and render ticks.
 import { createLibassRenderer } from "../packages/sw-decode/src/libass.js";
 import { createBitmapSubtitleSession } from "../packages/sw-decode/src/bitmap.js";
+import { inflateIfZlib } from "../packages/sub-decode/src/ass-zlib.js";
 
 let canvas = null;
 let ctx = null;
@@ -121,7 +122,8 @@ async function handleChunk(d) {
     // ass_process_chunk expects the raw Matroska event fields:
     // ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text.
     // Timing comes from the packet, not from a Dialogue: header.
-    const raw = new TextDecoder("utf-8", { fatal: false }).decode(d.data).trim();
+    const data = await inflateIfZlib(d.data);
+    const raw = new TextDecoder("utf-8", { fatal: false }).decode(data).trim();
     if (raw && !/^Dialogue\s*:/i.test(raw)) ass.chunk(raw, d.startMs, d.durationMs || 1000);
   } else if (mode === "bitmap") {
     await addBitmapChunk(d);

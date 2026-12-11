@@ -97,7 +97,15 @@
 - PGS and VobSub render through an FFmpeg/WASM bitmap decoder, including
   Matroska zlib-compressed packets. Both share the subtitle canvas and are
   selected automatically from the track family.
+- ASS events are inflated when Matroska stores them with a zlib
+  ContentEncoding (Bad Apple does), and polyglot headers drop their
+  `audiov2:`/shell lines before reaching libass (56 MB → ~1 MB).
 - Text tracks (SRT/WebVTT) keep the lightweight HTML overlay.
+- Audio: a short ring-buffer write no longer drops samples. Decoded frames
+  that do not fit are queued in a bounded overflow FIFO and replayed as the
+  AudioWorklet drains, and the decode target accounts for chunks still queued
+  in WebCodecs. This removes the `Buffer full, dropping data!` jump on files
+  decoded ahead of realtime (Bad Apple FLAC).
 
 ## Next experiments (not backlog issues)
 
