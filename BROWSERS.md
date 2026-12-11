@@ -9,7 +9,7 @@ optional paths. Last verified: 2026-12-10 with Playwright Firefox 159.0
 | Feature | Used for | Notes |
 |---|---|---|
 | WebCodecs `VideoDecoder` | hardware video decode (H.264, HEVC, VP9, AV1) | falls back to LibAV.js WASM when absent or unsupported |
-| WebCodecs `AudioDecoder` | AAC/AC-3/E-AC-3 etc. | LibAV.js WASM audio fallback |
+| WebCodecs `AudioDecoder` | AAC/Opus/AC-3/E-AC-3 etc. | LibAV.js WASM audio fallback (AAC/Opus/AC-3/E-AC-3/DTS/TrueHD/PCM) |
 | `AudioWorklet` + `SharedArrayBuffer` | audio ring buffer | requires cross-origin isolation (COOP/COEP) |
 | `OffscreenCanvas` | render worker | WebGPU → WebGL2 → WebGL → Canvas2D |
 | Canvas pixel reads | HDR tone mapping / capture | randomized or blocked by some fingerprinting modes |
@@ -52,6 +52,28 @@ On Windows, native `<video>` HEVC uses Media Foundation (MFT) since Firefox
 pref above; the Windows WebCodecs enablement is tracked upstream in Bug
 1942421. A VM without the extension/hardware reports HEVC false even with the
 pref.
+
+## Software fallbacks
+
+When WebCodecs is missing or a codec is unsupported, the player can use
+FFmpeg/WASM decoders:
+
+| Codec | Vendor | Notes |
+|---|---|---|
+| HEVC/H.265 | libde265 | 8/10-bit I420, main/most profiles |
+| H.264/AVC | `vendor/h264` | 8-bit I420, AVCC→Annex B, avcC extradata |
+| AAC | `vendor/aacopus` | 2/5.1 etc., AudioSpecificConfig extradata |
+| Opus | `vendor/aacopus` | OpusHead extradata, 48 kHz |
+| AC-3/E-AC-3 | `vendor/eac3` | float32, DRC disabled |
+| DTS | `vendor/dca` | float32 |
+| TrueHD | `vendor/truehd` | float32 |
+| MPEG-4 ASP/H.263/DivX/MJPEG | `vendor/mp4v` | I420 |
+| MPEG-2 | `vendor/mpeg2` | I420 |
+| PCM | `vendor/pcm` | integer/float |
+
+`?fallback=1` forces the software path for codecs that have a fallback
+(diagnostics/E2E only). It does not force VP9/AV1 onto a missing decoder.
+Build recipes and LGPL attribution are next to each vendor.
 
 ## In-player troubleshooting page
 
@@ -196,10 +218,10 @@ Package versions move; these were checked on 2026-12-10.
 - `VideoDecoder` since Safari 16.4; HEVC is supported through the Apple
   platform decoder on macOS/iOS.
 - `AudioDecoder` arrived later (Safari 18.7/26 era). Safari 17.3 has no
-  AudioDecoder and the current LibAV audio fallback only covers Phase 4
-  codecs. The player now catches this, disables audio and plays video with a
-  clear notice (Opus file: vOut 756, pixel 100, 54 fps); audio still needs
-  Safari 18.7/26. Tracked in issue #21.
+  AudioDecoder; AAC/Opus software fallbacks now exist and should be retested
+  on a local Mac. If the fallback cannot start, the player still plays
+  video-only with a clear notice (Opus file: vOut 756, pixel 100, 54 fps).
+  Tracked in issue #21.
 - Safari 26.4 (Tahoe) reports VideoDecoder, AudioDecoder, AAC, HEVC and SAB;
   BrowserStack decode counters advanced but the cloud canvas capture stayed
   black, so visible-frame verification needs a local Mac.
@@ -264,9 +286,9 @@ headless and headed through `ladybird-driver` (WebDriver):
   renderer**: 73 decoded frames, 61 posted, visible image (pixel 129), no
   errors. Raw RGBA frames are transferred to the render worker and uploaded
   with `texImage2D` instead of a VideoFrame.
-- H.264 still fails: there is no software H.264 decoder in the fallback
-  (`SW fallback non migré pour h264`), and WebCodecs is absent. Most H.264
-  files remain unsupported until Ladybird implements WebCodecs (issue #16).
+- H.264 now has a FFmpeg/WASM fallback (`vendor/h264`) and should play through
+  the raw RGBA renderer even without VideoFrame. A fresh Ladybird retest is
+  still needed; WebCodecs itself remains absent (issue #16).
 - `SharedArrayBuffer`, `OffscreenCanvas`, WebGL2 and cross-origin isolation
   are available.
 

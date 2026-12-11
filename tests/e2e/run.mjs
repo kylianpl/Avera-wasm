@@ -15,7 +15,7 @@
 //
 // Usage :
 //   node tests/e2e/run.mjs [--browser=chromium,firefox] [--outdir=/tmp/e2e]
-//                          [--scenario=all|sync|playback|hdr|subs|sw]
+//                          [--scenario=all|sync|playback|hdr|subs|sw|fallback]
 //   (le serveur doit tourner : node server.mjs --port 8899)
 // Playwright est un outil de test optionnel : chemin surchargeable via
 // PLAYWRIGHT_CORE (fichier index.mjs), sinon résolution npm classique.
