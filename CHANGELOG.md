@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to AVera Player. This project follows semantic
+versioning once it reaches 1.0; while it is 0.x, minor releases may contain
+breaking changes.
+
+## [0.1.0] — 2026-12-11
+
+First public beta. The focus is Chromium and Firefox on desktop; other
+browsers, mobile and touch devices are untested (that is the point of the
+0.1 cycle).
+
+### Added
+
+- Streaming playback over HTTP Range requests (1 MiB block reads, bounded
+  read-ahead) with seeks, preroll and frame-accurate display.
+- WebCodecs decoding with WASM software fallbacks: HEVC (libde265), H.264,
+  AAC/Opus, AC-3/E-AC-3, DTS, TrueHD, MPEG-4 ASP/H.263/MJPEG, MPEG-2 and
+  PCM.
+- Dynamic renderer selection: WebGPU → WebGL2 → WebGL → Canvas2D.
+- Synchronized A/V playback using the WebAudio clock, drift correction and
+  an A/V sync calibration slider; default volume is 100 %.
+- ASS/SSA rendering through libass/WASM (styles, positioning, vector
+  drawing, Matroska embedded fonts, Japanese karaoke) and PGS/VobSub
+  bitmap subtitles through FFmpeg/WASM.
+- Overlay controls with auto-hide, a pinned Stats-for-nerds HUD (A/V drift,
+  memory, queues, download graphs) and Document Picture-in-Picture.
+- Hardware decoder stall recovery: reset after 6 s without output, wait for
+  a keyframe, and fall back to the WASM decoder on a repeat stall.
+- Browser troubleshooting page (`app/troubleshoot.html`).
+- Tag-driven release artifact (`dist-<tag>.tar.gz` + SHA256) and a
+  pull-based demo deploy that switches `current` atomically with rollback.
+
+### Tests
+
+- 146 unit tests, 247 end-to-end browser checks (+3 skipped) and 94 UI
+  checks. The E2E suite runs real Chromium and Firefox sessions and analyses
+  recorded video/audio.
+
+### Known limitations
+
+- **Firefox** does not expose HEVC through WebCodecs by default. The
+  libde265 WASM fallback works but runs at roughly 17–20 fps for 1080p.
+- **Chromium/Opera on Linux** may lack HEVC (and sometimes H.264) depending
+  on the distribution build and the platform decoder. See `BROWSERS.md`.
+- **Safari/WebKit** is not covered by the automated E2E suite; support is
+  best-effort.
+- **Large remote files** use progressive subtitle cues only; the full scan
+  is skipped to keep seeks fast.
+- **Firefox headless** has no audio device, so audio and A/V-offset checks
+  are skipped in CI.
+- **Mobile/touch** layouts and non-desktop browsers have not been validated.
+
+[0.1.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.0

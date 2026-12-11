@@ -7,7 +7,8 @@
 //     packages/       JS demuxers + WASM vendors (libass, bitmap, FFmpeg, ...)
 //     server.mjs      tiny static + Range + COOP/COEP server (dev/demo)
 //     version.json    {version, commit, builtAt}
-//     README.md, BROWSERS.md
+//     README.md, BROWSERS.md, LICENSE, THIRD_PARTY_NOTICES.md, CHANGELOG.md
+//     LICENSES/       third-party license texts
 //
 // Not included: tests/, media/ (large/private), crates/, target/, .git,
 // server/certs (the reverse proxy owns TLS), app/samples/samples.local.json
@@ -53,12 +54,19 @@ const builtAt = new Date().toISOString();
 const wasmDir = join(ROOT, "packages", "demux-wasm", "web");
 if (has("wasm-pack") && await exists(join(ROOT, "crates", "mkv-demux", "Cargo.toml"))) {
   console.log("[dist] building demux WASM (wasm-pack)");
+  // --out-dir is relative to the crate root, not the process cwd.
   execFileSync("wasm-pack", [
     "build", "crates/mkv-demux", "--target", "web",
-    "--out-dir", "packages/demux-wasm/web",
+    "--out-dir", "../../packages/demux-wasm/web",
   ], { cwd: ROOT, stdio: "inherit" });
-} else if (!(await exists(join(wasmDir, "mpv_web_demux.js")))) {
-  console.warn("[dist] wasm-pack not found and packages/demux-wasm/web is missing — JS demux fallback only");
+}
+if (!(await exists(join(wasmDir, "mpv_web_demux.js")))) {
+  const msg = "[dist] demux WASM missing (wasm-pack not found or build failed)";
+  if (process.env.REQUIRE_WASM === "1") {
+    console.error(`${msg} — REQUIRE_WASM=1`);
+    process.exit(1);
+  }
+  console.warn(`${msg} — JS demux fallback only`);
 }
 
 await rm(DIST, { recursive: true, force: true });
@@ -72,9 +80,10 @@ await cp(join(ROOT, "packages"), join(DIST, "packages"), {
   recursive: true,
   filter: (src) => !/[\\/]demux-wasm[\\/]nodejs(?:[\\/]|$)/.test(src),
 });
-for (const file of ["server.mjs", "README.md", "BROWSERS.md"]) {
+for (const file of ["server.mjs", "README.md", "BROWSERS.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"]) {
   await cp(join(ROOT, file), join(DIST, file));
 }
+await cp(join(ROOT, "LICENSES"), join(DIST, "LICENSES"), { recursive: true });
 // Optional demo sample list (public URLs). Kept outside git; the repo's
 // app/samples/samples.local.json points at gitignored media files.
 const demoSamples = join(ROOT, "samples.demo.json");

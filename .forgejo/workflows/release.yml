@@ -51,7 +51,8 @@ jobs:
           curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal --default-toolchain stable
           . "$HOME/.cargo/env"
           rustup target add wasm32-unknown-unknown
-          cargo install wasm-pack --locked
+          # Prebuilt binary: avoids compiling wasm-pack (and its native deps).
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Unit tests
         run: node --test tests/
@@ -62,6 +63,7 @@ jobs:
           node tools/build-dist.mjs
         env:
           VERSION: ${{ env.RELEASE_TAG }}
+          REQUIRE_WASM: "1"
 
       - name: Package artifact
         run: |
@@ -81,7 +83,7 @@ jobs:
           BODY="$(TAG="$TAG" node -e 'console.log(JSON.stringify({
             tag_name: process.env.TAG,
             name: process.env.TAG,
-            body: "AVera Player " + process.env.TAG + " — demo artifact",
+            body: "AVera Player " + process.env.TAG + " — first public beta. See CHANGELOG.md in the artifact for changes and known limitations.",
             draft: false,
             prerelease: false,
           }))')"

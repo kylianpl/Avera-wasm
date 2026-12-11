@@ -46,8 +46,23 @@ node server.mjs --port 8899
 
 Open `http://localhost:8899`.
 
+## Status
+
+`v0.1.0` is the first public beta. It targets **Chromium and Firefox on
+desktop**; the automated suite runs real Chromium and Firefox sessions.
+Mobile/touch layouts and other browsers are untested during the 0.1 cycle —
+see [CHANGELOG.md](./CHANGELOG.md) for known limitations.
+
 ## Contributing
 
 Contributions welcome! Open issues and pull requests for features, bug fixes, or improvements.
 Particularly welcome: seeking accuracy, more media format support, and splitting the monolithic
 Worker into separate demuxer/decoder/renderer threads.
+
+## License
+
+AVera Player's own source is released under the [MIT License](./LICENSE).
+Bundled third-party components (FFmpeg WASM, libde265, libass, fflate,
+Liberation Sans, …) keep their upstream licenses; see
+[THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) and
+[`LICENSES/`](./LICENSES).
