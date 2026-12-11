@@ -75,6 +75,13 @@
 - Diagnostics: `[stats]` now shows `retries N` (Range retries/stream
   timeouts) to distinguish server stalls from CPU contention.
 
+## Next experiments (not backlog issues)
+
+- **WebKit2GTK staging**: try a newer staging build (2.55/2.56) after the
+  SharedArrayBuffer work to see whether the player runs without the
+  `JSC_useSharedArrayBuffer=true` workaround, and whether audio/video both
+  work. Keep the result here; #22 remains the upstream tracker.
+
 ## Browser support tracking
 
 - `BROWSERS.md`: verified Firefox/LibreWolf preferences (HEVC WebCodecs,
