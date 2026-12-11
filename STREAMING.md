@@ -35,6 +35,11 @@ Use the least aggressive source adapter that can serve the URL.
 - `app/demux-worker.js` owns HTTP I/O: `HEAD` probe, block `Range` reads,
   optional sequential stream, retries/timeouts, and a full-body `200`
   fallback when the server ignores `Range`.
+- The sequential stream uses a **bounded** `Range` window (8 MiB). An
+  open-ended `bytes=N-` stream made Firefox/Necko buffer the entire rest of
+  a 4 GB file in the parent process (RSS grew ~1.4 GB/s to >10 GB in
+  seconds). Bounded windows keep the prefetch at 8 MiB; the next trigger
+  resumes at the next block. See #32.
 - `app/demo` probes a manual URL with a 2-byte `Range` request and reports
   `Range OK` vs `Range ignored` before loading.
 - The stats panel exposes requests, bytes, retries and demux position.

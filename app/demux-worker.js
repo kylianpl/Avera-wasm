@@ -74,13 +74,20 @@ async function seqPump(fromOff, gen, epoch) {
   try {
     const size = lib.vfs.get(sourceName)?.size ?? 0n;
     if (fromOff >= size) return;
+    // Fenêtre bornée, pas `bytes=N-` : Firefox/Necko peut bufferiser tout le
+    // reste d'un fichier de plusieurs Go avant que le reader ne soit annulé
+    // (observé : ~4 Go de RSS parent en quelques secondes sur un MKV/MP4 de
+    // 4 Go). Une fenêtre de READAHEAD_BLOCKS garde le prefetch borné ; le
+    // prochain trigger reprend au bloc suivant.
+    const windowEnd = fromOff + BigInt(READAHEAD_BLOCKS * BLOCK) - 1n;
+    const end = windowEnd < size - 1n ? windowEnd : size - 1n;
     const resp = await fetch(url, {
-      headers: { Range: `bytes=${fromOff}-` },
+      headers: { Range: `bytes=${fromOff}-${end}` },
       signal: abort?.signal,
     });
     if (gen !== generation || epoch !== seqEpoch) return;
     if ((!resp.ok && resp.status !== 206) || !resp.body) {
-      if (resp.status !== 206) throw new Error(`HTTP ${resp.status} for stream ${fromOff}-`);
+      if (resp.status !== 206) throw new Error(`HTTP ${resp.status} for stream ${fromOff}-${end}`);
       return;
     }
     let base = fromOff;
