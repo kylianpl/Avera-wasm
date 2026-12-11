@@ -1115,8 +1115,8 @@ async function scenarioSubs(browser, name) {
   });
   await play(page);
   await page.waitForTimeout(700);
-  await seekTo(page, 0.3);
-  await page.waitForTimeout(500);
+  await seekTo(page, 0.25);
+  await page.waitForTimeout(300);
   const txt = await page.evaluate(() => document.getElementById("subtitleOverlay").innerText);
   check("cue SRT affichée après seek", txt.includes("Hello world"), JSON.stringify(txt));
   await page.evaluate(() => {
@@ -1204,6 +1204,29 @@ async function scenarioAdvancedSubs(browser, name) {
   }));
   check("VobSub: bitmap rendu", vobIdx >= 0 && vobUi.ink > 0 && vobUi.mode === "bitmap",
     `idx=${vobIdx} ink=${vobUi.ink}`);
+
+  // Japanese ASS with a font embedded in Matroska attachments: libass must
+  // receive the font before ass_set_fonts() or it renders tofu/no glyphs.
+  await openPlayer(page, FIX("mkv-ass-jp.mkv"), "&capture=1");
+  const jpIdx = await pickSubtitle();
+  await page.click("#playStopButton");
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const bar = document.getElementById("progressBar");
+    const r = bar.getBoundingClientRect();
+    bar.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      clientX: r.left + r.width * 0.2,
+      clientY: r.top + r.height / 2,
+    }));
+  });
+  await page.waitForFunction(() => window.__advancedSubtitleInk > 0, null, { timeout: 20000 });
+  const jpUi = await page.evaluate(() => ({
+    ink: window.__advancedSubtitleInk,
+    fonts: window.__assFontCount ?? 0,
+  }));
+  check("ASS japonais: police embarquée chargée", jpIdx >= 0 && jpUi.fonts >= 3 && jpUi.ink > 0,
+    `idx=${jpIdx} fonts=${jpUi.fonts} ink=${jpUi.ink}`);
 
   check("sous-titres avancés: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();

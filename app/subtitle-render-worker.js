@@ -49,12 +49,31 @@ async function initAss(d) {
   if (ass) { ass.destroy(); ass = null; }
   resize(d.width, d.height);
   ass = await createLibassRenderer(width, height);
+  let fontCount = 0;
   for (const url of d.fonts ?? []) {
     try {
       const res = await fetch(new URL(url, import.meta.url));
-      if (res.ok) ass.addFont(url.split("/").pop(), new Uint8Array(await res.arrayBuffer()));
+      if (res.ok) {
+        ass.addFont(url.split("/").pop(), new Uint8Array(await res.arrayBuffer()));
+        fontCount++;
+      }
     } catch {}
   }
+  // Embedded ASS fonts (Matroska attachments): names must match the ASS
+  // Style Fontname (e.g. "JK Gothic M", "Open Sans").
+  for (const f of d.fontData ?? []) {
+    try {
+      const data = f?.data instanceof Uint8Array ? f.data : new Uint8Array(f?.data ?? []);
+      if (data.length) {
+        ass.addFont(f.name || "font.ttf", data);
+        fontCount++;
+      }
+    } catch {}
+  }
+  self.postMessage({ type: "fonts", count: fontCount });
+  // Fonts must be registered before ass_set_fonts(): libass snapshots its
+  // embedded-font provider at that point.
+  ass.setFonts();
   const header = d.header?.length
     ? new TextDecoder().decode(d.header)
     : defaultAssHeader(width, height);
@@ -185,6 +204,8 @@ self.onmessage = async (e) => {
       ass?.clear();
       bitmapCues = [];
       bitmap?.reset();
+      pendingChunks = [];
+      inkLogged = false;
     }
   } catch (err) {
     self.postMessage({ type: "error", error: String(err?.message ?? err) });

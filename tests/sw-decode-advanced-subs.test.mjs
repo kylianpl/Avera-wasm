@@ -43,6 +43,7 @@ test("libass: renders a positioned ASS event", async () => {
   const r = await createLibassRenderer(320, 180);
   try {
     r.addFont("LiberationSans-Regular.ttf", font);
+    r.setFonts();
     r.header(new TextEncoder().encode(
       "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n" +
       "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n" +

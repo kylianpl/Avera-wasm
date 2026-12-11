@@ -98,3 +98,8 @@ décodeurs de sous-titres bitmap FFmpeg `pgssub` (PGS) et `dvdsub` (VobSub)
 `app/fonts/LiberationSans-*.ttf` viennent de Liberation Fonts (licence SIL
 Open Font License, voir `app/fonts/LICENSE`) et servent de police par défaut
 au rendu ASS ; les polices embarquées du fichier restent prioritaires.
+
+`tests/fixtures/mkv-ass-jp.mkv` contient un sous-ensemble de la police
+IPAGothic (IPA Font License v1.0, voir
+`tests/fixtures/LICENSE-IPAFont.txt`), utilisé pour tester le chargement des
+polices ASS embarquées dans les attachments Matroska.

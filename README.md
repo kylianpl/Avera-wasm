@@ -19,8 +19,8 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 - **Packet queue** with byte budget (60 packets / 16 MiB max)
 - **`queueMicrotask`-based pipeline pump** — no `setTimeout(fn, 0)` in hot paths
 - Dynamic stream switching (video/audio track selection)
-- **ASS/SSA** via libass/WASM (fonts, colours, positioning, vector drawing),
-  rendered once per display frame (~60 fps) like mpv
+- **ASS/SSA** via libass/WASM (embedded Matroska fonts, colours, positioning,
+  vector drawing), rendered once per displayed video frame (~60 fps) like mpv
 - **Bitmap subtitles** PGS and VobSub via FFmpeg/WASM
 - **Overlay controls** with 5 s auto-hide + cursor hiding, a pinned
   Stats-for-nerds HUD with live A/V-drift, memory, queue and download

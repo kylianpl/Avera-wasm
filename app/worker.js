@@ -939,6 +939,11 @@ class MediaWorker {
     this.clearPacketQueues();
     this.closeVideoFrames();
     this.drainAudioRingBuffer();
+    // Subtitle cues are absolute: keep the map across seeks. Clearing it
+    // made an SRT cue that was already collected vanish after a seek, and the
+    // new read could take longer than the UI update. The overlay clears its
+    // DOM immediately (subtitleSeek) and repopulates from the valid cue.
+    self.postMessage({ type: "subtitleSeek", time: seconds });
     this.fileEnded = false;
     this.audioPrerollTargetSeconds = this.audioStreamIndex !== -1 ? seconds : null;
 
@@ -1260,6 +1265,7 @@ class MediaWorker {
   async selectSubtitle(streamIndex) {
     this.subtitleStreamIndex = streamIndex;
     this.subtitleCues = [];
+    this._subFullScan = false;
     this._subParser = null;
     this._subProgress = new Map();
     this._subProgressPostedAt = 0;
@@ -1287,11 +1293,27 @@ class MediaWorker {
       this._subFamily = family;
       const rawHeader = st.codecpar?.extradata ?? st.codecpar?.codecPrivate ?? null;
       const header = family === "ass" ? sanitizeAssHeader(rawHeader) : rawHeader;
+      // ASS commonly embeds its fonts in Matroska attachments (JK Gothic M for
+      // Japanese karaoke, Open Sans for Latin). Feed them to libass so glyphs
+      // and karaoke styles match the authoring file.
+      let fontData = [];
+      if (family === "ass") {
+        try {
+          const r = await this.demuxCall("attachments");
+          fontData = (r.attachments ?? []).map((a) => ({
+            name: a.name || "font.ttf",
+            data: a.data,
+          }));
+        } catch (e) {
+          console.warn("[sub] attachments:", e?.message ?? e);
+        }
+      }
       self.postMessage({
         type: "subtitleMode",
         mode: this._subMode,
         family,
         header,
+        fontData,
         width: family === "ass"
           ? (Number(vs?.width ?? 0) || 1920)
           : (Number(st.codecpar?.width ?? 0) || 1920),
@@ -1316,21 +1338,25 @@ class MediaWorker {
       this._subFamily = family;
     }
 
-    // Large remote files: skip the full scan (it doubles the download and can
-    // take minutes). Progressive cues are collected from the playback reads;
-    // cues for regions never played may be missing until read.
+    // Windowed scan around the current position in a dedicated worker. The
+    // old full-file scan downloaded the whole source (minutes on large/remote
+    // files) just to list cues; playback reads already feed the live track.
+    // The window gives the current subtitles immediately, and seeks are
+    // refilled by the normal demux.
     const sizeBytes = Number(this._openCache?.sizeBytes ?? 0);
-    // Full subtitle scans download the whole file. Skip them for any large
-    // source (local or remote): progressive cues arrive with playback reads,
-    // and scanning a 4 GB movie in a second worker doubles I/O/memory for no
-    // practical benefit. (This was part of the long-file Firefox memory
-    // investigation.)
-    if (sizeBytes > 200 * 1024 * 1024) {
-      console.info(
-        `[sub] progressive only (${(sizeBytes / 1048576) | 0} MiB): full scan skipped`,
-      );
+    // Advanced tracks are fed by the playback demux itself. On a large source
+    // a second scan session would download the (sometimes huge) ASS header
+    // again; skip it and let the live reads stream the chunks.
+    if (advanced && sizeBytes > 200 * 1024 * 1024) {
+      console.info("[sub] advanced subtitles: progressive chunks only");
       return;
     }
+    const nowNs = Math.max(0, this.currentVideoTime()) * 1e6;
+    const startNs = Math.max(0, nowNs - 5 * 1e9);
+    const endNs = nowNs + 120 * 1e9;
+    console.info(
+      `[sub] windowed scan ${(sizeBytes / 1048576) | 0} MiB around ${(startNs / 1e9).toFixed(0)}s`,
+    );
 
     // Scan dans un WORKER DÉDIÉ : le démux de lecture n'est jamais bloqué
     // (le faire ici sérialisait le mutex RPC pendant des secondes → audio
@@ -1343,6 +1369,7 @@ class MediaWorker {
         const d = e.data;
         if (token !== this._subScanToken || this._subScan !== worker) return;
         if (d?.type === "cues") {
+          this._subFullScan = true;
           if (this._subMode === "ass" || this._subMode === "bitmap") {
             const chunks = [];
             for (const p of d.packets ?? []) {
@@ -1378,7 +1405,10 @@ class MediaWorker {
         try { worker.terminate(); } catch {}
         if (this._subScan === worker) this._subScan = null;
       };
-      worker.postMessage({ type: "start", url: this._openUrl, trackIdx: streamIndex });
+      worker.postMessage({
+        type: "start", url: this._openUrl, trackIdx: streamIndex,
+        startNs, endNs,
+      });
     } catch (e) {
       console.warn("[sub] scan failed:", e?.message ?? e);
       self.postMessage({ type: "subtitleCues", cues: [] });

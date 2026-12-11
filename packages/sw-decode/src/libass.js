@@ -12,6 +12,7 @@ async function loadModule() {
         mod,
         create: mod.cwrap("assr_create", "number", ["number", "number"]),
         addFont: mod.cwrap("assr_add_font", "number", ["string", "number", "number"]),
+        setFonts: mod.cwrap("assr_set_fonts", null, []),
         header: mod.cwrap("assr_header", null, ["number", "number"]),
         chunk: mod.cwrap("assr_chunk", null, ["number", "number", "number", "number"]),
         setSize: mod.cwrap("assr_set_frame_size", null, ["number", "number"]),
@@ -40,6 +41,10 @@ export class LibassRenderer {
     const p = this.mod._malloc(bytes.length);
     this.mod.HEAPU8.set(bytes, p);
     try { this.api.addFont(name, p, bytes.length); } finally { this.mod._free(p); }
+  }
+
+  setFonts() {
+    try { this.api.setFonts(); } catch {}
   }
 
   header(bytes) {

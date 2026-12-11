@@ -59,6 +59,7 @@ export function probeBuffer(buf, baseOff = 0n) {
     tracks: null,
     chapters: null,
     cues: null,
+    attachments: null,
     seek: [],
     firstClusterOff: null,
   };
@@ -108,6 +109,8 @@ export function probeBuffer(buf, baseOff = 0n) {
       out.tracks = { off: dataOff, size: e.size };
     } else if (e.id === ID.Chapters) {
       out.chapters = { off: dataOff, size: e.size };
+    } else if (e.id === ID.Attachments) {
+      out.attachments = { off: dataOff, size: e.size };
     } else if (e.id === ID.Cues) {
       out.cues = { off: dataOff, size: e.size };
     } else if (e.id === ID.Cluster) {

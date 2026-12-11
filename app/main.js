@@ -208,6 +208,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (e.data && e.data.type === "renderReady") {
       window.__renderBackend = e.data.backend;
       console.log(`[render] ready, backend=${e.data.backend}`);
+    } else if (e.data && e.data.type === "framePts") {
+      if (Number.isFinite(e.data.ptsUs)) window.__lastFramePtsUs = e.data.ptsUs;
     } else if (e.data && e.data.type === "renderStats") {
       window.__renderStats = e.data;
       const frameTs = Number(e.data.frameTsUs);
@@ -408,6 +410,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     advancedSubtitleMode = mode || "text";
     window.__advancedSubtitleInk = 0;
     window.__advancedSubtitleInkMode = mode || "text";
+    window.__assFontCount = 0;
     if (mode && mode !== "text") {
       subtitleCanvas?.classList.add("show");
       const dims = advancedSubtitleDimensions();
@@ -418,6 +421,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         height: dims.height,
         header: payload.header ?? null,
         family: payload.family ?? null,
+        fontData: payload.fontData ?? [],
         fonts: ["./fonts/LiberationSans-Regular.ttf", "./fonts/LiberationSans-Bold.ttf"],
       };
       if (!advancedSubtitleWorker) {
@@ -434,6 +438,8 @@ document.addEventListener("DOMContentLoaded", async function () {
               advancedSubtitleNextTime = null;
               requestAdvancedSubtitleRender(t);
             }
+          } else if (e.data?.type === "fonts") {
+            window.__assFontCount = e.data.count;
           } else if (e.data?.type === "subStats") {
             window.__subStats = e.data;
           } else if (e.data?.type === "error") {
@@ -483,7 +489,12 @@ document.addEventListener("DOMContentLoaded", async function () {
         advancedSubtitleSize = { w: vw, h: vh };
         advancedSubtitleWorker.postMessage({ type: "resize", width: vw, height: vh });
       }
-      requestAdvancedSubtitleRender(getMediaTime() * 1000);
+      // Align ASS with the frame actually on screen, not the (slightly
+      // ahead) audio clock. Slow pans make the 20-40 ms frame hold visible.
+      const frameUs = window.__lastFramePtsUs;
+      requestAdvancedSubtitleRender(
+        Number.isFinite(frameUs) ? frameUs / 1000 : getMediaTime() * 1000,
+      );
     };
     advancedSubtitleRaf = requestAnimationFrame(tick);
   }
@@ -727,10 +738,25 @@ document.addEventListener("DOMContentLoaded", async function () {
     timelineBar?.setAttribute("aria-valuenow", seconds.toFixed(1));
     updateSubtitleOverlay(seconds);
   }
+  function resetSubtitleForSeek(time = null) {
+    // Drop the frame-PTS anchor so the next frame re-anchors subtitles.
+    // Do NOT flush libass: its events are absolute, so the new time renders
+    // immediately when it is already loaded. Clearing here made ASS blink
+    // for 1-2 s after a seek.
+    window.__lastFramePtsUs = null;
+    if (advancedSubtitleMode === "text") {
+      // Re-evaluate the absolute cue map at the target instead of blanking
+      // it: a clear-then-render race made the cue disappear for one sample
+      // after a seek.
+      updateSubtitleOverlay(time == null ? getMediaTime() : time);
+    }
+  }
+
   function seekTimeline(seconds, ratio) {
     if (!(totalTime > 0)) return;
     timelinePreviewUntil = performance.now() + 1500;
     const target = Math.min(totalTime, Math.max(0, seconds));
+    resetSubtitleForSeek(target);
     worker.postMessage({
       type: "seek",
       seconds: target,
@@ -2444,6 +2470,10 @@ document.addEventListener("DOMContentLoaded", async function () {
     } else if (e.data.type === "subtitleMode") {
       setAdvancedSubtitle(e.data.mode, e.data);
       updateSubtitleOverlay(getMediaTime());
+    } else if (e.data.type === "subtitleSeek") {
+      resetSubtitleForSeek(
+        Number.isFinite(e.data.time) ? e.data.time : null,
+      );
     } else if (e.data.type === "subtitleChunks") {
       forwardSubtitleChunks(e.data.chunks);
     } else if (e.data.type === "subtitleCues") {
@@ -2582,6 +2612,11 @@ document.addEventListener("DOMContentLoaded", async function () {
       }
     });
 
+  function subtitleClock() {
+    const us = window.__lastFramePtsUs;
+    return Number.isFinite(us) ? us / 1e6 : getMediaTime();
+  }
+
   function getMediaTime() {
     // Horloge audio seulement si le contexte tourne RÉELLEMENT : sans sortie
     // audio (headless), autoplay bloqué ou contexte suspendu, currentTime
@@ -2623,7 +2658,7 @@ document.addEventListener("DOMContentLoaded", async function () {
             `${(currentTime / totalTime) * 100}%`;
           byId("currentTime").textContent =
             formatTime(currentTime);
-          updateSubtitleOverlay(currentTime);
+          updateSubtitleOverlay(subtitleClock());
           if (currentTime >= totalTime) {
             worker.postMessage({
               type: "stop",

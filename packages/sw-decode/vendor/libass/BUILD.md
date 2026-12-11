@@ -40,9 +40,13 @@ emcc /workspace/avera-wasm/packages/sw-decode/vendor/libass/bridge.c \
   -s MODULARIZE=1 -s EXPORT_ES6=1 -s SINGLE_FILE=1 -s ALLOW_MEMORY_GROWTH=1 \
   -s ENVIRONMENT=node,worker -s FILESYSTEM=0 -s MALLOC=emmalloc -sSUPPORT_LONGJMP=1 \
   -s EXPORTED_RUNTIME_METHODS=cwrap,HEAPU8,HEAPU32,HEAP32 \
-  -s EXPORTED_FUNCTIONS=_malloc,_free,_assr_create,_assr_add_font,_assr_header,_assr_chunk,_assr_set_frame_size,_assr_render,_assr_clear,_assr_destroy \
+  -s EXPORTED_FUNCTIONS=_malloc,_free,_assr_create,_assr_add_font,_assr_set_fonts,_assr_header,_assr_chunk,_assr_set_frame_size,_assr_render,_assr_clear,_assr_destroy \
   -Oz -flto -o /workspace/avera-wasm/packages/sw-decode/vendor/libass/libass.mjs
 ```
 
 `assr_render` composes libass `ASS_Image` bitmaps (color format `0xRRGGBBAA`,
 ASS alpha inverted) into a transparent RGBA frame.
+
+`assr_create` deliberately does **not** call `ass_set_fonts`; libass snapshots
+its embedded-font provider there. Call `assr_add_font` for the default and
+Matroska attachment fonts first, then `assr_set_fonts`, then feed the header.

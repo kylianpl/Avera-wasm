@@ -5,7 +5,7 @@
 // et I/O HTTP indépendantes → la lecture continue, le scan se termine quand
 // il peut, puis le worker est terminé.
 import {
-  CompatLib, ff_init_demuxer_file, ff_read_frame_multi, AVERROR_EOF,
+  CompatLib, ff_init_demuxer_file, ff_read_frame_multi, av_seek_frame, AVERROR_EOF,
 } from "../packages/demux-compat/src/compat.js";
 
 const BLOCK = 1048576;
@@ -129,13 +129,26 @@ self.onmessage = async (e) => {
     await lib.mkblockreaderdev(name, size);
     const [session] = await ff_init_demuxer_file(lib, name);
     if (gen !== self.__gen) return;
+    const startNs = Number(d.startNs ?? 0);
+    const endNs = Number(d.endNs ?? 0);
+    if (startNs > 0) {
+      // Windowed scan: jump near the current playback position instead of
+      // downloading/parsing the whole file for the subtitle track.
+      await av_seek_frame(session, d.trackIdx, BigInt(Math.floor(startNs)), 0, 1);
+      if (gen !== self.__gen) return;
+    }
     const packets = [];
     for (let guard = 0; guard < 20000; guard++) {
       if (gen !== self.__gen) return;
       const [res, dict] = await ff_read_frame_multi(session, {}, { limit: 8388608, onlyIdx: d.trackIdx });
       if (res === AVERROR_EOF) break;
       if (res < 0) throw new Error(`lecture ${res}`);
-      packets.push(...(dict[d.trackIdx] ?? []));
+      const got = dict[d.trackIdx] ?? [];
+      packets.push(...got);
+      if (endNs > 0 && got.length) {
+        const last = got[got.length - 1];
+        if (Number(last.pts ?? 0) > endNs) break;
+      }
     }
     if (gen !== self.__gen) return;
     // Copie : chaque paquet doit posséder son buffer (le worker est terminé

@@ -35,7 +35,9 @@ int assr_create(int w, int h) {
   g_h = h > 0 ? h : 1080;
   ass_set_frame_size(g_renderer, g_w, g_h);
   ass_set_pixel_aspect(g_renderer, 1.0);
-  ass_set_fonts(g_renderer, NULL, "Liberation Sans", ASS_FONTPROVIDER_NONE, NULL, 0);
+  // NOTE: ass_set_fonts() is deferred until after the embedded font
+  // attachments are added: libass builds its embedded-font provider at that
+  // point and ignores fonts added later.
   g_track = ass_new_track(g_lib);
   if (!g_track) return -3;
   g_ready = 1;
@@ -46,6 +48,10 @@ int assr_add_font(const char *name, const char *data, int len) {
   if (!g_ready || !data || len <= 0) return -1;
   ass_add_font(g_lib, name ? name : "font.ttf", data, len);
   return 0;
+}
+
+void assr_set_fonts(void) {
+  if (g_ready) ass_set_fonts(g_renderer, NULL, "Liberation Sans", ASS_FONTPROVIDER_NONE, NULL, 0);
 }
 
 void assr_header(const char *data, int len) {

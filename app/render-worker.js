@@ -129,6 +129,9 @@ async function onPortMessage(d) {
     if (inflight) { try { inflight.close(); } catch {} replaced++; }
     inflight = d.frame;
     lastFrameTsUs = Number.isFinite(d.frame.timestamp) ? d.frame.timestamp : null;
+    if (lastFrameTsUs != null) {
+      try { self.postMessage({ type: "framePts", ptsUs: lastFrameTsUs }); } catch {}
+    }
     try {
       const r = renderer.draw(inflight);
       maybeCapture();

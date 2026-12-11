@@ -114,6 +114,24 @@
   request `desynchronized: true` to reduce compositor latency where the
   browser honours it.
 
+## Subtitles (2026-12-11, second pass)
+
+- ASS fonts embedded as Matroska attachments are parsed from `Attachments`
+  (including via the SeekHead when a huge CodecPrivate pushes them out of the
+  probe window) and registered with libass **before** `ass_set_fonts()`;
+  Japanese karaoke (`JK Gothic M`) and Latin styles now render as authored.
+- Subtitle timing follows the **displayed video frame PTS**, not the audio
+  clock, so slow pans no longer show the ASS animation one frame ahead.
+- Matroska seek now filters cues by the seek track: a subtitle cue no longer
+  sends the video decoder to a non-keyframe cluster (Bad Apple's 20 s GOPs
+  used to jump the video to the next keyframe while subtitles followed the
+  requested time).
+- Subtitle scans are **windowed around the current position** (≈120 s) in the
+  dedicated worker instead of downloading/parsing the whole file; playback
+  reads keep feeding the live track. Seek no longer flushes valid absolute
+  cues or libass events.
+- Added `mkv-ass-jp.mkv` (embedded IPAGothic subset) + unit/E2E coverage.
+
 ## Advanced subtitles (2026-12-11)
 
 - ASS/SSA now renders through libass/WASM in a dedicated worker on an

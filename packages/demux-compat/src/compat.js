@@ -6,7 +6,7 @@
 //
 // Conventions : timebase paquets = nanosecondes (num=1, den=1e9) — les maths
 // du worker (pts*num/den, streamTimestamp) tombent juste ; seek en ns.
-import { Reader, ID, parseTracks, parseChapters, parseCues, pickCue } from "../../mkv-demux/src/ebml.js";
+import { Reader, ID, parseTracks, parseChapters, parseCues, parseAttachments, pickCue } from "../../mkv-demux/src/ebml.js";
 import { parseBlock } from "../../mkv-demux/src/blocks.js";
 import { probeSource } from "../../mkv-demux/src/probe.js";
 
@@ -438,11 +438,41 @@ export async function ff_init_demuxer_file(lib, name) {
       chapters = parseChapters(cp);
     }
   } catch {}
+  // Matroska attachments: ASS files often embed their fonts here (JK Gothic M
+  // for Japanese karaoke, Open Sans for the Latin styles). Keep them on the
+  // session so the subtitle renderer can feed libass.
+  let attachments = [];
+  try {
+    let attOff = idx.attachments?.off ?? null;
+    let attSize = idx.attachments?.size ?? null;
+    if (attOff == null) {
+      // A huge CodecPrivate (e.g. Bad Apple's 56 MB ASS header) pushes the
+      // Attachments element beyond the probe window. The SeekHead still has
+      // its position relative to the Segment payload.
+      const seekAtt = (idx.seek ?? []).find((s) => Number(s.id) === ID.Attachments);
+      if (seekAtt) {
+        const abs = idx.segOff + BigInt(seekAtt.pos);
+        const hdr = await source.read(abs, 16);
+        const r = new Reader(hdr);
+        const e = r.elem();
+        if (Number(e.id) === ID.Attachments && e.size != null) {
+          attOff = abs + BigInt(r.p);
+          attSize = e.size;
+        }
+      }
+    }
+    if (attOff != null && attSize != null) {
+      const ap = await source.read(attOff, Number(attSize));
+      attachments = parseAttachments(ap);
+    }
+  } catch (e) {
+    console.warn("[mkv] attachments:", e?.message ?? e);
+  }
   const session = {
     kind: "mkv",
     lib, name, size: v.size, segOff: idx.segOff, segEnd,
     timecodeScale: idx.timecodeScale, durationNs: idx.durationNs,
-    tracks, chapters, cues: null, cuesScanned: false,
+    tracks, chapters, attachments, cues: null, cuesScanned: false,
     seekEntries: idx.seek ?? [],
     readPos: idx.firstClusterOff ?? idx.segOff,
     firstClusterOff: idx.firstClusterOff ?? idx.segOff,
@@ -874,10 +904,10 @@ function routeBlocks(session, blocks, byIdx, onlyIdx = null) {
 
 // ---- D8 : seek (temps s, ns internes) ----
 export async function av_seek_frame(session, streamIdx, ts, _a, _flags) {
-  return seekNs(session, coerceTs(ts));
+  return seekNs(session, coerceTs(ts), streamIdx);
 }
 export async function avformat_seek_file_max(session, streamIdx, ts, _a, _flags) {
-  return seekNs(session, coerceTs(ts));
+  return seekNs(session, coerceTs(ts), streamIdx);
 }
 // Le worker calcule ts en float (currentTime * den/num) : BigInt() direct
 // jetterait sur les non-entiers et tuerait le changeStream (vu en beta).
@@ -886,7 +916,7 @@ function coerceTs(ts) {
   if (!Number.isFinite(n) || n < 0) return 0n;
   return BigInt(Math.floor(n));
 }
-async function seekNs(session, targetNs) {
+async function seekNs(session, targetNs, streamIdx = null) {
   if (session.kind === "mp4") {
     try {
       seekMp4(session, targetNs);
@@ -956,7 +986,17 @@ async function seekNs(session, targetNs) {
       // Sans index : repart du premier cluster (dégradé, pas fatal).
       session.readPos = session.firstClusterOff;
     } else {
-      const cue = pickCue(cues, targetNs);
+      // Cues are per track. Picking a subtitle cue for a video seek lands in
+      // a cluster whose first video block is not a keyframe → "key frame is
+      // required" and a jump to the next keyframe (Bad Apple has 20 s GOPs).
+      const track = streamIdx != null && streamIdx >= 0
+        ? session.tracks.find((t) => t.index === streamIdx)
+        : null;
+      const trackNo = track ? Number(track.number) : null;
+      const trackCues = trackNo == null
+        ? cues
+        : cues.filter((c) => Number(c.track) === trackNo);
+      const cue = pickCue(trackCues.length ? trackCues : cues, targetNs);
       session.readPos = cue ? session.segOff + BigInt(cue.clusterPos) : session.firstClusterOff;
     }
     session.eof = false;

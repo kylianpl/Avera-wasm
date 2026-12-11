@@ -414,6 +414,22 @@ async function handleRpc(d) {
         reply(true, { gen: d.gen, res: r });
         break;
       }
+      case "attachments": {
+        // ASS fonts embedded in Matroska (JK Gothic M, Open Sans, ...).
+        // Copy rather than transfer: the session must keep them for the next
+        // track selection / PiP window.
+        const list = (session?.attachments ?? [])
+          .filter((a) => a?.data?.length &&
+            (/font|ttf|otf|ttc|woff/i.test(`${a.mime ?? ""} ${a.name ?? ""}`) ||
+             /\.(ttf|otf|ttc|woff2?)$/i.test(a.name ?? "")))
+          .map((a) => ({
+            name: a.name || "font.ttf",
+            mime: a.mime || "",
+            data: Uint8Array.from(a.data),
+          }));
+        reply(true, { attachments: list });
+        break;
+      }
       case "stats": {
         reply(true, {
           url,

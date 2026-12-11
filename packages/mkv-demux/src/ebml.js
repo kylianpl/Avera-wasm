@@ -61,8 +61,38 @@ export const ID = {
   ChapterUID: 0x73c4, ChapterTimeStart: 0x91, ChapterTimeEnd: 0x92,
   ChapterDisplay: 0x80, ChapString: 0x85,
   SeekHead: 0x114d9b74, Seek: 0x4dbb, SeekID: 0x53ab, SeekPosition: 0x53ac,
+  Attachments: 0x1941a469, AttachedFile: 0x61a7,
+  FileDescription: 0x467e, FileName: 0x466e, FileMimeType: 0x4660,
+  FileData: 0x465c, FileUID: 0x46ae,
   DocType: 0x4282,
 };
+
+/** Parse le payload Attachments → [{ uid, name, mime, description, data }].
+ *  Les polices ASS embarquées (F_* / .ttf) passent par ici. */
+export function parseAttachments(payload) {
+  const r = new Reader(payload);
+  const out = [];
+  while (!r.eof) {
+    const { id, size } = r.elem();
+    const end = size === null ? payload.length : Math.min(payload.length, r.p + Number(size));
+    if (id === ID.AttachedFile) {
+      const a = { uid: 0n, name: "", mime: "", description: "", data: new Uint8Array(0) };
+      while (r.p < end) {
+        const f = r.elem();
+        const n = f.size ?? 0n;
+        if (f.id === ID.FileName) a.name = r.text(n);
+        else if (f.id === ID.FileMimeType) a.mime = r.text(n);
+        else if (f.id === ID.FileDescription) a.description = r.text(n);
+        else if (f.id === ID.FileUID) a.uid = r.uint(n);
+        else if (f.id === ID.FileData) a.data = Uint8Array.from(r.bytes(n));
+        else r.skip(n);
+      }
+      out.push(a);
+    }
+    r.p = end;
+  }
+  return out;
+}
 
 /** Parse le payload Tracks → TrackEntry[] */
 export function parseTracks(payload) {
