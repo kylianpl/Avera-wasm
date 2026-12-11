@@ -657,6 +657,42 @@
             .stats-row .v.warn { color: #ffcc66; }
             .stats-row .v.bad { color: #ff8080; }
 
+
+            .source-tools { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+            .drop-zone {
+                padding: 10px 12px; border: 1px dashed rgba(255,255,255,.18);
+                border-radius: var(--av-r-sm); color: var(--av-text-3);
+                font-size: 12px; text-align: center; cursor: pointer;
+                background: rgba(255,255,255,.015);
+            }
+            .drop-zone strong { color: var(--av-text-2); font-weight: 600; }
+            .drop-zone.drag, .drop-zone:focus-visible {
+                border-color: var(--av-accent); background: var(--av-accent-soft);
+                color: var(--av-text); outline: none;
+            }
+            .source-tools .url-row { display: flex; gap: 8px; }
+            .source-tools input[type="url"] {
+                flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 10px;
+                border: 1px solid var(--av-border); border-radius: var(--av-r-sm);
+                background: #090b10; color: var(--av-text); font: inherit; font-size: 12px;
+            }
+            .source-tools input[type="url"]:focus { outline: none; border-color: var(--av-accent); }
+            .source-tools button {
+                height: 34px; padding: 0 12px; border: 1px solid var(--av-border);
+                border-radius: var(--av-r-sm); background: rgba(255,255,255,.04);
+                color: var(--av-text-2); font: inherit; font-size: 12px; cursor: pointer;
+            }
+            .source-tools button:hover { border-color: var(--av-accent); color: #fff; }
+            .source-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+            .source-meta { color: var(--av-text-3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .source-warning {
+                padding: 9px 10px; border: 1px solid rgba(255,190,80,.35);
+                border-radius: var(--av-r-sm); background: rgba(255,190,80,.07);
+                color: #ffd48a; font-size: 11px; line-height: 1.45;
+                white-space: pre-line;
+            }
+            .source-warning strong { color: #ffe6b3; }
+
             @container (max-width: 760px) {
                 .transport { gap: var(--av-space-2); }
                 .volume { margin-left: 0; width: 100%; }
@@ -881,6 +917,21 @@ dom.media.webcodecs.h265.enabled = true</span></div>
             <div class="source-row">
                 <label for="video">Source</label>
                 <select id="video"><option disabled selected>Loading samples...</option></select>
+            </div>
+            <div class="source-tools">
+                <div id="dropZone" class="drop-zone" role="button" tabindex="0">
+                    Drop a video here or <strong>choose a file</strong>
+                </div>
+                <input id="fileInput" type="file" accept="video/*,.mkv,.mp4,.webm,.avi,.mov,.ts,.m2ts" hidden />
+                <div class="url-row">
+                    <input id="urlInput" type="url" placeholder="https://…/video.mkv" spellcheck="false" autocomplete="off" />
+                    <button id="urlLoad" type="button">Load URL</button>
+                </div>
+                <div class="source-actions">
+                    <button id="clearSource" type="button">Clear source</button>
+                    <span id="sourceMeta" class="source-meta"></span>
+                </div>
+                <div id="sourceWarning" class="source-warning" hidden></div>
             </div>
             <p id="credit"></p>
         </section>

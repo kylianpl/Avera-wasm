@@ -454,7 +454,12 @@ async function scenarioUi(browser, name) {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    // The deliberate CORS probe below is expected to fail in the browser.
+    if (/Cross-Origin Request Blocked|CORS request did not succeed|ERR_CONNECTION_REFUSED/i.test(m.text())) return;
+    errors.push(m.text());
+  });
   await openPlayer(page, MEDIA("beta-60s.mkv"), "&capture=1");
   const initial = await page.evaluate(() => ({
     volume: document.getElementById("volumeControl").value,
@@ -644,6 +649,51 @@ async function scenarioUi(browser, name) {
   check("UI: stats for nerds Esc/S", statsClosed === false && statsShortcut === true,
     `esc=${statsClosed} s=${statsShortcut}`);
   await page.keyboard.press("Escape");
+
+  // Demo input: file picker, manual URL CORS warning, drag & drop.
+  const localFixture = join(ROOT, "tests/fixtures/av-sync-10s.mkv");
+  await page.setInputFiles("#fileInput", localFixture);
+  await page.waitForFunction(() =>
+    document.getElementById("video").value.startsWith("blob:") &&
+    !document.getElementById("playStopButton").disabled, null, { timeout: 30000 });
+  const fileSource = await page.evaluate(() => ({
+    value: document.getElementById("video").value,
+    duration: document.getElementById("duration").textContent,
+    meta: document.getElementById("sourceMeta").textContent,
+  }));
+  check("UI: fichier local via picker",
+    fileSource.value.startsWith("blob:") && fileSource.duration === "00:10" &&
+      /av-sync-10s\.mkv/.test(fileSource.meta),
+    `${fileSource.duration} ${fileSource.meta}`);
+
+  await page.fill("#urlInput", "http://127.0.0.1:8898/blocked.mkv");
+  await page.click("#urlLoad");
+  await page.waitForTimeout(1200);
+  const corsUi = await page.evaluate(() => ({
+    hidden: document.getElementById("sourceWarning").hidden,
+    text: document.getElementById("sourceWarning").innerText,
+  }));
+  check("UI: warning CORS + NoCORS",
+    !corsUi.hidden && /CORS/.test(corsUi.text) && /NoCORS/i.test(corsUi.text),
+    corsUi.text.slice(0, 90));
+
+  await page.click("#clearSource");
+  await page.waitForTimeout(300);
+  await page.evaluate(async () => {
+    const res = await fetch("/tests/fixtures/av-sync-10s.mkv");
+    const blob = await res.blob();
+    const file = new File([blob], "drop-test.mkv", { type: "video/x-matroska" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    document.getElementById("dropZone").dispatchEvent(
+      new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }),
+    );
+  });
+  await page.waitForFunction(() =>
+    document.getElementById("video").value.startsWith("blob:") &&
+    /drop-test/.test(document.getElementById("sourceMeta").textContent), null, { timeout: 30000 });
+  const dropUi = await page.evaluate(() => document.getElementById("sourceMeta").textContent);
+  check("UI: drag & drop fichier local", /drop-test\.mkv/.test(dropUi), dropUi);
 
   check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();

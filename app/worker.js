@@ -181,7 +181,11 @@ class MediaWorker {
       async unlink() { return 0; },
       async ff_block_reader_dev_send() { return 0; },
       async ff_init_demuxer_file() {
-        const r = await self.demuxCall("open", { url: self._openUrl, wasm: self._wantWasm ?? true });
+        const r = await self.demuxCall("open", {
+          url: self._openUrl,
+          blob: self._sourceFile ?? null,
+          wasm: self._wantWasm ?? true,
+        });
         openCache.durationTicks = Number(r.durationNs) >= 0 ? Math.round(Number(r.durationNs) / 1000) : -1;
         openCache.chapters = r.chapters ?? [];
         openCache.sizeBytes = r.sizeBytes ?? null;
@@ -332,7 +336,7 @@ class MediaWorker {
     }
     // (canvas ignoré : appartient à render-worker ; les renderers
     // redimensionnent seuls par frame.)
-    await this.playerInit(data.video);
+    await this.playerInit(data.video, data?.file ?? null);
   }
 
   // (createRenderer supprimé Slice 1 : voir render-worker.js pickRenderer.)
@@ -375,17 +379,17 @@ class MediaWorker {
     this.videoTimeStart = performance.now();
     this.postRenderClear(); // render-worker oublie son image (le clear main passe par self, ignoré)
 
-    await this.playerInit(data.video);
+    await this.playerInit(data.video, data?.file ?? null);
     if (this.formatContext) {
       await this.showInitialFrame();
     }
   }
 
-  async playerInit(videoURL) {
+  async playerInit(videoURL, sourceFile = null) {
     const generation = ++this.generation;
     try {
       await this.initLibAV();
-      await this.openSeekableSource(videoURL, generation);
+      await this.openSeekableSource(videoURL, generation, sourceFile);
       if (generation !== this.generation) return;
       [this.formatContext, this.streams] =
         await this.libav.ff_init_demuxer_file(this.sourceName);
@@ -578,11 +582,12 @@ class MediaWorker {
     }
   }
 
-  async openSeekableSource(videoURL, generation) {
+  async openSeekableSource(videoURL, generation, sourceFile = null) {
     await this.cleanupSource();
-    // L'I/O vit dans demux-worker : ici on ne retient que l'URL (résolue).
-    // Le HEAD + Range + VFS ont lieu dans demux.open (mêmes erreurs).
+    // L'I/O vit dans demux-worker : ici on ne retient que l'URL (résolue)
+    // et, pour un fichier local, le Blob/File à découper directement.
     this._openUrl = new URL(videoURL, self.location.href).href;
+    this._sourceFile = sourceFile ?? null;
     this.sourceName = `source-${generation}`;
   }
 
@@ -596,6 +601,7 @@ class MediaWorker {
     }
     this.formatContext = null;
     this.sourceName = null;
+    this._sourceFile = null;
     // Scan sous-titres en cours : plus rien à faire sur l'ancienne source.
     try { this._subScan?.terminate(); } catch {}
     this._subScan = null;

@@ -15,6 +15,7 @@ let lib = null;
 let session = null;
 let streams = [];
 let url = null;
+let sourceBlob = null;
 let sourceName = null;
 let generation = 0;
 let abort = null;
@@ -67,6 +68,7 @@ function seqCancel() {
 }
 
 async function seqPump(fromOff, gen, epoch) {
+  if (sourceBlob) return; // local file: block reader slices the Blob
   seqPumping = true;
   seqReader = null;
   try {
@@ -204,6 +206,19 @@ async function fetchBlock(deviceName, blockStart, fetchLen, gen) {
   if (rangePromises.has(key)) return rangePromises.get(key);
   const promise = (async () => {
     const end = blockStart + fetchLen - 1;
+    if (sourceBlob) {
+      if (gen !== generation || abort?.signal.aborted) return;
+      const t0 = performance.now();
+      const data = new Uint8Array(
+        await sourceBlob.slice(blockStart, blockStart + fetchLen).arrayBuffer(),
+      );
+      ioRequests++;
+      ioBytes += data.length;
+      ioMillis += performance.now() - t0;
+      if (!ioStartedAt) ioStartedAt = t0;
+      await lib.ff_block_reader_dev_send(deviceName, blockStart, data);
+      return;
+    }
     let lastErr = null;
     // 3 attempts, 6 s max each: a server/connection that stops responding
     // must not stall the demux (and therefore the whole player) for seconds.
@@ -324,12 +339,19 @@ async function handleRpc(d) {
         rangePromises = new Map();
         seqCancel();
         seqGen = -1; seqNext = 0n; demandBlock = -1; seqFails = 0;
-        url = new URL(d.url, self.location.href).href;
-        const head = await fetch(url, { method: "HEAD", signal: abort.signal });
-        if (!head.ok) throw new Error(`Failed to probe media: ${head.statusText}`);
-        const size = Number(head.headers.get("content-length"));
-        if (!Number.isFinite(size) || size <= 0) {
-          throw new Error("Media server did not provide Content-Length");
+        sourceBlob = d.blob ?? null;
+        url = sourceBlob ? "blob:local" : new URL(d.url, self.location.href).href;
+        let size;
+        if (sourceBlob) {
+          size = sourceBlob.size;
+          if (!Number.isFinite(size) || size <= 0) throw new Error("Empty local file");
+        } else {
+          const head = await fetch(url, { method: "HEAD", signal: abort.signal });
+          if (!head.ok) throw new Error(`Failed to probe media: ${head.statusText}`);
+          size = Number(head.headers.get("content-length"));
+          if (!Number.isFinite(size) || size <= 0) {
+            throw new Error("Media server did not provide Content-Length");
+          }
         }
         lib = new CompatLib();
         try {
@@ -407,6 +429,7 @@ async function handleRpc(d) {
         break;
       }
       case "close": {
+        sourceBlob = null;
         generation++;
         // Ordre : d'abord le reader du stream (fin gracieuse de la réponse
         // en vol), puis l'abort des Range (sinon l'abort mid-stream laisse

@@ -487,8 +487,11 @@ document.addEventListener("DOMContentLoaded", async function () {
       updateSubtitleOverlay(seekTime); // synchro immédiate (même en pause)
     }
   });
+  const localSourceFiles = new Map();
   document.getElementById("video").addEventListener("change", async (event) => {
-    localStorage.setItem("video", event.target.value);
+    // Les blob: URLs ne survivent pas au rechargement ; ne pas les persister.
+    if (/^blob:/.test(event.target.value)) localStorage.removeItem("video");
+    else localStorage.setItem("video", event.target.value);
     isPlaying = false;
     updatePlayStopButton();
     sendMediaTimeUpdates(false);
@@ -519,10 +522,155 @@ document.addEventListener("DOMContentLoaded", async function () {
   worker.postMessage({
       type: "reinit",
       video: event.target.value || null,
+      file: localSourceFiles.get(event.target.value) ?? null,
       wasm: new URLSearchParams(location.search).get("nowasm") !== "1",
     });
   renderWorker.postMessage({ type: "clear" });
   });
+
+  // --- demo input: file picker, drag & drop, manual URL --------------------
+  const videoSelect = document.getElementById("video");
+  const dropZone = document.getElementById("dropZone");
+  const fileInput = document.getElementById("fileInput");
+  const urlInput = document.getElementById("urlInput");
+  const urlLoad = document.getElementById("urlLoad");
+  const clearSource = document.getElementById("clearSource");
+  const sourceWarning = document.getElementById("sourceWarning");
+  const sourceMeta = document.getElementById("sourceMeta");
+  let objectUrl = null;
+
+  function setSourceMeta(text) {
+    if (sourceMeta) sourceMeta.textContent = text ?? "";
+  }
+  function addSource(value, label, dynamic = true) {
+    let opt = [...videoSelect.options].find((o) => o.value === value);
+    if (!opt) {
+      opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label || value;
+      if (dynamic) opt.dataset.dynamic = "1";
+      videoSelect.appendChild(opt);
+    }
+    videoSelect.value = value;
+    videoSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    setSourceMeta(label || value);
+  }
+  function useFile(file) {
+    if (!file) return;
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(file);
+    localSourceFiles.set(objectUrl, file);
+    sourceWarning.hidden = true;
+    addSource(objectUrl, file.name);
+    setSourceMeta(`${file.name} · ${fmtBytes(file.size)}`);
+  }
+  function showCorsWarning(u, detail) {
+    if (!sourceWarning) return;
+    sourceWarning.hidden = false;
+    sourceWarning.textContent =
+      `This URL is cross-origin and could not be read (CORS/Range).\n` +
+      `${u.origin} must allow CORS and byte ranges:\n` +
+      `  Access-Control-Allow-Origin: *\n` +
+      `  Access-Control-Expose-Headers: Content-Range, Accept-Ranges\n\n` +
+      `If this is a trusted site, a NoCORS browser extension can bypass it for this tab. ` +
+      `It disables browser protections, so never use it blindly.\n\n` +
+      `Details: ${detail || "fetch failed"}`;
+  }
+  async function probeRemote(u) {
+    try {
+      const res = await fetch(u.href, {
+        method: "GET",
+        headers: { Range: "bytes=0-1" },
+        mode: "cors",
+        credentials: "omit",
+      });
+      if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
+      try { await res.body?.cancel(); } catch {}
+      return null;
+    } catch (e) {
+      return e?.message || String(e);
+    }
+  }
+  async function loadManualUrl() {
+    const raw = (urlInput?.value ?? "").trim();
+    if (!raw) return;
+    let u;
+    try {
+      u = new URL(raw, location.href);
+    } catch {
+      sourceWarning.hidden = false;
+      sourceWarning.textContent = "This is not a valid URL.";
+      return;
+    }
+    if (!/^(https?:|blob:)$/.test(u.protocol)) {
+      sourceWarning.hidden = false;
+      sourceWarning.textContent = "Only http(s) URLs (or local files) are supported.";
+      return;
+    }
+    if (u.origin !== location.origin) {
+      const err = await probeRemote(u);
+      if (err) {
+        showCorsWarning(u, err);
+        return;
+      }
+    }
+    sourceWarning.hidden = true;
+    addSource(u.href, decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || u.host));
+    setSourceMeta(u.origin);
+  }
+  function clearCurrentSource() {
+    const opt = videoSelect.selectedOptions?.[0];
+    if (opt?.dataset.dynamic) opt.remove();
+    if (objectUrl) {
+      localSourceFiles.delete(objectUrl);
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+    }
+    if (sourceWarning) sourceWarning.hidden = true;
+    setSourceMeta("");
+    const first = videoSelect.options[0];
+    if (first) {
+      videoSelect.value = first.value;
+      videoSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      videoSelect.innerHTML = "";
+    }
+  }
+
+  dropZone?.addEventListener("click", () => fileInput?.click());
+  dropZone?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput?.click();
+    }
+  });
+  fileInput?.addEventListener("change", () => {
+    useFile(fileInput.files?.[0]);
+    fileInput.value = "";
+  });
+  for (const ev of ["dragenter", "dragover"]) {
+    dropZone?.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropZone.classList.add("drag");
+    });
+  }
+  for (const ev of ["dragleave", "dragend"]) {
+    dropZone?.addEventListener(ev, () => dropZone.classList.remove("drag"));
+  }
+  dropZone?.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("drag");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) useFile(file);
+  });
+  urlLoad?.addEventListener("click", loadManualUrl);
+  urlInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      loadManualUrl();
+    }
+  });
+  clearSource?.addEventListener("click", clearCurrentSource);
 
   // Toggle video on button click
   async function toggleVideo() {
