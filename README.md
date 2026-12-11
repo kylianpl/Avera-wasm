@@ -46,6 +46,10 @@ node server.mjs --port 8899
 
 Open `http://localhost:8899`.
 
+The Rust demux WASM is optional (the app falls back to the JS demux). To
+build it, install Rust with the `wasm32-unknown-unknown` target plus
+`wasm-pack`, then run `tools/build-demux-wasm.sh`.
+
 ## Status
 
 `v0.1.0` is the first public beta. It targets **Chromium and Firefox on

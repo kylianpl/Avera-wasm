@@ -54,6 +54,11 @@ jobs:
           # Prebuilt binary: avoids compiling wasm-pack (and its native deps).
           curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
+      - name: Build demux WASM
+        run: |
+          . "$HOME/.cargo/env"
+          tools/build-demux-wasm.sh
+
       - name: Unit tests
         run: node --test tests/
 
