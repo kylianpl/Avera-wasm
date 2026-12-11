@@ -630,6 +630,33 @@
             #progress { z-index: 1; }
             #progressBar { overflow: visible; }
 
+
+            .stats-panel { width: min(460px, calc(100% - 24px)); }
+            .stats-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+            .stats-actions { display: flex; gap: 6px; }
+            .stats-action {
+                padding: 3px 8px; border: 1px solid rgba(255,255,255,.14);
+                border-radius: 4px; background: rgba(255,255,255,.04);
+                color: var(--av-text-2); font: inherit; font-size: 10px; cursor: pointer;
+            }
+            .stats-action:hover { border-color: var(--av-accent); color: #fff; }
+            .stats-body { display: flex; flex-direction: column; gap: 9px; }
+            .stats-section { display: flex; flex-direction: column; gap: 3px; }
+            .stats-section-title {
+                color: var(--av-text-3); font-size: 9.5px; text-transform: uppercase;
+                letter-spacing: .08em; border-bottom: 1px solid rgba(255,255,255,.08);
+                padding-bottom: 2px;
+            }
+            .stats-row { display: flex; justify-content: space-between; gap: 12px; font-size: 10.5px; }
+            .stats-row .k { color: var(--av-text-3); white-space: nowrap; }
+            .stats-row .v {
+                color: var(--av-text); font-family: var(--av-mono); text-align: right;
+                overflow-wrap: anywhere;
+            }
+            .stats-row .v.ok { color: #7ee2a8; }
+            .stats-row .v.warn { color: #ffcc66; }
+            .stats-row .v.bad { color: #ff8080; }
+
             @container (max-width: 760px) {
                 .transport { gap: var(--av-space-2); }
                 .volume { margin-left: 0; width: 100%; }
@@ -761,7 +788,18 @@
                             Software decoding
                         </label>
                         <a class="menu-row menu-link" href="./troubleshoot.html" target="_blank" rel="noopener">Browser troubleshooting</a>
-                        <button class="menu-row menu-button" type="button" disabled>Stats for nerds (soon)</button>
+                        <button id="statsButton" class="menu-row menu-button" type="button">Stats for nerds</button>
+                    </div>
+                    <div id="statsPanel" class="overlay-popover stats-panel" role="dialog" aria-label="Stats for nerds">
+                        <div class="stats-head">
+                            <div class="popover-title">Stats for nerds</div>
+                            <div class="stats-actions">
+                                <button id="statsCopy" class="stats-action" type="button">Copy</button>
+                                <button id="statsDownload" class="stats-action" type="button">JSON</button>
+                            </div>
+                        </div>
+                        <div id="statsBody" class="stats-body"></div>
+                        <div class="track-hint">S toggles · Esc closes · values update live</div>
                     </div>
                 </div>
             </section>
@@ -850,7 +888,7 @@ dom.media.webcodecs.h265.enabled = true</span></div>
             <button type="button" data-action="tracks">Tracks</button>
             <button type="button" data-action="settings">Settings</button>
             <a href="./troubleshoot.html" role="menuitem">Browser troubleshooting</a>
-            <button type="button" disabled>Stats for nerds (soon)</button>
+            <button type="button" data-action="stats">Stats for nerds</button>
         </div>
         <div id="lagStats">
             <div>Lag monitor <span id="lagStatus" class="lag-normal">Running...</span></div>

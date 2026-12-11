@@ -189,9 +189,11 @@ document.addEventListener("DOMContentLoaded", async function () {
   demuxWorker.postMessage({ type: "init", port: demuxChannel.port2 }, [demuxChannel.port2]);
   renderWorker.onmessage = (e) => {
     if (e.data && e.data.type === "renderReady") {
+      window.__renderBackend = e.data.backend;
       console.log(`[render] ready, backend=${e.data.backend}`);
     } else if (e.data && e.data.type === "renderStats") {
       window.__renderStats = e.data;
+      if (statsPanel?.classList.contains("open")) renderStatsPanel();
       if (DEBUG_STATS) {
         console.info(
           `[render] drawn ${e.data.drawn} · replaced ${e.data.replaced} · frame ${e.data.hasFrame ? "yes" : "no"}`,
@@ -563,11 +565,16 @@ document.addEventListener("DOMContentLoaded", async function () {
   const fullscreenButton = document.getElementById("fullscreenButton");
   const tracksPanel = document.getElementById("tracksPanel");
   const settingsPanel = document.getElementById("settingsPanel");
+  const statsPanel = document.getElementById("statsPanel");
+  const statsButton = document.getElementById("statsButton");
+  const statsBody = document.getElementById("statsBody");
+  const statsCopy = document.getElementById("statsCopy");
+  const statsDownload = document.getElementById("statsDownload");
   const contextMenu = document.getElementById("contextMenu");
   let overlayTimer = null;
 
   function openPanel(panel) {
-    for (const p of [tracksPanel, settingsPanel]) {
+    for (const p of [tracksPanel, settingsPanel, statsPanel]) {
       if (p && p !== panel) {
         p.classList.remove("open");
       }
@@ -577,11 +584,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     showOverlay();
   }
   function closePanels() {
-    for (const p of [tracksPanel, settingsPanel]) {
+    for (const p of [tracksPanel, settingsPanel, statsPanel]) {
       p?.classList.remove("open");
     }
     tracksButton?.setAttribute("aria-expanded", "false");
     settingsButton?.setAttribute("aria-expanded", "false");
+    statsButton?.setAttribute("aria-expanded", "false");
   }
   function togglePanel(panel, button) {
     const open = !!panel && !panel.classList.contains("open");
@@ -591,7 +599,210 @@ document.addEventListener("DOMContentLoaded", async function () {
       button?.setAttribute("aria-expanded", "true");
       showOverlay();
     }
+    if (panel === statsPanel && open) {
+      worker.postMessage({ type: "stats" });
+      renderWorker.postMessage({ type: "stats" });
+    }
   }
+  // --- stats for nerds ------------------------------------------------------
+  function shortUrl(u) {
+    if (!u) return "—";
+    try {
+      const x = new URL(u, location.href);
+      // Même origine : chemin complet utile. Origine distante : ne pas
+      // exposer un éventuel chemin/token privé dans une capture de bug.
+      if (x.origin === location.origin) return `${x.origin}${x.pathname}`;
+      const base = x.pathname.split("/").filter(Boolean).pop() ?? "";
+      return `${x.origin}/…/${base}`;
+    } catch {
+      return String(u).split(/[?#]/)[0];
+    }
+  }
+  function fmtBytes(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return "0";
+    if (v >= 1073741824) return `${(v / 1073741824).toFixed(2)} GiB`;
+    if (v >= 1048576) return `${(v / 1048576).toFixed(1)} MiB`;
+    if (v >= 1024) return `${(v / 1024).toFixed(0)} KiB`;
+    return `${v} B`;
+  }
+  function selectedStream(kind) {
+    const list = availableStreams?.[kind] ?? [];
+    return list.find((s) => s.selected) ?? list[0] ?? null;
+  }
+  function statsSnapshot() {
+    const st = window.__avStats ?? {};
+    const r = window.__renderStats ?? {};
+    const d = st.demux ?? {};
+    const v = selectedStream("video");
+    const a = selectedStream("audio");
+    const sub = selectedStream("subtitle");
+    return {
+      app: {
+        time: Number.isFinite(totalTime) ? Number(getMediaTime().toFixed(3)) : null,
+        duration: totalTime || null,
+        playing: !!isPlaying,
+        page: shortUrl(location.href),
+      },
+      source: {
+        kind: d.kind ?? null,
+        sizeBytes: d.sizeBytes ?? null,
+        url: shortUrl(d.url),
+      },
+      video: v ? {
+        codec: v.codec, width: v.width, height: v.height,
+        decoder: st.vDec ?? null, decoderState: st.decState ?? null,
+        packetQueue: st.vQ ?? null, packetQueueBytes: st.vQBytes ?? null,
+        frameBuffer: st.vBuf ?? null, frameMax: st.frameMax ?? null,
+        decoderQueue: st.decQ ?? null, inFlight: st.inFlightFrames ?? null,
+        fed: st.vFed ?? null, out: st.vOut ?? null,
+        posted: st.posted ?? null, drawn: st.renderDrawn ?? null,
+        droppedStale: st.staleDropped ?? null, droppedLate: st.lateDropped ?? null,
+      } : null,
+      audio: a ? {
+        codec: a.codec, channels: a.channelCount, sampleRate: a.sampleRate,
+        fed: st.aFed ?? null, out: st.aOut ?? null,
+        packetQueue: st.aQ ?? null, ringSeconds: st.ringSecs ?? null,
+        ringMinSeconds: st.ringMin ?? null, refillMs: st.aRefillMs ?? null,
+      } : null,
+      pipeline: {
+        demuxPos: d.pos ?? null, eof: !!d.eof,
+        ioRetries: d.ioRetries ?? null, ioRequests: d.ioRequests ?? null,
+        ioBytes: d.ioBytes ?? null, readRpcMs: st.readRpcMs ?? null,
+        readRpcs: st.readRpcs ?? null, staleClock: st.staleClock ?? null,
+      },
+      subtitles: {
+        index: st.subIdx ?? -1,
+        title: sub?.title ?? sub?.metadata?.title ?? null,
+        packets: st.subPkts ?? null, cues: st.subCues ?? null,
+      },
+      render: {
+        backend: window.__renderBackend ?? null,
+        drawn: r.drawn ?? null, replaced: r.replaced ?? null,
+        hasFrame: !!r.hasFrame,
+      },
+      browser: {
+        userAgent: navigator.userAgent,
+        platform: navigator.platform ?? null,
+        sharedArrayBuffer: HAS_SAB,
+      },
+    };
+  }
+  function statRow(label, value, cls = "") {
+    const row = document.createElement("div");
+    row.className = "stats-row";
+    const k = document.createElement("span");
+    k.className = "k";
+    k.textContent = label;
+    const v = document.createElement("span");
+    v.className = `v${cls ? ` ${cls}` : ""}`;
+    v.textContent = value == null || value === "" ? "—" : String(value);
+    row.append(k, v);
+    return row;
+  }
+  function statSection(title, rows) {
+    const section = document.createElement("div");
+    section.className = "stats-section";
+    const h = document.createElement("div");
+    h.className = "stats-section-title";
+    h.textContent = title;
+    section.appendChild(h);
+    for (const row of rows) section.appendChild(row);
+    return section;
+  }
+  function renderStatsPanel() {
+    if (!statsBody) return;
+    const s = statsSnapshot();
+    const st = window.__avStats ?? {};
+    const d = st.demux ?? {};
+    const v = s.video;
+    const a = s.audio;
+    const retries = Number(d.ioRetries ?? 0);
+    const fps = (() => {
+      const lag = window.__renderStats?.fps;
+      return lag == null ? null : `${Math.round(lag)} fps`;
+    })();
+    const sections = [
+      statSection("Playback", [
+        statRow("Time", `${formatTime(s.app.time ?? 0)} / ${formatTime(s.app.duration ?? 0)}`),
+        statRow("State", s.app.playing ? "playing" : "paused", s.app.playing ? "ok" : ""),
+        statRow("Page", s.app.page),
+      ]),
+      statSection("Source", [
+        statRow("Container", s.source.kind ?? "—"),
+        statRow("Size", fmtBytes(s.source.sizeBytes)),
+        statRow("URL", s.source.url),
+      ]),
+      statSection("Video", v ? [
+        statRow("Stream", `${v.width ?? "?"}×${v.height ?? "?"} · ${v.codec ?? "?"}`),
+        statRow("Decoder", `${v.decoder ?? "?"}${v.decoderState ? ` (${v.decoderState})` : ""}`),
+        statRow("Packet queue", `${v.packetQueue ?? "?"} pkts · ${fmtBytes(v.packetQueueBytes)}`),
+        statRow("Frame buffer", `${v.frameBuffer ?? "?"}/${v.frameMax ?? "?"} · dec ${v.decoderQueue ?? "?"} · in flight ${v.inFlight ?? "?"}`),
+        statRow("Frames", `fed ${v.fed ?? "?"} · out ${v.out ?? "?"} · posted ${v.posted ?? "?"} · drawn ${v.drawn ?? "?"}`),
+        statRow("Drops", `stale ${v.droppedStale ?? "?"} · late ${v.droppedLate ?? "?"}`),
+      ] : [statRow("Stream", "none")]),
+      statSection("Audio", a ? [
+        statRow("Stream", `${a.codec ?? "?"} · ${a.channels ?? "?"}ch · ${a.sampleRate ? `${(a.sampleRate / 1000).toFixed(1)} kHz` : "?"}`),
+        statRow("Frames", `fed ${a.fed ?? "?"} · out ${a.out ?? "?"}`),
+        statRow("Packet queue", `${a.packetQueue ?? "?"} pkts`),
+        statRow("Ring", `${a.ringSeconds == null ? "—" : `${a.ringSeconds.toFixed(2)} s`} (min ${a.ringMinSeconds == null ? "—" : `${a.ringMinSeconds.toFixed(2)} s`})`),
+        statRow("Refill", `${a.refillMs ?? "—"} ms`),
+      ] : [statRow("Stream", "none")]),
+      statSection("Pipeline", [
+        statRow("Demux", `${fmtBytes(s.pipeline.demuxPos)} / ${fmtBytes(s.source.sizeBytes)}${s.pipeline.eof ? " · EOF" : ""}`),
+        statRow("I/O", `${s.pipeline.ioRequests ?? "?"} req · ${fmtBytes(s.pipeline.ioBytes)} · retries ${retries}`,
+          retries > 0 ? "warn" : "ok"),
+        statRow("Read RPC", `${s.pipeline.readRpcMs ?? "?"} ms · ${s.pipeline.readRpcs ?? "?"} calls`),
+        statRow("Stale clock", s.pipeline.staleClock ?? "?"),
+      ]),
+      statSection("Subtitles", [
+        statRow("Track", s.subtitles.index >= 0 ? `${s.subtitles.index} · ${s.subtitles.title ?? "untitled"}` : "off"),
+        statRow("Cues", `${s.subtitles.cues ?? "?"} cues · ${s.subtitles.packets ?? "?"} packets`),
+      ]),
+      statSection("Browser", [
+        statRow("Platform", s.browser.platform ?? "—"),
+        statRow("SAB", s.browser.sharedArrayBuffer ? "yes" : "no", s.browser.sharedArrayBuffer ? "ok" : "warn"),
+        statRow("Render", `${s.render.backend ?? "?"} · drawn ${s.render.drawn ?? "?"} · replaced ${s.render.replaced ?? "?"}`),
+        statRow("FPS", fps ?? "—"),
+      ]),
+    ];
+    statsBody.replaceChildren(...sections);
+  }
+  async function copyStats() {
+    const text = JSON.stringify(statsSnapshot(), null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    if (statsCopy) {
+      const old = statsCopy.textContent;
+      statsCopy.textContent = "Copied";
+      setTimeout(() => { statsCopy.textContent = old; }, 1200);
+    }
+  }
+  function downloadStats() {
+    const blob = new Blob([JSON.stringify(statsSnapshot(), null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "avera-stats.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  statsCopy?.addEventListener("click", copyStats);
+  statsDownload?.addEventListener("click", downloadStats);
+  setInterval(() => {
+    if (!statsPanel?.classList.contains("open")) return;
+    try { worker.postMessage({ type: "stats" }); } catch {}
+    try { renderWorker.postMessage({ type: "stats" }); } catch {}
+  }, 500);
+
   function showOverlay() {
     if (!playerShell) return;
     playerShell.classList.add("controls-visible");
@@ -629,6 +840,10 @@ document.addEventListener("DOMContentLoaded", async function () {
   settingsButton?.addEventListener("click", (e) => {
     e.stopPropagation();
     togglePanel(settingsPanel, settingsButton);
+  });
+  statsButton?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePanel(statsPanel, statsButton);
   });
   async function toggleFullscreen() {
     try {
@@ -944,6 +1159,13 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (e.key === "Escape") {
       closePanels();
       contextMenu?.classList.remove("open");
+    }
+    if (
+      e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey && !e.altKey &&
+      !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "")
+    ) {
+      e.preventDefault();
+      togglePanel(statsPanel, statsButton);
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     }
   });
@@ -970,6 +1192,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     const action = e.target.closest?.("[data-action]")?.dataset.action;
     if (action === "tracks") togglePanel(tracksPanel, tracksButton);
     if (action === "settings") togglePanel(settingsPanel, settingsButton);
+    if (action === "stats") togglePanel(statsPanel, statsButton);
     contextMenu.classList.remove("open");
   });
 
@@ -1074,6 +1297,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   worker.onmessage = async function (e) {
     if (e.data.type === "statsReport") {
       window.__avStats = e.data;
+      if (statsPanel?.classList.contains("open")) renderStatsPanel();
       if (window.__statsResolve) {
         const resolve = window.__statsResolve;
         window.__statsResolve = null;

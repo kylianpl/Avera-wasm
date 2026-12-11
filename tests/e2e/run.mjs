@@ -462,16 +462,17 @@ async function scenarioUi(browser, name) {
     duration: document.getElementById("duration").textContent,
     sourceOutside: !document.getElementById("video").closest(".player-shell"),
     tracksInside: !!document.getElementById("tracksPanel")?.closest(".player-stage"),
-    statsDisabled: [...document.querySelectorAll("#settingsPanel .menu-button")].some(
-      (b) => /Stats for nerds/i.test(b.textContent) && b.disabled,
-    ),
+    statsButton: (() => {
+      const b = document.getElementById("statsButton");
+      return !!b && !b.disabled && /Stats for nerds/i.test(b.textContent);
+    })(),
   }));
   check("UI: volume par défaut à 100 %", initial.volume === "1", initial.volume);
   check("UI: pas de texte Loading", !/Loading/i.test(initial.current + initial.duration),
     `${initial.current}/${initial.duration}`);
   check("UI: source hors du lecteur", initial.sourceOutside === true, "");
   check("UI: pistes dans l'overlay", initial.tracksInside === true, "");
-  check("UI: stats for nerds réservé au menu", initial.statsDisabled === true, "");
+  check("UI: stats for nerds dans le menu", initial.statsButton === true, "");
 
   const stageBox = await page.locator("#playerStage").boundingBox();
   const centerX = stageBox.x + stageBox.width / 2;
@@ -611,6 +612,38 @@ async function scenarioUi(browser, name) {
   }));
   check("UI: lecture reprend après seek EOF", eofPlay.playing && eofPlay.time !== "00:00",
     `${eofPlay.time} playing=${eofPlay.playing}`);
+
+  await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
+  await page.click("#playStopButton");
+  await page.waitForTimeout(900);
+  await page.click("#settingsButton");
+  await page.waitForTimeout(150);
+  await page.click("#statsButton");
+  await page.waitForTimeout(900);
+  const statsUi = await page.evaluate(() => ({
+    open: document.getElementById("statsPanel").classList.contains("open"),
+    text: document.getElementById("statsBody")?.innerText ?? "",
+    rows: document.querySelectorAll("#statsBody .stats-row").length,
+    aria: document.getElementById("statsButton")?.getAttribute("aria-expanded"),
+  }));
+  check("UI: stats for nerds ouvre le panneau",
+    statsUi.open && statsUi.rows >= 12 && statsUi.aria === "true",
+    `${statsUi.rows} lignes aria=${statsUi.aria}`);
+  check("UI: stats for nerds contient les compteurs",
+    /Decoder/.test(statsUi.text) && /webcodecs/i.test(statsUi.text) &&
+      /pipeline/i.test(statsUi.text) && /retries/.test(statsUi.text),
+    statsUi.text.slice(0, 100));
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  const statsClosed = await page.evaluate(() =>
+    document.getElementById("statsPanel").classList.contains("open"));
+  await page.keyboard.press("s");
+  await page.waitForTimeout(250);
+  const statsShortcut = await page.evaluate(() =>
+    document.getElementById("statsPanel").classList.contains("open"));
+  check("UI: stats for nerds Esc/S", statsClosed === false && statsShortcut === true,
+    `esc=${statsClosed} s=${statsShortcut}`);
+  await page.keyboard.press("Escape");
 
   check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
