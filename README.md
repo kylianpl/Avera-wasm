@@ -32,9 +32,11 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
   ESR updates, LibreWolf/RFP, WebKitGTK SAB, Ladybird)
 
 See [STREAMING.md](./STREAMING.md) for the direct-Range vs proxy decision,
-and [BROWSERS.md](./BROWSERS.md) for WebCodecs/HEVC support, LibreWolf
+[BROWSERS.md](./BROWSERS.md) for WebCodecs/HEVC support, LibreWolf
 fingerprinting protections, the exact `about:config` settings, and the
-tested browser matrix.
+tested browser matrix, and [DEMO.md](./DEMO.md) for the tag-driven demo
+deployment (self-hosted Forgejo runner, atomic `releases/current` symlink,
+Caddy + COOP/COEP).
 
 ## Getting Started
 

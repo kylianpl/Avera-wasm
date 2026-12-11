@@ -184,6 +184,20 @@ async function startAudio() {
 }
 
 document.addEventListener("DOMContentLoaded", async function () {
+  // Demo release badge (written by tools/build-dist.mjs; absent in dev).
+  fetch("../version.json", { cache: "no-cache" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((v) => {
+      if (!v?.version) return;
+      window.__demoVersion = v;
+      const el = byId("demoVersion");
+      if (el) {
+        const commit = String(v.commit ?? "").slice(0, 7);
+        el.textContent = commit ? `${v.version} · ${commit}` : String(v.version);
+      }
+    })
+    .catch(() => {});
+
   ///////////////////////////
   // Common configurations //
   ///////////////////////////
@@ -1177,6 +1191,8 @@ document.addEventListener("DOMContentLoaded", async function () {
         duration: totalTime || null,
         playing: !!isPlaying,
         avOffsetMs: Number(avOffset?.value) || 0,
+        version: window.__demoVersion?.version ?? null,
+        commit: window.__demoVersion?.commit ?? null,
         page: shortUrl(location.href),
       },
       source: {
@@ -1474,6 +1490,9 @@ document.addEventListener("DOMContentLoaded", async function () {
       statSection("Playback", [
         statRow("Time", `${formatTime(s.app.time ?? 0)} / ${formatTime(s.app.duration ?? 0)}`),
         statRow("State", s.app.playing ? "playing" : "paused", s.app.playing ? "ok" : ""),
+        statRow("Demo", s.app.version
+          ? `${s.app.version}${s.app.commit ? ` · ${String(s.app.commit).slice(0, 7)}` : ""}`
+          : "dev"),
         statRow("A/V offset", `${Number(avOffset?.value) > 0 ? "+" : ""}${Number(avOffset?.value) || 0} ms`),
         statRow("A/V drift",
           drift == null && frameOffset == null

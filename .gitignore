@@ -13,3 +13,7 @@ node_modules/
 
 # Build Rust local (cache + binaires, non versionné)
 /target/
+
+# Demo release artifact + demo-only sample list
+/dist/
+/samples.demo.json

@@ -1,0 +1,67 @@
+name: Demo release
+
+# Tag-driven demo deployment. The runner is expected to live on the demo host
+# (self-hosted), so the deploy is a local atomic symlink switch: no SSH keys.
+#
+#   git tag -a v1.2.3 -m "AVera Player v1.2.3"
+#   git push origin v1.2.3
+#
+# See DEMO.md for the host layout, Caddy config and runner setup. If Forgejo
+# Actions is not enabled, the same commands can run by hand or from a
+# post-receive hook:
+#   node --test tests/
+#   VERSION=v1.2.3 node tools/build-dist.mjs
+#   ./tools/deploy-demo.sh dist v1.2.3
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to deploy (e.g. v1.2.3)"
+        required: true
+
+concurrency: demo-release
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      AVERA_DEMO_ROOT: /srv/avera
+    steps:
+      - name: Checkout (tags included for git describe)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unit tests
+        run: node --test tests/
+
+      # Optional release gate with the fixture-based E2E. It needs
+      # playwright-core + a Chromium binary on the runner. Uncomment when the
+      # runner has them (see DEMO.md); the browser/media-heavy scenarios stay
+      # on the dev machine.
+      # - name: E2E (fixtures)
+      #   run: |
+      #     node server.mjs --port 8899 &
+      #     SERVER=$!
+      #     trap 'kill $SERVER' EXIT
+      #     sleep 1
+      #     node tests/e2e/run.mjs --scenario=sync --browser=chromium
+      #     node tests/e2e/run.mjs --scenario=subs --browser=chromium
+      #     node tests/e2e/run.mjs --scenario=advanced --browser=chromium
+
+      - name: Build dist (self-contained static artifact)
+        run: node tools/build-dist.mjs
+        env:
+          VERSION: ${{ env.RELEASE_TAG }}
+
+      - name: Deploy (atomic releases/current symlink)
+        run: ./tools/deploy-demo.sh dist "$RELEASE_TAG"
+
+      - name: Summary
+        run: |
+          echo "Deployed $RELEASE_TAG to $AVERA_DEMO_ROOT/current"
+          curl -fsS "https://demo.example.com/version.json" || true

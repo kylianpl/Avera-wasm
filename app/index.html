@@ -90,6 +90,13 @@
                 background: var(--av-accent);
                 box-shadow: 0 0 16px var(--av-accent);
             }
+            .demo-version {
+                color: var(--av-text-3);
+                font-family: var(--av-mono);
+                font-size: 10px;
+                letter-spacing: .02em;
+                white-space: nowrap;
+            }
             .top-actions a, .player-footer a {
                 color: var(--av-text-2);
                 text-decoration: none;
@@ -850,6 +857,7 @@
             <header class="player-topbar">
                 <div class="brand"><span class="brand-dot"></span><span>AVera <b>Player</b></span></div>
                 <nav class="top-actions">
+                    <span id="demoVersion" class="demo-version" title="Demo release"></span>
                     <a href="./troubleshoot.html">Troubleshooting</a>
                 </nav>
             </header>
