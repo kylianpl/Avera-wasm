@@ -380,11 +380,23 @@ document.addEventListener("DOMContentLoaded", async function () {
       if (c.startNs <= tNs && tNs < c.endNs) { hit = c; break; }
     }
     if (!hit) {
-      if (ov.style.display !== "none") { ov.style.display = "none"; ov.innerHTML = ""; }
+      if (ov.style.display !== "none") {
+        ov.style.display = "none";
+        ov.innerHTML = "";
+        ov.style.color = "";
+        ov.style.fontWeight = "";
+        ov.style.fontStyle = "";
+        ov.style.textDecoration = "";
+      }
       return;
     }
     const html = escapeHtml(hit.text).replace(/\n/g, "<br>");
     if (ov.innerHTML !== html) ov.innerHTML = html;
+    const style = hit.style ?? {};
+    ov.style.color = style.color ?? "";
+    ov.style.fontWeight = style.bold ? "700" : "";
+    ov.style.fontStyle = style.italic ? "italic" : "";
+    ov.style.textDecoration = style.underline ? "underline" : "";
     if (ov.style.display !== "block") ov.style.display = "block";
   }
   // Changement de source : l'horloge audio doit repartir de 0 sur le

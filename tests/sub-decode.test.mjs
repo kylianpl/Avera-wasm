@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   bytesToText, stripSrtTags, parseSrtPacket, stripAssOverrides,
-  parseAssPacket, parseTx3gSample, packetToCue,
+  parseAssPacket, parseAssStyledPacket, parseTx3gSample, packetToCue,
 } from "../packages/sub-decode/src/index.js";
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -31,6 +31,19 @@ describe("sub-decode", () => {
     assert.equal(parseAssPacket(enc("SELF_PATH=\"$(realpath \"$0\")\"; exit 0")), "");
     assert.equal(parseAssPacket(enc("0,0,Default,,0,0,0,,{\\p1}m 240.9 151.7 b 240.2 152.7{\\p0}")), "");
     assert.equal(stripAssOverrides("a\\h\\nb"), "a \nb");
+  });
+
+  it("ASS styled: couleur/gras/italique/souligné conservés", () => {
+    const p = parseAssStyledPacket(enc("0,0,Default,,0,0,0,,{\\c&H0000FF&\\b1}Red{\\b0} {\\i1}italic{\\i0} {\\u1}under{\\u0}\\Nline"));
+    assert.equal(p.text, "Red italic under\nline");
+    assert.equal(p.style.color, "rgb(255, 0, 0)");
+    assert.equal(p.style.bold, false);
+    assert.equal(p.style.italic, false);
+    assert.equal(p.style.underline, false);
+  });
+
+  it("ASS styled: dessin/vectoriel ignoré", () => {
+    assert.equal(parseAssStyledPacket(enc("0,0,Default,,0,0,0,,{\\p1}m 1 2 l 3 4{\\p0}")), "");
   });
 
   it("tx3g → longueur u16BE, vide = null, tronqué = null", async () => {

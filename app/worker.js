@@ -1,6 +1,6 @@
 import { RingBuffer } from "./libs/ringbuf.js";
 import * as LibAVJSWebCodecs from "../packages/wc-bridge/src/bridge.js";
-import { parseSrtPacket, parseAssPacket, parseTx3gSample, packetToCue } from "../packages/sub-decode/src/index.js";
+import { parseSrtPacket, parseAssPacket, parseAssStyledPacket, parseTx3gSample, packetToCue } from "../packages/sub-decode/src/index.js";
 import { hdrMode, toWebCodecsColorSpace } from "../packages/color-meta/src/index.js";
 import { LibAV } from "../packages/demux-compat/src/compat.js";
 import {
@@ -1196,7 +1196,7 @@ class MediaWorker {
     const st = this.streams[streamIndex];
     const family = st?.codecpar?.family ?? "";
     const parse = family === "srt" ? parseSrtPacket
-      : family === "ass" ? parseAssPacket
+      : family === "ass" ? parseAssStyledPacket
       : family === "tx3g" ? parseTx3gSample : null;
     if (!parse) {
       console.warn(`[sub] unsupported family: ${family || "?"} (text only v1)`);
