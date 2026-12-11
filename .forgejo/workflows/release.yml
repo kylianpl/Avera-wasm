@@ -1,35 +1,40 @@
-name: Demo release
+name: Publish release
 
-# Tag-driven demo deployment. The runner is expected to live on the demo host
-# (self-hosted), so the deploy is a local atomic symlink switch: no SSH keys.
+# Tag-driven release publication. The runner only BUILDS and PUBLISHES the
+# artifact; it never touches the demo host. The demo host pulls the latest
+# release with tools/demo-pull-deploy.sh (systemd timer), verifies the SHA256
+# and switches `current` atomically.
 #
 #   git tag -a v1.2.3 -m "AVera Player v1.2.3"
 #   git push origin v1.2.3
 #
-# See DEMO.md for the host layout, Caddy config and runner setup. If Forgejo
-# Actions is not enabled, the same commands can run by hand or from a
-# post-receive hook:
-#   node --test tests/
-#   VERSION=v1.2.3 node tools/build-dist.mjs
-#   ./tools/deploy-demo.sh dist v1.2.3
+# Put this runner on a separate/ephemeral machine or container, NOT on the
+# demo host: a self-hosted runner executes the repository's workflow code.
+# See DEMO.md ("Sécurité").
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to deploy (e.g. v1.2.3)"
+        description: "Existing tag to publish (e.g. v1.2.3)"
         required: true
 
-concurrency: demo-release
+concurrency: release-publish
+
+permissions:
+  contents: write
 
 jobs:
-  deploy:
+  publish:
     runs-on: self-hosted
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-      AVERA_DEMO_ROOT: /srv/avera
+      FORGEJO_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+      # Repo-scoped job token by default. If the instance does not grant
+      # release upload to it, set a FORGEJO_RELEASE_TOKEN secret (repo admin).
+      RELEASE_TOKEN: ${{ secrets.FORGEJO_RELEASE_TOKEN || github.token }}
     steps:
       - name: Checkout (tags included for git describe)
         uses: actions/checkout@v4
@@ -39,29 +44,59 @@ jobs:
       - name: Unit tests
         run: node --test tests/
 
-      # Optional release gate with the fixture-based E2E. It needs
-      # playwright-core + a Chromium binary on the runner. Uncomment when the
-      # runner has them (see DEMO.md); the browser/media-heavy scenarios stay
-      # on the dev machine.
-      # - name: E2E (fixtures)
-      #   run: |
-      #     node server.mjs --port 8899 &
-      #     SERVER=$!
-      #     trap 'kill $SERVER' EXIT
-      #     sleep 1
-      #     node tests/e2e/run.mjs --scenario=sync --browser=chromium
-      #     node tests/e2e/run.mjs --scenario=subs --browser=chromium
-      #     node tests/e2e/run.mjs --scenario=advanced --browser=chromium
-
-      - name: Build dist (self-contained static artifact)
+      - name: Build dist
         run: node tools/build-dist.mjs
         env:
           VERSION: ${{ env.RELEASE_TAG }}
 
-      - name: Deploy (atomic releases/current symlink)
-        run: ./tools/deploy-demo.sh dist "$RELEASE_TAG"
+      - name: Package artifact
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          tar -C dist -czf "dist-$TAG.tar.gz" .
+          sha256sum "dist-$TAG.tar.gz" > "dist-$TAG.sha256"
+          ls -lh "dist-$TAG.tar.gz" "dist-$TAG.sha256"
+
+      - name: Publish release asset
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          API="$FORGEJO_API"
+          AUTH=(-H "Authorization: token $RELEASE_TOKEN")
+
+          BODY="$(TAG="$TAG" node -e 'console.log(JSON.stringify({
+            tag_name: process.env.TAG,
+            name: process.env.TAG,
+            body: "AVera Player " + process.env.TAG + " — demo artifact",
+            draft: false,
+            prerelease: false,
+          }))')"
+
+          # Existing release (re-run) or create it.
+          if curl -fsS "${AUTH[@]}" "$API/releases/tags/$TAG" -o /tmp/release.json; then
+            echo "release $TAG already exists"
+          else
+            curl -fsS -X POST "${AUTH[@]}" -H "Content-Type: application/json" \
+              -d "$BODY" "$API/releases" -o /tmp/release.json
+          fi
+          ID="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/release.json","utf8")).id)')"
+
+          # Replace same-named assets so a re-run is idempotent.
+          curl -fsS "${AUTH[@]}" "$API/releases/$ID/assets" -o /tmp/assets.json || echo '[]' > /tmp/assets.json
+          node -e 'const fs=require("fs"); for (const a of JSON.parse(fs.readFileSync("/tmp/assets.json","utf8"))) if (/^dist-.*\.(tar\.gz|sha256)$/.test(a.name)) console.log(a.id+" "+a.name)' \
+            | while read -r AID ANAME; do
+                [ -n "${AID:-}" ] || continue
+                curl -fsS -X DELETE "${AUTH[@]}" "$API/releases/$ID/assets/$AID" || true
+              done
+
+          for f in "dist-$TAG.tar.gz" "dist-$TAG.sha256"; do
+            curl -fsS -X POST "${AUTH[@]}" -F "attachment=@$f" \
+              "$API/releases/$ID/assets?name=$f" >/dev/null
+            echo "uploaded $f"
+          done
+          echo "Released $TAG"
 
       - name: Summary
         run: |
-          echo "Deployed $RELEASE_TAG to $AVERA_DEMO_ROOT/current"
-          curl -fsS "https://demo.example.com/version.json" || true
+          echo "Release $RELEASE_TAG published."
+          echo "Demo host: tools/demo-pull-deploy.sh (systemd timer) picks it up."
