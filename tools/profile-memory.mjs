@@ -24,7 +24,7 @@ const args = Object.fromEntries(
 const browserName = String(args.browser ?? "firefox");
 const url = String(args.url ?? "http://127.0.0.1:8899/app/index.html?src=/media/sample.mkv");
 const seconds = Number(args.seconds ?? 60);
-const limitMb = Number(args.limitMb ?? 4000);
+const limitMb = Number(args.limitMb ?? args["limit-mb"] ?? 4000);
 const out = String(args.out ?? "/tmp/avera-memory.csv");
 const pw = await import(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
 const launcher = browserName === "chromium" ? pw.chromium : pw.firefox;
