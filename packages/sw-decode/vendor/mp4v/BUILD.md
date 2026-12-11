@@ -1,22 +1,22 @@
-# vendor/mp4v — décodeur logiciel MPEG-4 ASP et cousins (fallback vidéo Phase 4)
+# vendor/mp4v — software MPEG-4 ASP and friends decoder (Phase 4 video fallback)
 
-`mp4v.mjs` (généré, versionné comme `libde265`/`eac3`) = build WebAssembly
-**decode-only** des décodeurs natifs `mpeg4` + `h263` + `msmpeg4v1/v2/v3` +
-`mjpeg` de FFmpeg (`libavcodec` + `libavutil`, **LGPL-2.1-or-later** —
-source : https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, non modifiée).
-Même recette que `vendor/eac3/BUILD.md` (dont on reprend la méthode,
-documentée aussi par mediabunny `@mediabunny/ac3`), étendue à ces
-décodeurs vidéo ; aucun code tiers repris, pont C `bridge.c` original.
+`mp4v.mjs` (generated, versioned like `libde265`/`eac3`) = WebAssembly build
+**decode-only** of FFmpeg's native `mpeg4` + `h263` + `msmpeg4v1/v2/v3` +
+`mjpeg` decoders (`libavcodec` + `libavutil`, **LGPL-2.1-or-later** —
+source: https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, unmodified).
+Same recipe as `vendor/eac3/BUILD.md` (whose method is reused,
+also documented by mediabunny `@mediabunny/ac3`), extended to these
+video decoders; no third-party code reused, C bridge `bridge.c` original.
 
-Usage : XVID/DIVX (MPEG-4 ASP, ni WebCodecs ni libde265), H.263,
-DivX 3 (MSMPEG4v3 — le décodeur FFmpeg s'enregistre sous le nom `msmpeg4`,
-particularité gérée dans `compat.js`), MJPEG (yuvj 420/422/444 → I420).
-Les B-frames MPEG-4 ne sont pas réordonnées (pas de ctts en AVI ;
-fixtures `-bf 0`, même limite documentée que le démuxeur AVI).
+Usage: XVID/DIVX (MPEG-4 ASP, neither WebCodecs nor libde265), H.263,
+DivX 3 (MSMPEG4v3 — the FFmpeg decoder registers under the name `msmpeg4`,
+a quirk handled in `compat.js`), MJPEG (yuvj 420/422/444 → I420).
+MPEG-4 B-frames are not reordered (no ctts in AVI;
+fixtures `-bf 0`, same limitation documented as the AVI demuxer).
 
-## Reproduire le build
+## Reproducing the build
 
-Prérequis : `emcc` (paquet Arch `emscripten`), `make`, `xz`.
+Prerequisites: `emcc` (Arch package `emscripten`), `make`, `xz`.
 
 ```sh
 mkdir -p /tmp/opencode/mp4vbuild && cd /tmp/opencode/mp4vbuild
@@ -77,12 +77,12 @@ emcc /workspace/avera-wasm/packages/sw-decode/vendor/mp4v/bridge.c \
     -o /workspace/avera-wasm/packages/sw-decode/vendor/mp4v/mp4v.mjs
 ```
 
-Choix : pas d'encodeurs, pas de `-msimd128` (compatibilité maximale),
-`ENVIRONMENT=node,worker` (decode worker + tests Node), `.mjs` ES module,
-`SINGLE_FILE` (pas de fetch wasm → marche en worker ET en `file:`).
+Choices: no encoders, no `-msimd128` (maximum compatibility),
+`ENVIRONMENT=node,worker` (decode worker + Node tests), `.mjs` ES module,
+`SINGLE_FILE` (no wasm fetch → works in worker AND in `file:`).
 
-## Vérification
+## Verification
 
-`node --test tests/sw-decode-mp4v.test.mjs` : paquets XVID/H263/MJPEG →
-I420 comparé bit-à-bit (tolérance 0, sinon 1e-6) contre
-`ffmpeg -threads 1 -c:v {mpeg4,h263,mjpeg} -f rawvideo` (même FFmpeg natif).
+`node --test tests/sw-decode-mp4v.test.mjs`: XVID/H263/MJPEG packets →
+I420 compared bit-for-bit (tolerance 0, otherwise 1e-6) against
+`ffmpeg -threads 1 -c:v {mpeg4,h263,mjpeg} -f rawvideo` (same native FFmpeg).

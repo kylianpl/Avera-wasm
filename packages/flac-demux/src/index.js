@@ -1,11 +1,11 @@
-// packages/flac-demux/src/index.js — démuxeur FLAC natif maison.
-// "fLaC" + blocs métadonnées (STREAMINFO en 1er) + frames contiguës.
-// Index de frames EXACT et dense, étendu paresseusement (fenêtres 1MiB,
-// sync + CRC8 + continuité des n° — même motif que mp3-demux) : pts
-// exacts après seek, sans estimation. Durée = total STREAMINFO (repli -1
-// si 0). Dernière frame rognée au total (padding, motif LAME/Opus).
-// Limites v1 : ID3v1 de queue (refusé si présent… en pratique absent),
-// RF64-like (>4Go : tailles 64 bits non prévues par le format).
+// packages/flac-demux/src/index.js — home-grown native FLAC demuxer.
+// "fLaC" + metadata blocks (STREAMINFO first) + contiguous frames.
+// EXACT and dense frame index, extended lazily (1MiB windows,
+// sync + CRC8 + number continuity — same pattern as mp3-demux): exact
+// pts after seek, without estimation. Duration = STREAMINFO total (fallback -1
+// if 0). Last frame trimmed to the total (padding, LAME/Opus pattern).
+// v1 limits: trailing ID3v1 (rejected if present… in practice absent),
+// RF64-like (>4GB: 64-bit sizes not provided by the format).
 
 import { parseStreamInfoContent, parseFrameHeader, id3v2Size } from "./frames.js";
 
@@ -13,9 +13,9 @@ const WINDOW = 1048576;
 const MAX_PACKETS_PER_READ = 400;
 
 export function sniffFlac(head) {
-  // 'fLaC' uniquement (le cas ID3v2-préfixé, rare, est tranché par le
-  // routeur qui vérifie fLaC après le tag — sinon tout MP3 taggé
-  // routerait ici).
+  // 'fLaC' only (the rare ID3v2-prefixed case is decided by the
+  // router, which checks fLaC after the tag — otherwise every tagged MP3
+  // would route here).
   return !!head && head.length >= 4 &&
     head[0] === 0x66 && head[1] === 0x4c && head[2] === 0x61 && head[3] === 0x43;
 }
@@ -24,44 +24,44 @@ const nsOfSamples = (samplesBig, rate) => Number((samplesBig * 1000000000n) / Bi
 
 export async function openFlac(source) {
   const size = BigInt(await source.getSize());
-  if (size < 42n) throw new Error("fichier trop petit pour FLAC");
+  if (size < 42n) throw new Error("file too small for FLAC");
   let off = 0n;
   const head = await source.read(0n, 10);
   const tag = id3v2Size(head.subarray(0, Math.min(10, head.length)));
-  if (tag !== -1 && tag > 0) off = BigInt(tag); // .flac taggé ID3v2 (rare)
+  if (tag !== -1 && tag > 0) off = BigInt(tag); // ID3v2-tagged .flac (rare)
   const magic = await source.read(off, 4);
   if (magic.length < 4 || magic[0] !== 0x66 || magic[1] !== 0x4c || magic[2] !== 0x61 || magic[3] !== 0x43) {
-    throw new Error("marqueur fLaC introuvable");
+    throw new Error("fLaC marker not found");
   }
   off += 4n;
-  // Blocs métadonnées (STREAMINFO en 1er, norme).
+  // Metadata blocks (STREAMINFO first, per spec).
   let si = null, siRaw = null;
   for (let g = 0; g < 64; g++) {
     const hb = await source.read(off, 4);
-    if (hb.length < 4) throw new Error("métadonnées FLAC tronquées");
+    if (hb.length < 4) throw new Error("truncated FLAC metadata");
     const last = !!(hb[0] & 0x80), type = hb[0] & 0x7f;
     const len = (hb[1] << 16) | (hb[2] << 8) | hb[3];
-    if (len > 16 * 1048576) throw new Error("bloc métadonnée démesuré");
+    if (len > 16 * 1048576) throw new Error("metadata block oversized");
     if (type === 0) {
       const body = await source.read(off + 4n, len);
-      if (body.length < len || len < 34) throw new Error("STREAMINFO illisible");
+      if (body.length < len || len < 34) throw new Error("unreadable STREAMINFO");
       si = parseStreamInfoContent(body.subarray(0, 34));
-      if (!si) throw new Error("STREAMINFO invalide");
+      if (!si) throw new Error("invalid STREAMINFO");
       siRaw = body.subarray(0, 34);
     }
     off += 4n + BigInt(len);
-    if (!si && g === 0) throw new Error("STREAMINFO absent en tête");
+    if (!si && g === 0) throw new Error("STREAMINFO missing at the start");
     if (last) break;
-    if (off >= size) throw new Error("audio FLAC introuvable");
+    if (off >= size) throw new Error("FLAC audio not found");
   }
-  if (!si) throw new Error("STREAMINFO introuvable");
+  if (!si) throw new Error("STREAMINFO not found");
   const audioStart = off;
-  const total = si.total; // BigInt (0 = inconnu)
+  const total = si.total; // BigInt (0 = unknown)
   const durationNs = total > 0n ? (total * 1000000000n) / BigInt(si.rate) : -1n;
-  // Blob WebCodecs : "fLaC" + header bloc + STREAMINFO (mêmes octets que
-  // le privé MKV/Ogg). Le flag "last" (0x10) est PROSCRIT ici : Chromium
-  // rejette la description ("Unsupported configuration", vérifié) —
-  // l'Ogg fonctionne avec 0x00, on s'aligne.
+  // WebCodecs blob: "fLaC" + block header + STREAMINFO (same bytes as
+  // the MKV/Ogg private data). The "last" flag (0x10) is FORBIDDEN here: Chromium
+  // rejects the description ("Unsupported configuration", verified) —
+  // Ogg works with 0x00, so we align.
   const flacHeader = new Uint8Array(42);
   flacHeader[0] = 0x66; flacHeader[1] = 0x4c; flacHeader[2] = 0x61; flacHeader[3] = 0x43;
   flacHeader[4] = 0x00; flacHeader[5] = 0; flacHeader[6] = 0; flacHeader[7] = 34;
@@ -92,41 +92,41 @@ export async function openFlac(source) {
     fileSize: size,
     flac: {
       track, audioStart, audioEnd: size, si, total,
-      frames: [], // { off, samples } dense depuis 0 (offsets exacts)
-      cum: [0n], // cum[i] = échantillon de départ de la frame i
+      frames: [], // { off, samples } dense from 0 (exact offsets)
+      cum: [0n], // cum[i] = starting sample of frame i
       cursorIdx: 0,
     },
   };
 }
 
-/** Continuité attendue du n° suivant (fixe : +1 ; variable : cum). */
+/** Expected continuity of the next number (fixed: +1; variable: cum). */
 function expectNum(st, frame) {
   if (frame.variable) return st.cum[st.cum.length - 1] + BigInt(frame.samples);
   return frame.num + 1n;
 }
 
-/** Étend l'index jusqu'à couvrir la frame `want` (+1 pour sa taille) ou EOF. */
+/** Extend the index until it covers frame `want` (+1 for its size) or EOF. */
 async function extendIndex(lib, name, st, want) {
   while (st.frames.length <= want + 1) {
-    // Base : dernière frame connue (ou début audio).
+    // Base: last known frame (or audio start).
     let cur;
     if (!st.frames.length) {
       const hb = await lib.read(name, st.audioStart, 32).catch(() => null);
       if (!hb || !hb.length) break;
       const h = parseFrameHeader(hb, 0, st.si);
-      if (!h) throw new Error("1re frame FLAC illisible");
+      if (!h) throw new Error("unreadable 1st FLAC frame");
       cur = { off: st.audioStart, h };
     } else {
-      cur = null; // on repart de la dernière frame connue (ci-dessous)
+      cur = null; // restart from the last known frame (below)
     }
     if (cur) {
       st.frames.push({ off: cur.off, samples: cur.h.samples, num: cur.h.num, variable: cur.h.variable });
       st.cum.push(st.cum[st.cum.length - 1] + BigInt(cur.h.samples));
       continue;
     }
-    // Cherche la frame suivante : scan sync depuis la fin estimée.
+    // Find the next frame: sync scan from the estimated end.
     const last = st.frames[st.frames.length - 1];
-    const from = last.off + 2n; // (la frame fait ≥ ~16o ; +2 évite l'auto-sync)
+    const from = last.off + 2n; // (a frame is ≥ ~16 bytes; +2 avoids self-sync)
     if (from >= st.audioEnd) break;
     const want2 = st.audioEnd - from > BigInt(WINDOW) ? WINDOW : Number(st.audioEnd - from);
     let win;
@@ -143,20 +143,20 @@ async function extendIndex(lib, name, st, want) {
       if (win[i] !== 0xff || (win[i + 1] & 0xfc) !== 0xf8) continue;
       const h = parseFrameHeader(win, i, st.si);
       if (!h) continue;
-      if (h.num !== wantNum) continue; // continuité (anti faux-sync)
+      if (h.num !== wantNum) continue; // continuity (anti false-sync)
       found = { off: from + BigInt(i), h };
       break;
     }
     if (!found) {
-      if (!atEof) break; // à cheval : borne v1 (fenêtre 1Mo >> frame max)
-      break; // queue sans sync : fin (padding de fin éventuel ignoré)
+      if (!atEof) break; // straddling: v1 bound (1MB window >> max frame)
+      break; // tail without sync: end (possible trailing padding ignored)
     }
     st.frames.push({ off: found.off, samples: found.h.samples, num: found.h.num, variable: found.h.variable });
     st.cum.push(st.cum[st.cum.length - 1] + BigInt(found.h.samples));
   }
 }
 
-/** Lecture bornée → { res:0|-11, eof, byIdx }. */
+/** Bounded read → { res:0|-11, eof, byIdx }. */
 export async function readFlac(session, lib, name, opts = {}) {
   const limit = BigInt(opts.limit ?? 524288);
   const byIdx = {};
@@ -170,7 +170,7 @@ export async function readFlac(session, lib, name, opts = {}) {
       return { res: 0, eof: true, byIdx };
     }
     const f = st.frames[st.cursorIdx];
-    // Taille = offset suivant (ou fin de fichier).
+    // Size = next offset (or end of file).
     let end;
     if (st.cursorIdx + 1 < st.frames.length) {
       end = st.frames[st.cursorIdx + 1].off;
@@ -180,7 +180,7 @@ export async function readFlac(session, lib, name, opts = {}) {
     }
     const len = Number(end - f.off);
     if (len <= 0 || len > 1048576) {
-      st.cursorIdx++; // garde-fou (jamais vu) : saute, pas de boucle infinie
+      st.cursorIdx++; // guard (never seen): skip, no infinite loop
       continue;
     }
     let data;
@@ -197,10 +197,10 @@ export async function readFlac(session, lib, name, opts = {}) {
     let emit = f.samples;
     if (st.total > 0n && start >= st.total) {
       st.cursorIdx++;
-      continue; // padding final au-delà du total
+      continue; // trailing padding beyond the total
     }
     if (st.total > 0n && start + BigInt(f.samples) > st.total) {
-      emit = Number(st.total - start); // rogne (motif gapless)
+      emit = Number(st.total - start); // trim (gapless pattern)
     }
     (byIdx[t.index] = byIdx[t.index] ?? []).push({
       pts: nsOfSamples(start, t.timescale),
@@ -220,7 +220,7 @@ export async function readFlac(session, lib, name, opts = {}) {
   return { res: 0, eof: false, byIdx };
 }
 
-/** Seek exact : idx = dernière frame avec cumStart <= cible. */
+/** Exact seek: idx = last frame with cumStart <= target. */
 export function seekFlacPrepare(session, targetNs) {
   const st = session.flac;
   const sr = st.track.timescale;
@@ -231,7 +231,7 @@ export function seekFlacPrepare(session, targetNs) {
 export async function seekFlac(session, lib, name, targetNs) {
   const st = session.flac;
   const unit = seekFlacPrepare(session, targetNs);
-  // Étend jusqu'à couvrir l'unité (ou EOF).
+  // Extend until it covers the unit (or EOF).
   for (;;) {
     if (st.cum[st.cum.length - 1] >= unit) break;
     const before = st.frames.length;

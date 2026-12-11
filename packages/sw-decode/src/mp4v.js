@@ -1,21 +1,21 @@
-// packages/sw-decode/src/mp4v.js — décodage logiciel MPEG-4 ASP et cousins
-// (H.263, MSMPEG4v1/v2/v3, MJPEG) via le build FFmpeg decode-only
-// vendor/mp4v (LGPL-2.1+, voir vendor/mp4v/BUILD.md). Utilisé quand WebCodecs
-// n'expose pas le codec (XVID/DIVX notamment — jamais supportés navigateurs).
+// packages/sw-decode/src/mp4v.js — MPEG-4 ASP and relatives software decoding
+// (H.263, MSMPEG4v1/v2/v3, MJPEG) via the decode-only FFmpeg build
+// vendor/mp4v (LGPL-2.1+, see vendor/mp4v/BUILD.md). Used when WebCodecs
+// does not expose the codec (XVID/DIVX notably — never supported by browsers).
 //
-// Contrat (même forme que HEVCSession, format 0 = I420) :
+// Contract (same shape as HEVCSession, format 0 = I420):
 //   - createMP4VSession(codecpar, codecName) -> session
-//     (codecpar = piste enrichie : { family, width, height, ... },
+//     (codecpar = enriched track: { family, width, height, ... },
 //     codecName = 'mpeg4'|'h263'|'msmpeg4v1'|'msmpeg4v2'|'msmpeg4v3'|'mjpeg')
-//   - session.decode(packetBytes, ptsUs) -> frames[] (0 ou 1 frame)
-//     frame = { format:0, width, height, data (I420 dense), layout, pts (µs),
-//       time_base_num:1, time_base_den:1000000 } — consommé tel quel par
-//     libavI420FrameToVideoFrame dans app/worker.js.
-//   - session.reset()   -> flush post-seek
-//   - session.destroy() -> libération slot + tampons
+//   - session.decode(packetBytes, ptsUs) -> frames[] (0 or 1 frame)
+//     frame = { format:0, width, height, data (dense I420), layout, pts (µs),
+//       time_base_num:1, time_base_den:1000000 } — consumed as-is by
+//     libavI420FrameToVideoFrame in app/worker.js.
+//   - session.reset()   -> post-seek flush
+//   - session.destroy() -> release slot + buffers
 //
-// Pas de réordonnancement (les conteneurs servis — AVI — n'ont pas de ctts ;
-// B-frames non présentables, documenté côté avi-demux).
+// No reordering (the containers served — AVI — have no ctts;
+// B-frames not presentable, documented on the avi-demux side).
 import createMp4vModule from "../vendor/mp4v/mp4v.mjs";
 
 let modulePromise = null;
@@ -37,9 +37,9 @@ async function loadModule() {
 }
 
 const MP4V_ERRORS = {
-  "-1": "slot invalide", "-2": "tampon invalide", "-3": "paquet rejeté",
-  "-4": "erreur interne du décodeur", "-5": "format de sortie inattendu (pas du YUV planaire 8 bits)",
-  "-6": "résolution inattendue ou tampon trop petit",
+  "-1": "invalid slot", "-2": "invalid buffer", "-3": "rejected packet",
+  "-4": "internal decoder error", "-5": "unexpected output format (not 8-bit planar YUV)",
+  "-6": "unexpected resolution or buffer too small",
 };
 
 export class MP4VSession {
@@ -56,7 +56,7 @@ export class MP4VSession {
     this._ySize = ySize;
     this._uvSize = uvSize;
     this._outPtr = mod._malloc(ySize + 2 * uvSize);
-    this._inPtr = mod._malloc(4 * 1048576); // paquets vidéo ≤ 4MiB (I-frame 1080p large)
+    this._inPtr = mod._malloc(4 * 1048576); // video packets ≤ 4MiB (large 1080p I-frame)
     this._inCap = 4 * 1048576;
     this._pW = mod._malloc(4);
     this._pH = mod._malloc(4);
@@ -66,14 +66,14 @@ export class MP4VSession {
     const { api } = this;
     if (!packetBytes?.length) return [];
     if (packetBytes.length > this._inCap) {
-      throw new Error(`[sw-dec] paquet ${this.codec} trop gros (${packetBytes.length} o)`);
+      throw new Error(`[sw-dec] ${this.codec} packet too large (${packetBytes.length} bytes)`);
     }
     api.mod.HEAPU8.set(packetBytes, this._inPtr);
     const r = api.decode(this.slot, this._inPtr, packetBytes.length,
       this._outPtr, this._ySize + 2 * this._uvSize,
       this.width, this.height, this._pW, this._pH);
     if (r < 0) {
-      throw new Error(`[sw-dec] ${this.codec}: ${MP4V_ERRORS[String(r)] ?? `erreur ${r}`}`);
+      throw new Error(`[sw-dec] ${this.codec}: ${MP4V_ERRORS[String(r)] ?? `error ${r}`}`);
     }
     if (r === 0) return [];
     const w = this.width, h = this.height;
@@ -96,7 +96,7 @@ export class MP4VSession {
     }];
   }
 
-  /** Drainage de fin : pousse un paquet vide (frames retardées éventuelles). */
+  /** End drain: push an empty packet (possible delayed frames). */
   drain() {
     const { api } = this;
     const r = api.decode(this.slot, 0, 0,
@@ -141,16 +141,16 @@ export class MP4VSession {
   }
 }
 
-/** Crée une session MPEG-4 ASP / H.263 / MSMPEG4 / MJPEG. */
+/** Create an MPEG-4 ASP / H.263 / MSMPEG4 / MJPEG session. */
 export async function createMP4VSession(codecpar, codecName) {
   const width = Number(codecpar?.width ?? 0);
   const height = Number(codecpar?.height ?? 0);
   if (!width || !height || width > 4096 || height > 2304) {
-    throw new Error(`[sw-dec] ${codecName}: dimensions invalides (${width}x${height})`);
+    throw new Error(`[sw-dec] ${codecName}: invalid dimensions (${width}x${height})`);
   }
   const api = await loadModule();
   const slot = api.create(codecName, width, height);
-  if (slot < 0) throw new Error(`[sw-dec] mp4v_create(${codecName}) a échoué (${slot})`);
+  if (slot < 0) throw new Error(`[sw-dec] mp4v_create(${codecName}) failed (${slot})`);
   console.log(`[sw-dec] software decoder ${codecName} enabled (WASM FFmpeg): ${width}x${height}`);
   return new MP4VSession(api, slot, { codec: codecName, width, height });
 }

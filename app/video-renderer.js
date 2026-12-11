@@ -14,9 +14,9 @@ const GL_OPTS = {
 };
 const CTX2D_OPTS = { desynchronized: true, alpha: false };
 
-/** Taille de la surface de rendu : bornée à la largeur affichée (CSS × DPR).
- * Une source 4000×2250 affichée dans 960 px n'a aucune raison de peindre 9 Mpx
- * (fill-rate + mémoire) ; le canvas CSS remet à l'échelle. */
+/** Render surface size: bounded by the displayed width (CSS × DPR).
+ * A 4000×2250 source displayed at 960 px has no reason to paint 9 Mpx
+ * (fill-rate + memory); CSS scales the canvas back. */
 function fitCanvasSize(frame, maxWidth) {
   const sw = frame.displayWidth || 1;
   const sh = frame.displayHeight || 1;
@@ -58,10 +58,10 @@ class WebGLRenderer {
 
     uniform sampler2D texture;
     uniform int uToneMode;   // 0 = SDR, 1 = PQ (HDR10), 2 = HLG
-    uniform int uBt2020;     // 1 = convertir BT.2020 → BT.709
-    uniform float uPeak;     // luminance cible SDR (nits)
+    uniform int uBt2020;     // 1 = convert BT.2020 → BT.709
+    uniform float uPeak;     // SDR target luminance (nits)
 
-    // ST 2084 (PQ) EOTF : code normalisé → luminance linéaire (1.0 = 10 000 nits)
+    // ST 2084 (PQ) EOTF: normalized code → linear luminance (1.0 = 10 000 nits)
     vec3 pqEotf(vec3 e) {
       const float m1 = 0.1593017578125;
       const float m2 = 78.84375;
@@ -74,7 +74,7 @@ class WebGLRenderer {
       return pow(num / den, vec3(1.0 / m1));
     }
 
-    // HLG (BT.2100) inverse OETF, approximation display-referred
+    // HLG (BT.2100) inverse OETF, display-referred approximation
     vec3 hlgEotf(vec3 e) {
       const float a = 0.17883277;
       const float b = 0.28466892;
@@ -84,7 +84,7 @@ class WebGLRenderer {
       return mix(low, high, step(vec3(0.5), e));
     }
 
-    // BT.2020 → BT.709 en linéaire
+    // BT.2020 → BT.709 in linear space
     vec3 bt2020To709(vec3 c) {
       return vec3(
         dot(c, vec3( 1.6605, -0.5876, -0.0728)),
@@ -93,7 +93,7 @@ class WebGLRenderer {
       );
     }
 
-    // Courbe filmique (Narkowicz/ACES approx.) : compresse les hautes lumières
+    // Filmic curve (Narkowicz/ACES approx.): compresses highlights
     vec3 aces(vec3 x) {
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
@@ -106,9 +106,9 @@ class WebGLRenderer {
       }
       vec3 lin = (uToneMode == 1)
         ? pqEotf(rgb) * 10000.0   // nits
-        : hlgEotf(rgb) * 1000.0;  // pic nominal HLG
+        : hlgEotf(rgb) * 1000.0;  // nominal HLG peak
       if (uBt2020 == 1) lin = bt2020To709(lin);
-      // Exposition vers la cible SDR, puis courbe filmique et encodage sRGB.
+      // Exposure toward the SDR target, then filmic curve and sRGB encoding.
       lin = aces(lin / max(uPeak, 1.0));
       gl_FragColor = vec4(pow(lin, vec3(1.0 / 2.2)), 1.0);
     }
@@ -116,9 +116,9 @@ class WebGLRenderer {
 
   constructor(canvas, type = "webgl2", existingCtx = null) {
     this.#canvas = canvas;
-    // Réutilise le contexte déjà créé par la sonde : depuis Firefox 159, un
-    // second getContext() sur un OffscreenCanvas peut jeter
-    // (InvalidStateError). Un seul getContext par canvas, donc.
+    // Reuse the context already created by the probe: since Firefox 159, a
+    // second getContext() on an OffscreenCanvas can throw
+    // (InvalidStateError). One getContext per canvas, then.
     const gl = (this.#ctx = existingCtx ?? canvas.getContext(type, GL_OPTS));
 
     const vertexShader = gl.createShader(gl.VERTEX_SHADER);
@@ -164,11 +164,11 @@ class WebGLRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    // Valeurs brutes de la frame (pas de conversion couleur implicite du
-    // navigateur) : indispensable pour que le shader voie le PQ/HLG.
+    // Raw frame values (no implicit browser color conversion):
+    // essential for the shader to see PQ/HLG.
     try { gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); } catch {}
 
-    // État couleur/HDR (tone mapping dans le fragment shader).
+    // Color/HDR state (tone mapping in the fragment shader).
     this.#uToneMode = gl.getUniformLocation(shaderProgram, "uToneMode");
     this.#uBt2020 = gl.getUniformLocation(shaderProgram, "uBt2020");
     this.#uPeak = gl.getUniformLocation(shaderProgram, "uPeak");
@@ -177,12 +177,12 @@ class WebGLRenderer {
     this.#peak = 203;
   }
 
-  /** Largeur d'affichage max (pixels physiques) ; 0 = pleine source. */
+  /** Max display width (physical pixels); 0 = full source. */
   setMaxDisplayWidth(px) {
     this.#maxWidth = Math.max(0, px | 0);
   }
 
-  /** État couleur : { mode:'sdr'|'pq'|'hlg', bt2020:bool, peak:nits }. */
+  /** Color state: { mode:'sdr'|'pq'|'hlg', bt2020:bool, peak:nits }. */
   setColorState(state) {
     if (!state) return;
     this.#toneMode = state.mode === "pq" ? 1 : state.mode === "hlg" ? 2 : 0;
@@ -438,8 +438,8 @@ class Canvas2DRenderer {
       this.#lastWidth = w;
       this.#lastHeight = h;
     }
-    // Destination = surface réelle du canvas (déjà bornée) : le navigateur
-    // redimensionne ensuite via CSS.
+    // Destination = actual canvas surface (already bounded): the browser
+    // then resizes via CSS.
     this.#ctx.drawImage(source, 0, 0, w, h);
   }
 

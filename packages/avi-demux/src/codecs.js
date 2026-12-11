@@ -1,5 +1,5 @@
-// packages/avi-demux/src/codecs.js — codecs AVI : mapping fourcc/tags,
-// H264 Annex B ↔ avcc + construction avcC, découpage MP3/ADTS, sniff audio.
+// packages/avi-demux/src/codecs.js — AVI codecs: fourcc/tag mapping,
+// H264 Annex B ↔ avcc + avcC construction, MP3/ADTS splitting, audio sniffing.
 import { parseFrameHeader } from "../../mp3-demux/src/frames.js";
 import { splitAnnexB, annexbToAvcc } from "../../mkv-demux/src/annexb.js";
 
@@ -25,7 +25,7 @@ export const VIDEO_IDS = {
   vp8: 139, mjpeg: 7, dvvideo: 24, theora: 30,
 };
 
-// Tags WAVE (wFormatTag) → famille. 0xFFFE/0xFFFF : sniffé sur les données.
+// WAVE tags (wFormatTag) → family. 0xFFFE/0xFFFF: sniffed from the data.
 export const AUDIO_TAGS = {
   0x0001: "pcm", 0x0003: "pcm", 0x0055: "mp3", 0x0050: "mp2",
   0x2000: "ac3", 0x00ff: "aac", 0x1600: "aac", 0x1610: "aac",
@@ -44,7 +44,7 @@ export function mapAudioTag(tag) {
   return { family, id: AUDIO_IDS[family] ?? 0 };
 }
 
-/** 'annexb' | 'avcc' | null (indéterminé). */
+/** 'annexb' | 'avcc' | null (undetermined). */
 export function detectH264Format(chunk) {
   if (chunk.length >= 4) {
     if (chunk[0] === 0 && chunk[1] === 0 &&
@@ -53,7 +53,7 @@ export function detectH264Format(chunk) {
     }
     const len = (chunk[0] * 0x1000000) + ((chunk[1] << 16) | (chunk[2] << 8) | chunk[3]);
     if (len > 0 && len <= chunk.length - 4) {
-      // Vérifie que ça marche en chaîne sur au moins 2 NALs (ou 1 NAL exacte).
+      // Check that the chain holds over at least 2 NALs (or 1 exact NAL).
       let p = 0, n = 0;
       while (p + 4 <= chunk.length && n < 3) {
         const l = (chunk[p] * 0x1000000) + ((chunk[p + 1] << 16) | (chunk[p + 2] << 8) | chunk[p + 3]);
@@ -68,7 +68,7 @@ export function detectH264Format(chunk) {
   return null;
 }
 
-/** Construit un record avcC depuis SPS/PPS bruts (sans start codes). */
+/** Build an avcC record from raw SPS/PPS (without start codes). */
 export function buildAvcC(sps, pps) {
   if (!sps || sps.length < 4 || !pps || !pps.length) return null;
   const out = new Uint8Array(11 + sps.length + pps.length);
@@ -76,7 +76,7 @@ export function buildAvcC(sps, pps) {
   out[1] = sps[1];
   out[2] = sps[2];
   out[3] = sps[3];
-  out[4] = 0xff; // lengthSizeMinusOne = 3 (4 octets)
+  out[4] = 0xff; // lengthSizeMinusOne = 3 (4 bytes)
   out[5] = 0xe1; // 1 SPS
   out[6] = (sps.length >> 8) & 0xff;
   out[7] = sps.length & 0xff;
@@ -88,7 +88,7 @@ export function buildAvcC(sps, pps) {
   return out;
 }
 
-/** Extrait SPS/PPS (premiers trouvés) de NALs brutes. */
+/** Extract SPS/PPS (first ones found) from raw NALs. */
 export function findParamSets(nals) {
   let sps = null, pps = null;
   for (const n of nals) {
@@ -101,7 +101,7 @@ export function findParamSets(nals) {
   return { sps, pps };
 }
 
-/** Type de la première NAL (pour keyframe de repli). -1 si vide. */
+/** Type of the first NAL (for fallback keyframe). -1 if empty. */
 export function firstNalType(nals) {
   for (const n of nals) {
     if (n.length) return n[0] & 0x1f;
@@ -109,8 +109,8 @@ export function firstNalType(nals) {
   return -1;
 }
 
-/** Vrai si une NAL est IDR (les chunks IDR ffmpeg commencent par
- * SPS/PPS/SEI : la 1re NAL n'est PAS l'IDR, d'où ce test). */
+/** True if any NAL is IDR (ffmpeg IDR chunks start with
+ * SPS/PPS/SEI: the 1st NAL is NOT the IDR, hence this test). */
 export function nalsHaveIdr(nals) {
   for (const n of nals) {
     if (n.length && (n[0] & 0x1f) === 5) return true;
@@ -118,7 +118,7 @@ export function nalsHaveIdr(nals) {
   return false;
 }
 
-/** Découpe un chunk audio MP3 en frames [{off,len,spf}]. */
+/** Split an MP3 audio chunk into frames [{off,len,spf}]. */
 export function splitMp3Chunk(data) {
   const out = [];
   let i = 0;
@@ -134,12 +134,12 @@ export function splitMp3Chunk(data) {
 
 const ADTS_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
 
-/** En-tête ADTS à `pos` → { frameLen, samples } ou null. */
+/** ADTS header at `pos` → { frameLen, samples } or null. */
 export function parseAdtsHeader(buf, pos) {
   if (pos + 7 > buf.length) return null;
-  // Sync ADTS : 0xFFF (12 bits). Le layer (2 bits) DOIT être 0 mais certains
-  // muxers (ffmpeg/Lavc en AVI) écrivent des valeurs non nulles : on ne le
-  // teste pas (taille + fréquence + progression suffisent, cf. MP3).
+  // ADTS sync: 0xFFF (12 bits). The layer (2 bits) MUST be 0 but some
+  // muxers (ffmpeg/Lavc in AVI) write non-zero values: we do not
+  // test it (size + frequency + progression are enough, cf. MP3).
   if (buf[pos] !== 0xff || (buf[pos + 1] & 0xf0) !== 0xf0) return null; // sync
   const freqIdx = (buf[pos + 2] >> 2) & 0x0f;
   if (freqIdx === 15 || ADTS_RATES[freqIdx] === undefined) return null;
@@ -151,7 +151,7 @@ export function parseAdtsHeader(buf, pos) {
   return { frameLen, hdr: hdrLen, samples: (blocks + 1) * 1024 };
 }
 
-/** Découpe un chunk AAC/ADTS en frames [{off,len,samples}]. */
+/** Split an AAC/ADTS chunk into frames [{off,len,samples}]. */
 export function splitAdtsChunk(data) {
   const out = [];
   let i = 0;
@@ -165,7 +165,7 @@ export function splitAdtsChunk(data) {
   return out;
 }
 
-/** Sniff du 1er chunk audio (tags 0xFFFE ou inconnus) → famille ou null. */
+/** Sniff the 1st audio chunk (0xFFFE or unknown tags) → family or null. */
 export function sniffAudioChunk(data) {
   if (!data || data.length < 4) return null;
   if (parseFrameHeader(data, 0)) return "mp3";

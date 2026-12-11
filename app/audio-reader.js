@@ -21,8 +21,8 @@ class AudioReaderProcessor extends AudioWorkletProcessor {
     this.deinterleaveBuffer = new Float32Array(
       this.mediaChannelCount * RENDER_QUANTUM_SIZE,
     );
-    // Diagnostic anti-flood : compte les quanta partiels et n'écrit qu'une
-    // ligne toutes les 2 s (fin de flux = famine normale).
+    // Anti-flood diagnostic: counts partial quanta and only writes one
+    // line every 2 s (end of stream = expected underrun).
     this.underruns = 0;
     this.lastWarnTime = -Infinity;
   }

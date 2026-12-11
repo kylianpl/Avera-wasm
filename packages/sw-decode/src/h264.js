@@ -69,7 +69,7 @@ export class H264Session {
       this._outPtr, this._outCap,
       this.width, this.height, this._pW, this._pH,
     );
-    if (r < 0) throw new Error(`[sw-dec] h264: erreur décodeur ${r}`);
+    if (r < 0) throw new Error(`[sw-dec] h264: decoder error ${r}`);
     if (r === 0) return [];
     const w = this._mod.HEAP32[this._pW / 4];
     const h = this._mod.HEAP32[this._pH / 4];
@@ -119,7 +119,7 @@ export async function createH264Session(codecpar) {
   try {
     const slot = api.create(extraPtr, extra?.length ?? 0,
       Number(codecpar?.width ?? 0), Number(codecpar?.height ?? 0));
-    if (slot < 0) throw new Error(`[sw-dec] h264: init échouée (${slot})`);
+    if (slot < 0) throw new Error(`[sw-dec] h264: init failed (${slot})`);
     return new H264Session(api, slot, codecpar);
   } finally {
     if (extraPtr) mod._free(extraPtr);

@@ -1,23 +1,23 @@
-// packages/sw-decode/vendor/truehd/bridge.c — pont minimal decode-only TrueHD.
-// Compilé avec libavcodec + libavutil FFmpeg (LGPL-2.1-or-later, voir
-// BUILD.md). API pensée pour cwrap : uniquement int/pointeurs, aucune
-// struct exposée.
+// packages/sw-decode/vendor/truehd/bridge.c — minimal decode-only TrueHD bridge.
+// Built with FFmpeg libavcodec + libavutil (LGPL-2.1-or-later, see
+// BUILD.md). API designed for cwrap: ints/pointers only, no
+// struct exposed.
 //
-// Protocole :
-//   slot = truehd_create(86060)   // 86060=truehd → 0..3, <0 si échec
+// Protocol:
+//   slot = truehd_create(86060)   // 86060=truehd → 0..3, <0 on failure
 //   n = truehd_decode(slot, in, len, out, cap, &sr, &ch, &nb)
-//       // Envoie UN paquet (une ou plusieurs units TrueHD contiguës).
-//       // Écrit l'entrelacé float32 : n échantillons/voie, sr/ch/nb renseignés.
-//       // Retourne n (≥0) ; <0 si erreur (voir codes ci-dessous).
-//   truehd_flush(slot)                  // reset post-seek (avcodec_flush_buffers)
+//       // Sends ONE packet (one or more contiguous TrueHD units).
+//       // Writes interleaved float32: n samples/channel, sr/ch/nb filled in.
+//       // Returns n (≥0); <0 on error (see codes below).
+//   truehd_flush(slot)                  // post-seek reset (avcodec_flush_buffers)
 //   truehd_free(slot)
 //
-// Notes :
-// - Le décodeur TrueHD natif FFmpeg sort du float planaire (FLTP) ;
-//   on entrelace ici pour coller au chemin audio existant (Float32Array
-//   entrelacé, cf. bufferAudioSamples dans app/worker.js).
-// - Le décodeur est sans état inter-units : décoder les paquets en continu
-//   donne un PCM exact ; le flush post-seek est une sécurité standard.
+// Notes:
+// - FFmpeg's native TrueHD decoder outputs planar float (FLTP);
+//   we interleave here to match the existing audio path (interleaved
+//   Float32Array, cf. bufferAudioSamples in app/worker.js).
+// - The decoder is stateless across units: decoding packets continuously
+//   yields exact PCM; the post-seek flush is standard safety.
 #include <stdint.h>
 #include <string.h>
 
@@ -51,8 +51,8 @@ int truehd_create(int codec_id) {
   AVCodecContext *ctx = avcodec_alloc_context3(dec);
   if (!ctx) return -3;
   ctx->request_sample_fmt = AV_SAMPLE_FMT_FLTP;
-  // (pas d'option ici : le décodeur TrueHD est déterministe tel quel ;
-  // la comparaison native est assertée en test, cf. BUILD.md).
+  // (no option here: the TrueHD decoder is deterministic as-is;
+  // the native comparison is asserted in the test, cf. BUILD.md).
   const int oret = avcodec_open2(ctx, dec, NULL);
   if (oret < 0) {
     avcodec_free_context(&ctx);
@@ -78,7 +78,7 @@ int truehd_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
   pkt->data = (uint8_t *)in;
   pkt->size = in_len;
   int ret = avcodec_send_packet(ctx, pkt);
-  av_packet_unref(pkt); // send a copié/référencé ce qu'il lui faut
+  av_packet_unref(pkt); // send copied/referenced what it needs
   if (ret < 0) return -3;
   int total = 0;
   int ch0 = -1;
@@ -86,7 +86,7 @@ int truehd_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
     ret = avcodec_receive_frame(ctx, frm);
     if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
     if (ret < 0) return -4;
-    // TrueHD/MLP : FLTP, S32P ou S32 packé selon le contenu.
+    // TrueHD/MLP: FLTP, S32P or packed S32 depending on the content.
     const int is_f32 = frm->format == AV_SAMPLE_FMT_FLTP;
     const int is_s32p = frm->format == AV_SAMPLE_FMT_S32P;
     const int is_s32 = frm->format == AV_SAMPLE_FMT_S32;
@@ -99,10 +99,10 @@ int truehd_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
     if (ch0 < 0) ch0 = ch;
     if (ch != ch0 || total + nb > cap) {
       av_frame_unref(frm);
-      return -6; // changement de layout mid-paquet ou tampon JS trop petit
+      return -6; // layout change mid-packet or JS buffer too small
     }
     if (is_s32) {
-      // Packé : recopie directe avec mise à l'échelle.
+      // Packed: direct copy with scaling.
       const int32_t *packed = (const int32_t *)frm->data[0];
       for (int i = 0; i < nb * ch; i++) out[total * ch + i] = (float)packed[i] / 2147483648.0f;
     } else for (int c = 0; c < ch; c++) {

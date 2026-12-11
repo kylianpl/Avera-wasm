@@ -16,9 +16,9 @@ function vintVal(buf, pos) {
 }
 
 /**
- * @param {Uint8Array} payload payload du SimpleBlock (0xA3) ou Block (0xA1), SANS id/size
- * @param {bigint} clusterTimeNs timestamp du Cluster en ns
- * @param {bigint} timecodeScale ns par tick (ex 1000000n)
+ * @param {Uint8Array} payload SimpleBlock (0xA3) or Block (0xA1) payload, WITHOUT id/size
+ * @param {bigint} clusterTimeNs Cluster timestamp in ns
+ * @param {bigint} timecodeScale ns per tick (e.g. 1000000n)
  * @returns {{track:bigint, ptsNs:bigint, key:boolean, invisible:boolean, lace:number, frames:{off:number,len:number}[]}}
  */
 export function parseBlock(payload, clusterTimeTicks, timecodeScale) {
@@ -36,8 +36,8 @@ export function parseBlock(payload, clusterTimeTicks, timecodeScale) {
     if (p >= payload.length) throw new NeedMoreData("trunc lace count");
     frameCount = payload[p++] + 1;
     headerLen = p;
-    // Pour xiph/ebml les tailles suivent ; splitLacing les lit à partir de headerLen.
-    // On doit lui passer le payload ENTIER avec headerLen = position des tailles.
+    // For xiph/ebml the sizes follow; splitLacing reads them from headerLen.
+    // We must pass it the WHOLE payload with headerLen = position of the sizes.
     const frames = splitLacing(payload, lace, frameCount, headerLen);
     const ptsNs = (BigInt(clusterTimeTicks) + BigInt(ts)) * BigInt(timecodeScale);
     return { track, ptsNs, key, invisible, lace, frames };
@@ -46,7 +46,7 @@ export function parseBlock(payload, clusterTimeTicks, timecodeScale) {
   return { track, ptsNs, key, invisible, lace, frames: [{ off: headerLen, len: payload.length - headerLen }] };
 }
 
-/** ptsNs (bigint) → microsecondes bigint pour WebCodecs. */
+/** ptsNs (bigint) → bigint microseconds for WebCodecs. */
 export function nsToUs(ns) { return BigInt(ns) / 1000n; }
-/** ns (bigint) → secondes float UNIQUEMENT pour UI/horloge. */
+/** ns (bigint) → float seconds ONLY for UI/clock. */
 export function nsToSec(ns) { return Number(ns) / 1e9; }

@@ -1,23 +1,23 @@
-// packages/sw-decode/vendor/eac3/bridge.c — pont minimal decode-only AC-3/E-AC-3.
-// Compilé avec libavcodec + libavutil FFmpeg (LGPL-2.1-or-later, voir BUILD.md).
-// API pensée pour cwrap : uniquement int/pointeurs, aucune struct exposée.
+// packages/sw-decode/vendor/eac3/bridge.c — minimal decode-only AC-3/E-AC-3 bridge.
+// Built with FFmpeg libavcodec + libavutil (LGPL-2.1-or-later, see BUILD.md).
+// API designed for cwrap: ints/pointers only, no struct exposed.
 //
-// Protocole :
-//   slot = eac3_create(86019|86055)   // 86019=ac3, 86055=eac3 → 0..3, <0 si échec
+// Protocol:
+//   slot = eac3_create(86019|86055)   // 86019=ac3, 86055=eac3 → 0..3, <0 on failure
 //   n = eac3_decode(slot, in, len, out, cap, &sr, &ch, &nb)
-//       // Envoie UN paquet (une ou plusieurs frames (E)AC-3 contiguës).
-//       // Écrit l'entrelacé float32 : n échantillons/voie, sr/ch/nb renseignés.
-//       // Retourne n (≥0) ; <0 si erreur (voir codes ci-dessous).
-//   eac3_flush(slot)                  // reset post-seek (avcodec_flush_buffers)
+//       // Sends ONE packet (one or more contiguous (E)AC-3 frames).
+//       // Writes interleaved float32: n samples/channel, sr/ch/nb filled in.
+//       // Returns n (≥0); <0 on error (see codes below).
+//   eac3_flush(slot)                  // post-seek reset (avcodec_flush_buffers)
 //   eac3_free(slot)
 //
-// Notes :
-// - Les décodeurs (E)AC-3 natifs FFmpeg sortent du float planaire (FLTP) ;
-//   on entrelace ici pour coller au chemin audio existant (Float32Array
-//   entrelacé, cf. bufferAudioSamples dans app/worker.js).
-// - L'état overlap-add MDCT vit dans le contexte : décoder les paquets en
-//   continu sur le même slot donne un PCM exact ; après flush, la première
-//   frame repart sur un état zéro (comportement libav standard).
+// Notes:
+// - FFmpeg's native (E)AC-3 decoders output planar float (FLTP);
+//   we interleave here to match the existing audio path (interleaved
+//   Float32Array, cf. bufferAudioSamples in app/worker.js).
+// - The MDCT overlap-add state lives in the context: decoding packets
+//   continuously on the same slot yields exact PCM; after a flush, the first
+//   frame restarts from a zero state (standard libav behavior).
 #include <stdint.h>
 #include <string.h>
 
@@ -51,9 +51,9 @@ int eac3_create(int codec_id) {
   AVCodecContext *ctx = avcodec_alloc_context3(dec);
   if (!ctx) return -3;
   ctx->request_sample_fmt = AV_SAMPLE_FMT_FLTP;
-  // Pas de compression dynamique : sortie déterministe (bit-exacte après
-  // flush+reprise, ce que le lissage de gain DRC briserait) et plein niveau
-  // (le volume appartient à la chaîne Web Audio, pas au décodeur).
+  // No dynamic compression: deterministic output (bit-exact after
+  // flush+resume, which DRC gain smoothing would break) and full level
+  // (volume belongs to the Web Audio chain, not the decoder).
   AVDictionary *opts = NULL;
   av_dict_set(&opts, "drc_scale", "0", 0);
   const int oret = avcodec_open2(ctx, dec, &opts);
@@ -82,7 +82,7 @@ int eac3_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
   pkt->data = (uint8_t *)in;
   pkt->size = in_len;
   int ret = avcodec_send_packet(ctx, pkt);
-  av_packet_unref(pkt); // send a copié/référencé ce qu'il lui faut
+  av_packet_unref(pkt); // send copied/referenced what it needs
   if (ret < 0) return -3;
   int total = 0;
   int ch0 = -1;
@@ -92,14 +92,14 @@ int eac3_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
     if (ret < 0) return -4;
     if (frm->format != AV_SAMPLE_FMT_FLTP) {
       av_frame_unref(frm);
-      return -5; // les décodeurs (E)AC-3 sont float ; tout autre format = bug
+      return -5; // (E)AC-3 decoders are float; any other format = bug
     }
     const int nb = frm->nb_samples;
     const int ch = frm->ch_layout.nb_channels;
     if (ch0 < 0) ch0 = ch;
     if (ch != ch0 || total + nb > cap) {
       av_frame_unref(frm);
-      return -6; // changement de layout mid-paquet ou tampon JS trop petit
+      return -6; // layout change mid-packet or JS buffer too small
     }
     for (int c = 0; c < ch; c++) {
       const float *plane = (const float *)frm->extended_data[c];

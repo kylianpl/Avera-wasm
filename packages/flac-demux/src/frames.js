@@ -1,8 +1,8 @@
-// packages/flac-demux/src/frames.js — STREAMINFO + en-têtes de frames FLAC.
-// Sync 0xFFF8-0xFB, blocksize (codes 000-111 + 110/111 explicites),
-// continuité des n° (frame ou sample selon stratégie), CRC8 vérifié.
+// packages/flac-demux/src/frames.js — STREAMINFO + FLAC frame headers.
+// Sync 0xFFF8-0xFB, blocksize (codes 000-111 + explicit 110/111),
+// number continuity (frame or sample depending on strategy), CRC8 verified.
 
-/** CRC8 (poly 0x07) sur [start, end). */
+/** CRC8 (poly 0x07) over [start, end). */
 export function crc8(buf, start, end) {
   let c = 0;
   for (let i = start; i < end; i++) {
@@ -12,7 +12,7 @@ export function crc8(buf, start, end) {
   return c;
 }
 
-/** STREAMINFO (contenu 34o) → { minBlock, maxBlock, minFrame, maxFrame,
+/** STREAMINFO (34-byte content) → { minBlock, maxBlock, minFrame, maxFrame,
  *  rate, channels, bps, total }. */
 export function parseStreamInfoContent(si) {
   if (!si || si.length < 34) return null;
@@ -29,15 +29,15 @@ export function parseStreamInfoContent(si) {
   return { minBlock, maxBlock, minFrame, maxFrame, rate, channels, bps, total };
 }
 
-const SR_EXTRA = { 12: 1000, 13: 1, 14: 10 }; // code → multiplicateur (fin d'en-tête)
+const SR_EXTRA = { 12: 1000, 13: 1, 14: 10 }; // code → multiplier (end of header)
 
-/** En-tête de frame à `pos` → { samples, num, variable, headerLen } ou null.
- * si = STREAMINFO (bornes + taux). CRC8 exigé (anti faux-sync). */
+/** Frame header at `pos` → { samples, num, variable, headerLen } or null.
+ * si = STREAMINFO (bounds + rate). CRC8 required (anti false-sync). */
 export function parseFrameHeader(buf, pos, si) {
   if (pos + 6 > buf.length) return null;
   if (buf[pos] !== 0xff || (buf[pos + 1] & 0xfc) !== 0xf8) return null;
-  if (buf[pos + 1] & 0x02) return null; // bit réservé
-  const variable = !!(buf[pos + 1] & 0x01); // 0 = n° frame, 1 = n° sample
+  if (buf[pos + 1] & 0x02) return null; // reserved bit
+  const variable = !!(buf[pos + 1] & 0x01); // 0 = frame no., 1 = sample no.
   const bsCode = (buf[pos + 2] >> 4) & 0x0f;
   const srCode = buf[pos + 2] & 0x0f;
   if (srCode === 0x0f) return null;
@@ -45,7 +45,7 @@ export function parseFrameHeader(buf, pos, si) {
   if (chAssign > 10) return null;
   const bpsCode = (buf[pos + 3] >> 1) & 0x07;
   if (bpsCode === 0x03 || bpsCode === 0x07) return null;
-  // N° encodé UTF-8 (1..7o depuis l'octet 4).
+  // Number encoded as UTF-8 (1..7 bytes from byte 4).
   const u0 = buf[pos + 4];
   let nb = 1;
   if (u0 & 0x80) {
@@ -54,7 +54,7 @@ export function parseFrameHeader(buf, pos, si) {
     while (b & 0x80) { nb++; b = (b << 1) & 0xff; }
     if (nb < 2 || nb > 7 || pos + 4 + nb > buf.length) return null;
   }
-  // (valeur du n° : continuité vérifiée par l'appelant si besoin)
+  // (number value: continuity checked by the caller if needed)
   let num = 0n;
   if (nb === 1) {
     num = BigInt(u0);
@@ -77,7 +77,7 @@ export function parseFrameHeader(buf, pos, si) {
     samples = ((buf[p] << 8) | buf[p + 1]) + 1;
     p += 2;
   } else if (bsCode === 0x00) {
-    samples = si?.minBlock || 0; // réservé : borne STREAMINFO
+    samples = si?.minBlock || 0; // reserved: STREAMINFO bound
     if (!samples) return null;
   } else if (bsCode <= 0x05) {
     samples = [192, 576, 1152, 2304, 4608][bsCode - 1];
@@ -93,7 +93,7 @@ export function parseFrameHeader(buf, pos, si) {
   return { samples, num, variable, headerLen: p + 1 - pos };
 }
 
-/** Taille du tag ID3v2 (synchsafe). -1 si pas ID3 (certains .flac taggés). */
+/** ID3v2 tag size (synchsafe). -1 if not ID3 (some .flac files are tagged). */
 export function id3v2Size(head10) {
   if (head10.length < 10 || head10[0] !== 0x49 || head10[1] !== 0x44 || head10[2] !== 0x33) return -1;
   if (head10[3] > 4) return -1;

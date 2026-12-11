@@ -1,7 +1,7 @@
-// packages/mkv-demux/src/probe.js — index haut niveau d'un fichier MKV/WebM.
-// Entrée : source {read(offset:bigint,len:number):Promise<Uint8Array>, getSize?()}
-// Sortie : {segOff, docType, timecodeScale, durationNs, tracks, chapters, cues, seek, firstClusterOff}
-// Tout en bigint. Variant sync probeBuffer(buf) pour tests.
+// packages/mkv-demux/src/probe.js — high-level index of an MKV/WebM file.
+// Input: source {read(offset:bigint,len:number):Promise<Uint8Array>, getSize?()}
+// Output: {segOff, docType, timecodeScale, durationNs, tracks, chapters, cues, seek, firstClusterOff}
+// All in bigint. Sync variant probeBuffer(buf) for tests.
 
 import { Reader, ID } from "./ebml.js";
 import { NeedMoreData } from "./vint.js";
@@ -9,7 +9,7 @@ import { NeedMoreData } from "./vint.js";
 export const PROBE_LEN = 65536n;
 const SEGMENT_ID = [0x18, 0x53, 0x80, 0x67];
 
-/** Parse l'en-tête EBML au début du buffer. Retourne {docType, headerEnd}. */
+/** Parse the EBML header at the start of the buffer. Returns {docType, headerEnd}. */
 export function parseEbmlHeader(buf) {
   const r = new Reader(buf, 0);
   const h = r.elem();
@@ -34,14 +34,14 @@ function scanFor(buf, from, idBytes) {
 }
 
 /**
- * Index synchrone d'un buffer (head 64K déjà fetché).
+ * Synchronous index of a buffer (64K head already fetched).
  * @param {Uint8Array} buf
- * @param {bigint} baseOff offset fichier du début du buffer (0n en général)
+ * @param {bigint} baseOff file offset of the start of the buffer (usually 0n)
  */
 export function probeBuffer(buf, baseOff = 0n) {
   const { docType } = parseEbmlHeader(buf);
   const r0 = new Reader(buf, 0);
-  // Avance jusqu'au Segment : l'en-tête EBML a une taille connue, on scanne après.
+  // Advance to the Segment: the EBML header has a known size, we scan after it.
   const hdr = r0.elem();
   const hdrEnd = hdr.size === null ? 0 : r0.p + Number(hdr.size);
   const segPos = scanFor(buf, hdrEnd, SEGMENT_ID);
@@ -49,7 +49,7 @@ export function probeBuffer(buf, baseOff = 0n) {
   const r = new Reader(buf, segPos);
   const seg = r.elem();
   if (seg.id !== ID.Segment) throw new Error("not a Segment");
-  const segOff = baseOff + BigInt(r.p); // payload Segment = base des offsets SeekHead
+  const segOff = baseOff + BigInt(r.p); // Segment payload = base of SeekHead offsets
   const segEnd = seg.size === null ? buf.length : Math.min(buf.length, r.p + Number(seg.size));
   const out = {
     docType,
@@ -72,7 +72,7 @@ export function probeBuffer(buf, baseOff = 0n) {
       if (err instanceof NeedMoreData) break;
       throw err;
     }
-    const elemOff = baseOff + BigInt(idOff); // offset fichier de l'ID
+    const elemOff = baseOff + BigInt(idOff); // file offset of the ID
     const dataOff = baseOff + BigInt(r.p);
     const end = e.size === null ? segEnd : Math.min(segEnd, r.p + Number(e.size));
     if (e.id === ID.Info) {
@@ -82,7 +82,7 @@ export function probeBuffer(buf, baseOff = 0n) {
         const nn = f.size ?? 0n;
         if (f.id === ID.TimecodeScale) out.timecodeScale = ir.uint(nn);
         else if (f.id === ID.Duration) {
-          const fl = ir.float(nn); // float en unités timecodeScale
+          const fl = ir.float(nn); // float in timecodeScale units
           out.durationNs = !(fl >= 0) ? -1n : BigInt(Math.round(fl * Number(out.timecodeScale)));
         } else ir.skip(nn);
       }
@@ -101,7 +101,7 @@ export function probeBuffer(buf, baseOff = 0n) {
             else if (g.id === ID.SeekPosition) spos = sr.uint(nn);
             else sr.skip(nn);
           }
-          out.seek.push({ id: sid, pos: spos }); // pos relative au Segment
+          out.seek.push({ id: sid, pos: spos }); // pos relative to the Segment
         }
         sr.p = se;
       }
@@ -115,17 +115,17 @@ export function probeBuffer(buf, baseOff = 0n) {
       out.cues = { off: dataOff, size: e.size };
     } else if (e.id === ID.Cluster) {
       out.firstClusterOff = elemOff;
-      break; // le reste se lit en streaming
+      break; // the rest is read by streaming
     } else if (e.id !== ID.Void && e.id !== ID.CRC) {
-      // inconnu : skip
+      // unknown: skip
     }
-    if (e.size === null) break; // unknown-size non-Cluster → fin de fenêtre
+    if (e.size === null) break; // unknown-size non-Cluster → end of window
     r.p = end;
   }
   return out;
 }
 
-/** Probe async via source : 64K puis index. */
+/** Async probe via source: 64K then index. */
 export async function probeSource(source, opts = {}) {
   const len = opts.probeLen ?? PROBE_LEN;
   const n = Number(len > 65536n ? 65536n : len);

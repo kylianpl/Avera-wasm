@@ -3,25 +3,25 @@
 <link rel="icon" href="data:,">
 <title>repro Firefox bug 2054811 (VA-API readback squish)</title>
 <style>body{background:#111;color:#ddd;font-family:monospace;max-width:1000px;margin:16px}canvas{border:1px solid #555;max-width:480px}.zoom{image-rendering:pixelated}.row{display:flex;gap:12px}button{font-size:16px;padding:6px 14px}</style>
-<h1>repro bug 2054811 — VA-API readback servie avec padding</h1>
-<p>Décode <code>pad-green.mp4</code> (1920x1080 codé 1920x1088, 8 lignes vertes en padding)
-  via WebCodecs <b>prefer-hardware</b>, affiche via <b>WebGL texImage2D</b> (gauche)
-  contre le même flux en <b>prefer-software + 2d</b> (droite, référence saine).
-  Bug présent si : bande verte en bas à gauche + image tassée.</p>
-<p>Référence : <a href="https://bugzilla.mozilla.org/show_bug.cgi?id=2054811">bug 2054811</a>
-  (fix : branche 157). Testé KO sur Floorp/Firefox ≤156 avec VA-API.</p>
-<button id="run">Lancer</button>
-<pre id="out">en attente…</pre>
+<h1>repro bug 2054811 — VA-API readback served with padding</h1>
+<p>Decodes <code>pad-green.mp4</code> (1920x1080 coded 1920x1088, 8 green padding rows)
+  via WebCodecs <b>prefer-hardware</b>, displays via <b>WebGL texImage2D</b> (left)
+  against the same stream with <b>prefer-software + 2d</b> (right, healthy reference).
+  Bug present if: green band at the bottom left + squished image.</p>
+<p>Reference: <a href="https://bugzilla.mozilla.org/show_bug.cgi?id=2054811">bug 2054811</a>
+  (fix: branch 157). Tested broken on Floorp/Firefox ≤156 with VA-API.</p>
+<button id="run">Run</button>
+<pre id="out">waiting…</pre>
 <div class="row">
   <div><div>HW + WebGL (suspect)</div><canvas id="hw" width="480" height="270"></canvas><br>
-    <canvas id="hwz" class="zoom" width="480" height="80"></canvas> <span>bandeau bas ×8</span></div>
-  <div><div>SW + 2d (référence)</div><canvas id="sw" width="480" height="270"></canvas><br>
-    <canvas id="swz" class="zoom" width="480" height="80"></canvas> <span>bandeau bas ×8</span></div>
+    <canvas id="hwz" class="zoom" width="480" height="80"></canvas> <span>bottom strip ×8</span></div>
+  <div><div>SW + 2d (reference)</div><canvas id="sw" width="480" height="270"></canvas><br>
+    <canvas id="swz" class="zoom" width="480" height="80"></canvas> <span>bottom strip ×8</span></div>
 </div>
 <script type="module">
 const out = (t) => { document.getElementById("out").textContent += t + "\n"; };
 
-// ---- Mini-démux MP4 (1 piste vidéo avcC, pas de B-reorder requis : visuel seul) ----
+// ---- Mini MP4 demux (1 avcC video track, no B-reorder needed: visual only) ----
 function boxes(buf, start, end) {
   const out = [];
   let p = start;
@@ -69,7 +69,7 @@ async function demux(url) {
   const nch = stco.type === "co64" ? Number((dv.getBigUint64(stco.head + 4))) : dv.getUint32(stco.head + 4);
   const chunks = [];
   for (let i = 0; i < nch; i++) chunks.push(stco.type === "co64" ? Number(dv.getBigUint64(stco.head + 8 + i * 8)) : dv.getUint32(stco.head + 8 + i * 4));
-  // Échantillons (ordre chunks = ordre decode pour ce sample).
+  // Samples (chunk order = decode order for this sample).
   const samples = [];
   let si = 0, ri = 0, perChunk = runs[0][1], inChunk = 0, off = chunks[0];
   while (si < sizes.length) {
@@ -108,22 +108,22 @@ document.getElementById("run").onclick = async () => {
   document.getElementById("out").textContent = "";
   try {
     const { samples, extradata, codec } = await demux("pad-green.mp4");
-    out(`échantillons: ${samples.length}, codec=${codec}, extradata=${extradata.length}o`);
+    out(`samples: ${samples.length}, codec=${codec}, extradata=${extradata.length}B`);
     const mkDec = async (hw) => {
       const cfg = { codec, codedWidth: 1920, codedHeight: 1080, description: extradata, hardwareAcceleration: hw };
       const sup = await VideoDecoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
       out(`${hw}: support=${sup.supported}`);
       return sup.supported;
     };
-    // HW + WebGL : présentation rythmée rAF (comme une vraie lecture — le bug
-    // est intermittent : surface-copy (sain) vs zéro-copy (squishé) selon la
-    // pression GPU ; une rafale synchrone ne le déclenche pas pareil).
+    // HW + WebGL: rAF-paced presentation (like real playback — the bug
+    // is intermittent: surface-copy (healthy) vs zero-copy (squished) depending on
+    // GPU pressure; a synchronous burst does not trigger it the same way).
     const hwc = document.getElementById("hw"), hwz = document.getElementById("hwz");
     const hx = hwz.getContext("2d");
     const { gl, tex } = glSetup(hwc);
     const supHW = await mkDec("prefer-hardware");
-    // Mesure par frame : dessine + readback synchrone + compte les lignes vertes.
-    // (readPixels DOIT suivre le draw dans la même tâche : pas de preserveDrawingBuffer.)
+    // Per-frame measurement: draw + synchronous readback + count green rows.
+    // (readPixels MUST follow the draw in the same task: no preserveDrawingBuffer.)
     const px = new Uint8Array(480 * 270 * 4);
     async function presentAndMeasure(frames, drawOne) {
       let squished = 0;
@@ -138,7 +138,7 @@ document.getElementById("run").onclick = async () => {
           }
         if (green > 0) squished++;
         try { f.close(); } catch {}
-        await new Promise((r) => requestAnimationFrame(r)); // laisse compositer
+        await new Promise((r) => requestAnimationFrame(r)); // let it composite
       }
       return squished;
     }
@@ -153,20 +153,20 @@ document.getElementById("run").onclick = async () => {
       samples.forEach((s, i) => dec2.decode(new EncodedVideoChunk({ type: i === 0 ? "key" : "delta", timestamp: i * 66667, data: s })));
       await dec2.flush().catch(() => {});
       nHW = frames.length;
-      out(`HW: ${nHW} frames décodées`);
+      out(`HW: ${nHW} frames decoded`);
       greenRows = await presentAndMeasure(frames, (f) => {
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, f);
         gl.viewport(0, 0, 480, 270);
         gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
       });
-      out(`HW: frames squishées (0 attendu si sain) = ${greenRows}/${nHW}`);
-      // Bandeau bas ×8 de la dernière image.
+      out(`HW: squished frames (0 expected if healthy) = ${greenRows}/${nHW}`);
+      // Bottom strip ×8 of the last image.
       hx.clearRect(0, 0, 480, 80);
       hx.drawImage(hwc, 0, 270 - 34, 480, 34, 0, 0, 480, 80);
     }
-    // SW + 2d (référence) : même mesure par frame (auto-test du harnais :
-    // le SW ne doit JAMAIS squisher, même headless sans HW).
+    // SW + 2d (reference): same per-frame measurement (harness self-test:
+    // SW must NEVER squish, even headless without HW).
     const swc = document.getElementById("sw"), swz = document.getElementById("swz");
     const sx = swc.getContext("2d"), sxz = swz.getContext("2d");
     const supSW = await mkDec("prefer-software");
@@ -177,7 +177,7 @@ document.getElementById("run").onclick = async () => {
       d2.configure({ codec, codedWidth: 1920, codedHeight: 1080, description: extradata, hardwareAcceleration: "prefer-software" });
       samples.forEach((s, i) => d2.decode(new EncodedVideoChunk({ type: i === 0 ? "key" : "delta", timestamp: i * 66667, data: s })));
       await d2.flush().catch(() => {});
-      out(`SW: ${frames.length} frames décodées`);
+      out(`SW: ${frames.length} frames decoded`);
       swSquished = 0;
       const spx = new Uint8Array(480 * 270 * 4);
       for (const f of frames) {
@@ -193,13 +193,13 @@ document.getElementById("run").onclick = async () => {
         try { f.close(); } catch {}
         await new Promise((r) => requestAnimationFrame(r));
       }
-      out(`SW: frames squishées (doit être 0) = ${swSquished}/${frames.length}`);
+      out(`SW: squished frames (must be 0) = ${swSquished}/${frames.length}`);
       sxz.drawImage(swc, 0, 270 - 34, 480, 34, 0, 0, 480, 80);
     }
-    out(greenRows > 0 ? `❌ BUG REPRODUIT (${greenRows}/${nHW} frames HW squishées)` : "✅ pas de squish HW détecté (fixé, pas de HW, ou intermittence ratée)");
+    out(greenRows > 0 ? `❌ BUG REPRODUCED (${greenRows}/${nHW} HW frames squished)` : "✅ no HW squish detected (fixed, no HW, or intermittency missed)");
     window.__repro = { nHW, greenRows, swSquished };
   } catch (e) {
-    out("ERREUR: " + (e?.message ?? e));
+    out("ERROR: " + (e?.message ?? e));
   }
 };
 </script>

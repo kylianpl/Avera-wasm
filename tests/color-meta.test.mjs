@@ -1,8 +1,8 @@
-// tests/color-meta.test.mjs — métadonnées couleur/HDR (CICP, VUI, MP4).
-// Vecteurs unitaires + intégration sur les fixtures HDR10 (MKV/MP4) :
-// l'essentiel est le repli VUI, car ffmpeg n'écrit pas toujours
-// transfer/primaries dans le conteneur (vérifié : ffprobe dit "unknown"
-// alors que la VUI du SPS porte bien PQ/BT.2020).
+// tests/color-meta.test.mjs — color/HDR metadata (CICP, VUI, MP4).
+// Unit vectors + integration on the HDR10 fixtures (MKV/MP4):
+// the key point is the VUI fallback, because ffmpeg does not always write
+// transfer/primaries in the container (verified: ffprobe says "unknown"
+// while the SPS VUI does carry PQ/BT.2020).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -36,18 +36,18 @@ async function openVideo(path, name = "t") {
 const PQ = { primaries: "bt2020", transfer: "pq", matrix: "bt2020-ncl", fullRange: false };
 
 describe("color-meta", () => {
-  it("normalize/merge : CICP → WebCodecs, 2 = unspecified n'écrase pas", async () => {
+  it("normalize/merge : CICP → WebCodecs, 2 = unspecified does not override", async () => {
     assert.deepEqual(normalizeColor({ primaries: 9, transfer: 16, matrix: 9 }), {
       primaries: "bt2020", transfer: "pq", matrix: "bt2020-ncl",
     });
-    // Conteneur "unspecified" (2) ne doit pas écraser la VUI exploitable.
+    // Container "unspecified" (2) must not override the usable VUI.
     assert.deepEqual(mergeColor({ primaries: 2, transfer: 2, matrix: 9 },
       { primaries: 9, transfer: 16, matrix: 9 }),
       { primaries: "bt2020", transfer: "pq", matrix: "bt2020-ncl" });
-    // Conteneur prioritaire quand il est spécifié.
+    // Container takes precedence when it is specified.
     assert.equal(mergeColor({ primaries: 1, transfer: 1, matrix: 1 },
       { primaries: 9, transfer: 16, matrix: 9 }).transfer, "bt709");
-    // matrix 0 = rgb (pas "unspecified") : conservé.
+    // matrix 0 = rgb (not "unspecified"): preserved.
     assert.equal(normalizeColor({ matrix: 0 }).matrix, "rgb");
     assert.equal(normalizeColor({ primaries: 2, transfer: 2 }), null);
   });
@@ -60,7 +60,7 @@ describe("color-meta", () => {
     assert.deepEqual(toWebCodecsColorSpace(PQ), {
       primaries: "bt2020", transfer: "pq", matrix: "bt2020-ncl", fullRange: false,
     });
-    assert.equal(toWebCodecsColorSpace({ transfer: "pq" }), null); // < 2 champs
+    assert.equal(toWebCodecsColorSpace({ transfer: "pq" }), null); // < 2 fields
   });
 
   it("colr/mdcv/clli MP4 → CICP", async () => {
@@ -80,12 +80,12 @@ describe("color-meta", () => {
       { maxCLL: 1000, maxFALL: 400 });
   });
 
-  it("VUI HEVC : SPS erroné → null (jamais d'exception)", async () => {
+  it("VUI HEVC : bad SPS → null (never an exception)", async () => {
     assert.equal(parseHevcSpsColor(Uint8Array.from([0x42, 0x01])), null);
     assert.equal(parseHevcSpsColor(new Uint8Array(4)), null);
   });
 
-  it("MKV HDR10 → PQ/BT.2020 détecté via VUI (ffprobe dit unknown)", async () => {
+  it("MKV HDR10 → PQ/BT.2020 detected via VUI (ffprobe says unknown)", async () => {
     const { cp } = await openVideo(FIX("mkv-hevc-hdr10.mkv"), "t.mkv");
     assert.equal(cp.color.transfer, "pq");
     assert.equal(cp.color.primaries, "bt2020");
@@ -97,27 +97,27 @@ describe("color-meta", () => {
     });
   });
 
-  it("MP4 HDR10 → colorSpace depuis colr + VUI", async () => {
+  it("MP4 HDR10 → colorSpace from colr + VUI", async () => {
     const { cp } = await openVideo(FIX("mp4-hevc-hdr10.mp4"), "t.mp4");
     assert.equal(cp.color.transfer, "pq");
     assert.equal(cp.color.primaries, "bt2020");
     assert.equal(videoStreamToConfig(cp).colorSpace.transfer, "pq");
   });
 
-  it("MKV HDR10 PQ (niveaux réels) → PQ/BT.2020", async () => {
+  it("MKV HDR10 PQ (real levels) → PQ/BT.2020", async () => {
     const { cp } = await openVideo(FIX("mkv-hevc-hdr10-pq.mkv"), "t.mkv");
     assert.equal(cp.color.transfer, "pq");
     assert.equal(hdrMode(cp.color), "pq");
     assert.equal(videoStreamToConfig(cp).colorSpace.transfer, "pq");
   });
 
-  it("SDR (AVC/VP9/TS) → pas de colorSpace HDR, config inchangée", async () => {
+  it("SDR (AVC/VP9/TS) → no HDR colorSpace, config unchanged", async () => {
     for (const [f, name] of [["mkv-avc-flac.mkv", "t.mkv"], ["mkv-vp9-opus.mkv", "t.mkv"],
       ["ts-h264-aac.ts", "t.ts"]]) {
       const { cp } = await openVideo(FIX(f), name);
-      assert.ok(!isHdr(cp.color), `${f} ne doit pas être HDR`);
+      assert.ok(!isHdr(cp.color), `${f} must not be HDR`);
       const cfg = videoStreamToConfig(cp);
-      assert.equal(cfg.colorSpace, undefined, `${f} : pas de colorSpace`);
+      assert.equal(cfg.colorSpace, undefined, `${f} : no colorSpace`);
     }
   });
 });

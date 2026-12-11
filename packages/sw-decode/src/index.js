@@ -1,19 +1,19 @@
-// packages/sw-decode/src/index.js — décodage logiciel WASM de secours (Phase 4).
-// HEVC/H.265 via libde265 (vendor/libde265, LGPL-3.0, MIT pour le build WASM).
+// packages/sw-decode/src/index.js — WASM software fallback decoding (Phase 4).
+// HEVC/H.265 via libde265 (vendor/libde265, LGPL-3.0, MIT for the WASM build).
 //
-// Contexte : quand le navigateur ne supporte PAS le codec en WebCodecs
-// (ex. HEVC hors Chrome/Edge matériel, ou `?sw=` forcé), worker.js bascule sur
-// le chemin "libav" (setupFallbackVideoDecoder). Cette façade fournit le même
-// contrat que les stubs Phase 4 qu'elle remplace :
+// Context: when the browser does NOT support the codec in WebCodecs
+// (e.g. HEVC outside hardware Chrome/Edge, or forced `?sw=`), worker.js switches to
+// the "libav" path (setupFallbackVideoDecoder). This facade provides the same
+// contract as the Phase 4 stubs it replaces:
 //   - ff_init_decoder(codec_id, codecpar)  -> [_, ctx, pkt, frame]
-//   - ff_decode_multi(ctx, pkt, frame, packets) -> frames[] au format libav
-//     (format 0 = I420) que libavI420FrameToVideoFrame sait convertir.
+//   - ff_decode_multi(ctx, pkt, frame, packets) -> frames[] in libav format
+//     (format 0 = I420) that libavI420FrameToVideoFrame can convert.
 //   - avcodec_flush_buffers(ctx)           -> reset() (seek)
 //   - ff_free_decoder(ctx)                 -> destroy()
 //
-// Frames produites : { format:0, width, height, data (I420 dense),
+// Produced frames: { format:0, width, height, data (dense I420),
 //   layout:[{offset,stride}], pts (µs, Number), time_base_num:1,
-//   time_base_den:1000000 } — cohérent avec frameTimestampUs() du worker.
+//   time_base_den:1000000 } — consistent with the worker's frameTimestampUs().
 
 import initialize from "../vendor/libde265/libde265.mjs";
 import { splitAnnexB, avccToAnnexB } from "../../mkv-demux/src/annexb.js";
@@ -36,7 +36,7 @@ let modulePromise = null;
 
 async function loadWasmBytes() {
   if (WASM_URL.protocol === "file:") {
-    // Repli Node (tests unitaires sous node --test) : lecture directe.
+    // Node fallback (unit tests under node --test): direct read.
     const { readFile } = await import("node:fs/promises");
     return (await readFile(WASM_URL)).buffer;
   }
@@ -68,18 +68,18 @@ function isStartCode(b, p) {
   );
 }
 
-/** Découpe un paquet vidéo MKV en NALs bruts.
- *  Les tracks HEVC (V_MPEGH) sont stockés LENGTH-PREFIXED (4 octets), comme
- *  MP4 — sauf flux déjà en Annex B (start codes). On normalise vers Annex B
- *  puis on découpe. */
+/** Split an MKV video packet into raw NALs.
+ *  HEVC tracks (V_MPEGH) are stored LENGTH-PREFIXED (4 bytes), like
+ *  MP4 — unless the stream is already Annex B (start codes). We normalize to Annex B
+ *  then split. */
 export function packetNals(data) {
   if (!data || !data.length) return [];
   if (isStartCode(data, 0)) return splitAnnexB(data);
   return splitAnnexB(avccToAnnexB(data, 4));
 }
 
-/** Extrait VPS/SPS/PPS (NALs bruts) d'un HEVCDecoderConfigurationRecord
- *  (hvcC). Accepte le préfixe 'hvcC' ou le record nu (norme Matroska). */
+/** Extract VPS/SPS/PPS (raw NALs) from an HEVCDecoderConfigurationRecord
+ *  (hvcC). Accepts the 'hvcC' prefix or the bare record (Matroska spec). */
 export function extractHvcCParameterSets(codecPrivate) {
   const ps = { vps: [], sps: [], pps: [] };
   if (!codecPrivate || codecPrivate.length < 24) return ps;
@@ -90,7 +90,7 @@ export function extractHvcCParameterSets(codecPrivate) {
   if (numArrays === 0) return ps;
   let o = 23;
   for (let a = 0; a < numArrays && o + 3 <= r.length; a++) {
-    o += 1; // arrayCompleteness + réservé
+    o += 1; // arrayCompleteness + reserved
     if (o + 2 > r.length) break;
     const numNalus = (r[o] << 8) | r[o + 1];
     o += 2;
@@ -131,7 +131,7 @@ function copyPlane16To8(dst, dstOff, dstStride, src, srcOff, srcStride, width, r
   }
 }
 
-/** Image libde265 → frame libav I420 (format 0), 8 bits (10→8 via >>2). */
+/** libde265 image → libav I420 frame (format 0), 8-bit (10→8 via >>2). */
 function imageToI420Frame(img, ptsUs) {
   const w = img.getWidth(0);
   const h = img.getHeight(0);
@@ -169,17 +169,17 @@ function imageToI420Frame(img, ptsUs) {
   };
 }
 
-/** Session de décodage HEVC (une par flux vidéo). */
+/** HEVC decoding session (one per video stream). */
 export class HEVCSession {
   constructor(Module, codecpar) {
     this.m = Module;
     this.dec = new Module.Decoder();
     this._warned = new Set();
-    this._pending = []; // frames sorties par libde265, retenues jusqu'à finalisation
-    // VPS/SPS/PPS hors-bande (CodecPrivate MKV = hvcC) : certains muxers
-    // (ffmpeg) regroupent les paramètres dans le premier bloc en UN seul
-    // "NAL" faux que libde265 ne sait pas découper. On les fournit donc
-    // explicitement avant tout paquet.
+    this._pending = []; // frames output by libde265, held until finalization
+    // Out-of-band VPS/SPS/PPS (MKV CodecPrivate = hvcC): some muxers
+    // (ffmpeg) group the parameters in the first block as ONE fake
+    // "NAL" that libde265 cannot split. We therefore provide them
+    // explicitly before any packet.
     const ps = extractHvcCParameterSets(codecpar?.extradata ?? codecpar?.codecPrivate);
     this._paramNals = [...ps.vps, ...ps.sps, ...ps.pps];
     for (const nal of this._paramNals) this.dec.pushNal(nal, 0n);
@@ -188,11 +188,11 @@ export class HEVCSession {
     }
   }
 
-  /** Décode UN access unit (paquet démuxé, length-prefixed ou Annex B).
-   *  libde265 sort les B-frames en ordre de décodage → on retient ses sorties
-   *  puis on finalise (émet) toute frame dont le pts est < pts de l'AU courant
-   *  : elle ne peut plus être devancée par une frame future. Le flux rendu est
-   *  donc trié par pts (ordre de présentation), cohérent avec WebCodecs. */
+  /** Decode ONE access unit (demuxed packet, length-prefixed or Annex B).
+   *  libde265 outputs B-frames in decode order → we hold its outputs
+   *  then finalize (emit) any frame whose pts is < the current AU's pts
+   *  : it can no longer be preceded by a future frame. The rendered stream is
+   *  therefore sorted by pts (presentation order), consistent with WebCodecs. */
   decode(data, ptsUs) {
     const nals = packetNals(data);
     const pts = Math.max(0, Math.round(ptsUs | 0));
@@ -222,7 +222,7 @@ export class HEVCSession {
       const fpts = img.pts == null ? 0 : Number(img.pts);
       const f = imageToI420Frame(img, fpts);
       img.delete();
-      // insertion triée par pts (stable : même pts → append)
+      // sorted insertion by pts (stable: same pts → append)
       let k = this._pending.length;
       while (k > 0 && this._pending[k - 1].p > fpts) k--;
       this._pending.splice(k, 0, { p: fpts, f });
@@ -242,10 +242,10 @@ export class HEVCSession {
     } catch (e) {
       console.warn("[sw-dec] libde265 reset:", e);
     }
-    // reset() vide les SPS/PPS internes ; or ffmpeg regroupe les paramètres
-    // du premier bloc dans un faux "NAL" VPS que libde265 ne sait pas découper.
-    // On re-fournit donc le hvcC hors-bande (idempotent, indispensable après
-    // seek : sans ça le flux ne redémarre jamais).
+    // reset() clears the internal SPS/PPS; but ffmpeg groups the parameters
+    // of the first block into a fake VPS "NAL" that libde265 cannot split.
+    // We therefore re-provide the out-of-band hvcC (idempotent, essential after
+    // seek: without it the stream never restarts).
     if (this._paramNals.length) {
       for (const nal of this._paramNals) this.dec.pushNal(nal, 0n);
     }
@@ -267,8 +267,8 @@ export class HEVCSession {
   }
 }
 
-/** Crée une session HEVC. codecpar fournit le hvcC (VPS/SPS/PPS hors-bande).
- *  Sinon libde265 décode les paramètres in-band. */
+/** Create an HEVC session. codecpar provides the hvcC (out-of-band VPS/SPS/PPS).
+ *  Otherwise libde265 decodes the parameters in-band. */
 export async function createHEVCSession(codecpar) {
   const Module = await loadModule();
   return new HEVCSession(Module, codecpar);

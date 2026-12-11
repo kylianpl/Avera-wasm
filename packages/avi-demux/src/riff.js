@@ -1,6 +1,6 @@
 // packages/avi-demux/src/riff.js — primitives RIFF/AVI little-endian.
-// Les tailles sont des u32 ; un chunk = id(4) + size(4) + données + pad si impair.
-// Une LIST = id 'LIST' + size(4) + type(4) + contenu (hdr 12o).
+// Sizes are u32; a chunk = id(4) + size(4) + data + pad if odd.
+// A LIST = id 'LIST' + size(4) + type(4) + content (hdr 12 bytes).
 
 export class LR {
   constructor(buf, pos = 0) { this.b = buf; this.p = pos; }
@@ -29,24 +29,24 @@ export class LR {
     return s;
   }
   skip(n) { const v = Number(n); this.#need(v); this.p += v; }
-  #need(n) { if (this.p + n > this.b.length) throw new RangeError(`RIFF tronqué (veut ${n}, reste ${this.b.length - this.p})`); }
+  #need(n) { if (this.p + n > this.b.length) throw new RangeError(`truncated RIFF (wants ${n}, left ${this.b.length - this.p})`); }
 }
 
-/** En-tête de chunk à `pos` : { id, size, hdr } (hdr=12 si LIST, 8 sinon). */
+/** Chunk header at `pos`: { id, size, hdr } (hdr=12 for LIST, 8 otherwise). */
 export function chunkHeader(buf, pos) {
-  if (pos + 8 > buf.length) throw new RangeError("en-tête RIFF tronqué");
+  if (pos + 8 > buf.length) throw new RangeError("truncated RIFF header");
   const id = String.fromCharCode(buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]);
   const size = (buf[pos + 4] | (buf[pos + 5] << 8) | (buf[pos + 6] << 16)) + buf[pos + 7] * 0x1000000;
   if (id === "LIST") {
-    if (pos + 12 > buf.length) throw new RangeError("en-tête LIST tronqué");
+    if (pos + 12 > buf.length) throw new RangeError("truncated LIST header");
     const type = String.fromCharCode(buf[pos + 8], buf[pos + 9], buf[pos + 10], buf[pos + 11]);
     return { id, size, hdr: 12, isList: true, listType: type };
   }
   return { id, size, hdr: 8, isList: false, listType: null };
 }
 
-/** Fin d'un chunk : off + 8 + size + pad. (Pour LIST, size inclut déjà les
- *  4 octets de type : h.hdr ne sert qu'à trouver le payload, pas la fin.) */
+/** End of a chunk: off + 8 + size + pad. (For LIST, size already includes
+ *  the 4 type bytes: h.hdr only locates the payload, not the end.) */
 export const chunkEnd = (off, h) => {
   const sz = BigInt(h.size);
   return BigInt(off) + 8n + sz + (sz & 1n);

@@ -12,13 +12,13 @@ import {
   ff_free_decoder as ff_free_decoder_raw,
   avcodec_flush_buffers as avcodec_flush_buffers_raw,
 } from "../packages/demux-compat/src/compat.js";
-// Note Phase 3/Slice 1 : le rendu vit dans render-worker.js (VideoFrames
-// transférables). Ici : décisions de présentation + envoi (jamais de pixels).
-// Note Phase 3/Slice 2 : le démux vit dans demux-worker.js. `this.libav` est
-// une FAÇADE (mêmes noms/mêmes signatures) : I/O + lecture via RPC, pur en
-// direct. Les call sites ne changent pas.
+// Note Phase 3/Slice 1: rendering lives in render-worker.js (transferable
+// VideoFrames). Here: presentation decisions + dispatch (never pixels).
+// Note Phase 3/Slice 2: demux lives in demux-worker.js. `this.libav` is
+// a FACADE (same names/same signatures): I/O + reads over RPC, pure parts
+// direct. Call sites do not change.
 
-/** Durée lisible pour les logs ([media]). */
+/** Human-readable duration for logs ([media]). */
 function formatSec(seconds) {
   if (!(seconds > 0)) return "?";
   const t = Math.round(seconds);
@@ -30,11 +30,11 @@ function formatSec(seconds) {
 
 class MediaWorker {
   constructor() {
-    this.canvas = null; // non utilisé (le canvas vit dans render-worker)
-    this.renderPort = null; // MessagePort vers render-worker (frames + clear)
-    this._lastSentPts = null; // pts de la tête déjà postée (pas de re-post)
-    this._renderDrawn = 0; // acks render (stats beta)
-    this.renderer = null; // non utilisé (rendu dans render-worker)
+    this.canvas = null; // unused (the canvas lives in render-worker)
+    this.renderPort = null; // MessagePort to render-worker (frames + clear)
+    this._lastSentPts = null; // pts of the head already posted (no re-post)
+    this._renderDrawn = 0; // render acks (beta stats)
+    this.renderer = null; // unused (rendering happens in render-worker)
     this.isPlaying = false;
     this.isSeeking = false;
     this.fileEnded = false;
@@ -75,14 +75,14 @@ class MediaWorker {
     this.VideoDecoderPacket = null;
     this.VideoDecoderFrame = null;
 
-    // 6 s de capacité / cible 4 s : les frames 4K saturent le worker par
-    // rafales (GC, décodage) ; un creux de ~2 s ne doit pas trouer l'audio.
+    // 6 s capacity / 4 s target: 4K frames saturate the worker in
+    // bursts (GC, decoding); a ~2 s gap must not punch a hole in the audio.
     this.DATA_BUFFER_DURATION = 6.0;
     this.DATA_BUFFER_DECODE_TARGET_DURATION = 4.0;
-    this.DECODER_QUEUE_SIZE_MAX = 24; // file decodeur profonde (~1s) : les
-    // décodeurs qui émettent par rafales se coincent nourris au compte-gouttes
-    // (observé : 3/s plafonné à 5, 145/s en flood). La présentation (dû/périmé)
-    // trie les sorties ; pas de gate fraîcheur artificielle ici.
+    this.DECODER_QUEUE_SIZE_MAX = 24; // deep decoder queue (~1s): decoders
+    // that emit in bursts get stuck when fed bit by bit
+    // (observed: 3/s capped at 5, 145/s in flood). Presentation (due/stale)
+    // sorts outputs; no artificial freshness gate here.
     this.FRAME_BUFFER_TARGET_SIZE = 5;
     // Read-ahead target. 60 packets (~2 s of video) was too small for a
     // remote read that stalls for seconds (Bad Apple: readRpc 3.3 s, queues
@@ -106,7 +106,7 @@ class MediaWorker {
     this.renderRafId = null;
     this.pipelinePumpScheduled = false;
     this.generation = 0;
-    this.sourceName = null; // legacy (I/O côté demux-worker) : gardé, inutilisé
+    this.sourceName = null; // legacy (I/O on the demux-worker side): kept, unused
     this.seekSerial = 0;
     this.audioPrerollTargetSeconds = null;
     this._waitingKeyframe = false;
@@ -116,10 +116,10 @@ class MediaWorker {
     this._stallRecovering = false;
     // User A/V calibration (ms): negative shows video earlier, positive later.
     this.avOffsetMs = 0;
-    // FIFO de secours pour les échantillons décodés qui ne rentrent pas dans
-    // le ring (rafales WebCodecs / décodeur en avance). On les rejoue dès que
-    // le consommateur libère de la place : aucune donnée audio n'est perdue,
-    // donc pas de saut d'horloge à chaque « Buffer full ».
+    // Fallback FIFO for decoded samples that do not fit in
+    // the ring (WebCodecs bursts / decoder ahead). They are replayed as soon as
+    // the consumer frees space: no audio data is lost,
+    // so no clock jump on every "Buffer full".
     this._audioOverflow = [];
     this._audioOverflowSamples = 0;
     this._audioOverflowTimer = null;
@@ -145,10 +145,10 @@ class MediaWorker {
     this.initLibAV();
   }
 
-  // Client RPC vers demux-worker (Slice 2) : corrélation par id + timeout.
+  // RPC client to demux-worker (Slice 2): id correlation + timeout.
   demuxCall(op, payload = {}, transfer = []) {
     const port = this.demuxPort;
-    if (!port) return Promise.reject(new Error("demux non connecté"));
+    if (!port) return Promise.reject(new Error("demux not connected"));
     if (!this._demuxSeq) {
       this._demuxSeq = 0;
       this._demuxPending = new Map();
@@ -180,14 +180,14 @@ class MediaWorker {
     });
   }
 
-  // Façade this.libav : mêmes noms que libav.js. I/O + lecture via RPC vers
-  // demux-worker ; pur (codecpar/noms/consts/erreurs) en direct.
+  // this.libav facade: same names as libav.js. I/O + reads over RPC to
+  // demux-worker; pure parts (codecpar/names/consts/errors) direct.
   buildDemuxFacade() {
     const self = this;
     const openCache = { durationTicks: -1, chapters: [] };
     self._openCache = openCache;
     return {
-      onblockread: null, // sans objet (I/O côté demux-worker)
+      onblockread: null, // not applicable (I/O on the demux-worker side)
       AV_TIME_BASE: 1000000,
       AVSEEK_FLAG_BACKWARD: 1,
       AVERROR_EOF: -541478725,
@@ -215,8 +215,8 @@ class MediaWorker {
         return [self.formatContext, r.streams];
       },
       async ff_read_frame_multi() {
-        // Remplacé par readDemuxPackets (quotas + génération) — appel direct interdit.
-        throw new Error("ff_read_frame_multi: passer par readDemuxPackets");
+        // Replaced by readDemuxPackets (quotas + generation) — direct call forbidden.
+        throw new Error("ff_read_frame_multi: use readDemuxPackets");
       },
       async av_seek_frame(fc, stream, ts) {
         self.demuxGen = (self.demuxGen ?? 0) + 1;
@@ -228,8 +228,8 @@ class MediaWorker {
         const r = await self.demuxCall("seek", { streamIdx: stream, ns: String(ts), gen: self.demuxGen });
         return r.res ?? 0;
       },
-      /** Seek MP4 sans attendre la réponse (le démux est synchrone ; l'ordre
-       * FIFO du port garantit que les read suivants voient le curseur). */
+      /** Seek MP4 without waiting for the reply (demux is synchronous; FIFO
+       * port ordering guarantees the following reads see the cursor). */
       avformat_seek_file_nowait(fc, stream, ts) {
         self.demuxGen = (self.demuxGen ?? 0) + 1;
         try {
@@ -257,7 +257,7 @@ class MediaWorker {
 
   async initLibAV() {
     if (!this.libav) {
-      // Plus de libav ici : façade RPC (le démux tourne dans demux-worker).
+      // No more libav here: RPC facade (demux runs in demux-worker).
       this.libav = this.buildDemuxFacade();
       console.log(`[worker] demux backend: demux-worker (RPC)`);
     }
@@ -297,7 +297,7 @@ class MediaWorker {
         this._lastSentPts = null; // allow re-posting under the new timing
         break;
       case "stats": {
-        // Debug beta : compteurs instantanés (inaudible en prod).
+        // Beta debug: instant counters (inaudible in prod).
         let demux = null;
         try { demux = await this.demuxCall("stats"); } catch {}
         self.postMessage({          type: "statsReport",
@@ -368,19 +368,19 @@ class MediaWorker {
         }
       };
     }
-    // (canvas ignoré : appartient à render-worker ; les renderers
-    // redimensionnent seuls par frame.)
+    // (canvas ignored: belongs to render-worker; renderers
+    // size themselves per frame.)
     await this.playerInit(data.video, data?.file ?? null);
   }
 
-  // (createRenderer supprimé Slice 1 : voir render-worker.js pickRenderer.)
+  // (createRenderer removed in Slice 1: see render-worker.js pickRenderer.)
 
   async reInit(data) {
     this.generation++;
     this.seekSerial++;
     if (data && data.wasm !== undefined && !!data.wasm !== !!this._wantWasm) {
       this._wantWasm = !!data.wasm;
-      this.libav = null; // force la réinit (change de backend parse)
+      this.libav = null; // force re-init (parse backend change)
     }
     if (data && data.forceSW !== undefined) this._forceSW = !!data.forceSW;
     if (data && data.forceFallback !== undefined) this._forceFallback = !!data.forceFallback;
@@ -417,7 +417,7 @@ class MediaWorker {
     this.audioPrerollTargetSeconds = null;
     this.pausedVideoTime = 0;
     this.videoTimeStart = performance.now();
-    this.postRenderClear(); // render-worker oublie son image (le clear main passe par self, ignoré)
+    this.postRenderClear(); // render-worker forgets its image (main clear goes through self, ignored)
 
     await this.playerInit(data.video, data?.file ?? null);
     if (this.formatContext) {
@@ -455,7 +455,7 @@ class MediaWorker {
           );
           if (this.videoStreamIndex == -1) {
             this.videoStreamIndex = streamInfo.index;
-            // (Dimensionnement canvas : render-worker, par frame.)
+            // (Canvas sizing: render-worker, per frame.)
           }
           this.availableStreams.video.push({
             index: streamInfo.index,
@@ -566,11 +566,11 @@ class MediaWorker {
         audioDisabled: !!this.audioDisabled,
         chapters: chapterList,
       });
-      // Diagnostic : source + débit (lisible sans inspecter les workers).
+      // Diagnostic: source + bitrate (readable without inspecting the workers).
       try {
         const sizeTxt = mediaInfo.sizeBytes
-          ? `${(mediaInfo.sizeBytes / 1048576).toFixed(1)} Mio`
-          : "taille ?";
+          ? `${(mediaInfo.sizeBytes / 1048576).toFixed(1)} MiB`
+          : "size ?";
         const mbps = mediaInfo.sizeBytes && duration > 0
           ? ` · ${((mediaInfo.sizeBytes * 8) / duration / 1e6).toFixed(1)} Mb/s`
           : "";
@@ -615,7 +615,7 @@ class MediaWorker {
       if (this.videoStreamIndex != -1) {
         await this.setupVideoDecoder();
       }
-      // (Pas de canvas ici : render-worker dimensionne seul par frame.)
+      // (No canvas here: render-worker sizes itself per frame.)
     } catch (error) {
       console.error("Error initializing media:", error);
       self.postMessage({ type: "error", message: error.message });
@@ -624,25 +624,25 @@ class MediaWorker {
 
   async openSeekableSource(videoURL, generation, sourceFile = null) {
     await this.cleanupSource();
-    // L'I/O vit dans demux-worker : ici on ne retient que l'URL (résolue)
-    // et, pour un fichier local, le Blob/File à découper directement.
+    // I/O lives in demux-worker: here we only retain the (resolved) URL
+    // and, for a local file, the Blob/File to slice directly.
     this._openUrl = new URL(videoURL, self.location.href).href;
     this._sourceFile = sourceFile ?? null;
     this.sourceName = `source-${generation}`;
   }
 
   async cleanupSource() {
-    // Fermeture côté demux-worker (best-effort) + reset du token local.
+    // Close on the demux-worker side (best-effort) + reset the local token.
     try {
       this.demuxGen = (this.demuxGen ?? 0) + 1;
       await this.demuxCall("close", { gen: this.demuxGen });
     } catch {
-      // Déjà parti après un init/reinit raté.
+      // Already gone after a failed init/reinit.
     }
     this.formatContext = null;
     this.sourceName = null;
     this._sourceFile = null;
-    // Scan sous-titres en cours : plus rien à faire sur l'ancienne source.
+    // Subtitle scan in progress: nothing more to do on the old source.
     try { this._subScan?.terminate(); } catch {}
     this._subScan = null;
     this._subScanToken = (this._subScanToken ?? 0) + 1;
@@ -817,8 +817,8 @@ class MediaWorker {
     const targetUs = targetSeconds * 1000000;
     const start = performance.now();
     let previousFrame = null;
-    // Sans _priming, feedVideoDecoder jette tout pendant isSeeking : la boucle
-    // tournait 2 s à vide (freeze + spam) sans choisir la frame.
+    // Without _priming, feedVideoDecoder drops everything during isSeeking: the loop
+    // ran idle for 2 s (freeze + spam) without choosing a frame.
     const wasPriming = this._priming;
     this._priming = true;
     try {
@@ -861,8 +861,8 @@ class MediaWorker {
 
   async primeAudioBuffer(serial, targetSeconds = 0.45) {
     if (this.audioStreamIndex === -1 || !this.ringbuffer) return;
-    // C'est le SEUL moment où on nourrit les décodeurs pendant un seek :
-    // le levier _priming le permet (sinon feed* jette tout en isSeeking).
+    // This is the ONLY moment we feed the decoders during a seek:
+    // the _priming lever allows it (otherwise feed* drops everything in isSeeking).
     const wasPriming = this._priming;
     this._priming = true;
     try {
@@ -1041,9 +1041,9 @@ class MediaWorker {
     this.isSeeking = true;
     this.cancelRenderLoop();
 
-    // Reset (pas flush) l'autre décodeur : un flush pend pour toujours sur un
-    // décodeur coincé, et la position saute de toute façon (seek derrière) donc
-    // les frames en vol sont périmées. Miroir de resetDecodersForSeek.
+    // Reset (not flush) the other decoder: a flush hangs forever on a
+    // stuck decoder, and the position jumps anyway (seek backward) so
+    // in-flight frames are stale. Mirror of resetDecodersForSeek.
     if (streamType === "audio" && this.WCVideoDecoder) {
       try {
         if (this.WCVideoDecoder.state == "configured") {
@@ -1067,13 +1067,13 @@ class MediaWorker {
     }
 
     const currentTime = this.currentVideoTime() / 1000;
-    // Fige l'horloge pendant l'opération (décodeur SW AC-3 lent) : sinon le
-    // temps mural avance et l'ancrage fait un retour en arrière audible.
+    // Freeze the clock during the operation (slow SW AC-3 decoder): otherwise
+    // wall time advances and the re-anchor produces an audible jump backward.
     this.pausedVideoTime = currentTime * 1000;
     this.videoTimeStart = performance.now();
-    this._playStartedAt = performance.now(); // pas d'alerte drift pendant le switch
-    // Gèle l'horloge : sans ça, le temps mural continue pendant le buffering
-    // et la vidéo se retrouve des secondes en avance sur le son.
+    this._playStartedAt = performance.now(); // no drift alert during the switch
+    // Freeze the clock: otherwise wall time keeps running during buffering
+    // and the video ends up seconds ahead of the audio.
     this._clockFrozen = true;
     if (this.feedAudioDecoderTimeout) {
       clearTimeout(this.feedAudioDecoderTimeout);
@@ -1088,7 +1088,7 @@ class MediaWorker {
       this.videoStreamIndex = streamIndex;
       await this.cleanupVideo();
       await this.setupVideoDecoder();
-      // (Dimensionnement canvas : render-worker, par frame.)
+      // (Canvas sizing: render-worker, per frame.)
     } else {
       console.warn(`Unknown stream type: ${streamType}`);
       this.isSeeking = false;
@@ -1150,16 +1150,16 @@ class MediaWorker {
       this.audioStreamIndex != -1
         ? this.audioPacketQueue
         : this.videoPacketQueue;
-    // Une seule attente courte : si le RPC de lecture traîne (démux saturé par
-    // le 4K), on ne bloque pas l'interface 5 s de plus — on reprend, et le
-    // pompage remplira l'audio dès que les paquets arrivent.
+    // A single short wait: if the read RPC is slow (demux saturated by
+    // 4K), we do not block the UI for 5 more seconds — we resume, and
+    // pumping will fill the audio as soon as packets arrive.
     const hasPackets = await this.refillUntilPacketsAvailable(
       queue, serial, 1500, streamType === "audio" ? { audioFirst: true } : null,
     );
     if (serial !== this.seekSerial) return;
     if (!hasPackets || queue.length == 0) {
-      // Ne JAMAIS laisser le render loop arrêté (sinon image figée jusqu'à
-      // une pause). On reprend, même sans amorçage audio.
+      // NEVER leave the render loop stopped (otherwise the image freezes until
+      // a pause). We resume, even without audio priming.
       console.warn("No packets available after stream change — resuming without priming");
       this.isSeeking = false;
       this.audioPrerollTargetSeconds = null;
@@ -1178,10 +1178,10 @@ class MediaWorker {
       return;
     }
 
-    // Reprise : pour un changement AUDIO seul, PAS de préroll vidéo (décoder
-    // le GOP 4K jusqu'à la position prenait des secondes). On ancre sur
-    // currentTime ; la vidéo se recale via la présentation. Pour un changement
-    // vidéo, préroll comme un seek (choisit displayTime).
+    // Resume: for an AUDIO-only change, NO video preroll (decoding
+    // the 4K GOP up to the position took seconds). We anchor on
+    // currentTime; video realigns through presentation. For a video
+    // change, preroll like a seek (chooses displayTime).
     let displayTime = currentTime;
     if (streamType !== "audio") {
       displayTime = await this.prerollVideoTo(currentTime, serial);
@@ -1190,10 +1190,10 @@ class MediaWorker {
     this._clockFrozen = false;
     this.pausedVideoTime = displayTime * 1000;
     this.videoTimeStart = performance.now();
-    this._playStartedAt = performance.now(); // grâce drift après switch
-    // Après un switch, la vidéo re-décode depuis le keyframe (frames en
-    // retard). Les afficher « au plus vite » produisait un fast-forward ;
-    // on les saute sans les présenter jusqu'à la première frame à l'heure.
+    this._playStartedAt = performance.now(); // drift grace after switch
+    // After a switch, video re-decodes from the keyframe (frames
+    // late). Displaying them "as fast as possible" produced a fast-forward;
+    // they are skipped without presentation until the first on-time frame.
     this._skipVideoBeforeUs = displayTime * 1e6 - 50000;
     if (this.isPlaying) {
       this.videoTimeStart = performance.now();
@@ -1202,8 +1202,8 @@ class MediaWorker {
     await this.primeAudioBuffer(serial);
     if (serial !== this.seekSerial) return;
 
-    // Ne pas démarrer le son avant que la vidéo ait une frame à l'heure :
-    // sinon on entend l'audio seul puis la vidéo rattrape en accéléré.
+    // Do not start audio before video has an on-time frame:
+    // otherwise you hear audio alone, then video catches up at high speed.
     if (this.videoStreamIndex !== -1 && this._skipVideoBeforeUs != null) {
       const skip = this._skipVideoBeforeUs;
       const deadline = performance.now() + 800;
@@ -1214,7 +1214,7 @@ class MediaWorker {
       this._priming = true;
       try {
         while (serial === this.seekSerial && performance.now() < deadline && !hasDue()) {
-          // Écarte le backlog d'avant-switch pour laisser entrer la suite.
+          // Discard the pre-switch backlog to let the rest in.
           while (this.videoFrameBuffer.length > 0) {
             let old = false;
             try { old = this.videoFrameBuffer[0].timestamp < skip; } catch {}
@@ -1231,12 +1231,12 @@ class MediaWorker {
     }
     if (serial !== this.seekSerial) return;
     this.isSeeking = false;
-    // Offset AVANT la reprise : l'AudioContext est encore suspendu, l'offset
-    // est donc calculé sur son currentTime figé (sinon course → dérive).
+    // Offset BEFORE resuming: the AudioContext is still suspended, so the offset
+    // is computed from its frozen currentTime (otherwise race → drift).
     self.postMessage({ type: "offsetMediaTime", mediaTime: displayTime });
     self.postMessage({ type: "buffering", buffering: false });
 
-    // Restart decoder feeds (cleanupAudio a arrêté le timer de refill)
+    // Restart decoder feeds (cleanupAudio stopped the refill timer)
     if (this.isPlaying) {
       this.startAudioRefillTimer();
       this.schedulePipelinePump();
@@ -1247,9 +1247,9 @@ class MediaWorker {
     );
   }
 
-  // Sélection sous-titres : scan complet sur session dédiée (curseurs A/V
-  // intacts), décodage en cues absolues (le seek n'a rien à refaire).
-  // Léger et sans seek : pas de buffering, pas de reset décodeurs.
+  // Subtitle selection: full scan on a dedicated session (A/V cursors
+  // untouched), decoding into absolute cues (seek has nothing to redo).
+  // Light and seek-free: no buffering, no decoder reset.
   subCueKey(c) {
     return `${c.startNs}:${c.endNs}:${c.text}`;
   }
@@ -1287,7 +1287,7 @@ class MediaWorker {
       clearTimeout(this._subProgressTimer);
       this._subProgressTimer = null;
     }
-    // Un scan précédent (ou un changement de piste) annule le précédent.
+    // A previous scan (or a track change) cancels the previous one.
     try { this._subScan?.terminate(); } catch {}
     this._subScan = null;
     if (streamIndex === -1 || streamIndex == null) {
@@ -1372,9 +1372,9 @@ class MediaWorker {
       `[sub] windowed scan ${(sizeBytes / 1048576) | 0} MiB around ${(startNs / 1e9).toFixed(0)}s`,
     );
 
-    // Scan dans un WORKER DÉDIÉ : le démux de lecture n'est jamais bloqué
-    // (le faire ici sérialisait le mutex RPC pendant des secondes → audio
-    // affamé, dérive, stall — vu sur un épisode de 24 min).
+    // Scan in a DEDICATED WORKER: the playback demux is never blocked
+    // (doing it here serialized the RPC mutex for seconds → audio
+    // starved, drift, stall — seen on a 24 min episode).
     try {
       const worker = new Worker(new URL("./sub-scan-worker.js", import.meta.url), { type: "module" });
       this._subScan = worker;
@@ -1579,8 +1579,8 @@ class MediaWorker {
     this.postRenderClear();
   }
 
-  /** État couleur/HDR du flux vidéo courant → render worker (tone mapping).
-   *  Lu depuis codecpar.color (conteneur + VUI, cf. demux-compat). */
+  /** Color/HDR state of the current video stream → render worker (tone mapping).
+   *  Read from codecpar.color (container + VUI, cf. demux-compat). */
   sendColorState() {
     const c = this.streams?.[this.videoStreamIndex]?.codecpar?.color ?? null;
     const state = {
@@ -1612,8 +1612,8 @@ class MediaWorker {
     let videoConfig = await LibAVJSWebCodecs.videoStreamToConfig(
       this.streams[this.videoStreamIndex].codecpar,
     );
-    // Contournement bug Firefox #2054811 (étirement VA-API sur H264 paddé,
-    // fix branche 157) : décodage software forcé (toggle/?sw=1/auto FF<157).
+    // Firefox bug #2054811 workaround (VA-API stretching on padded H264,
+    // fixed in branch 157): forced software decoding (toggle/?sw=1/auto FF<157).
     // https://bugzilla.mozilla.org/show_bug.cgi?id=2054811
     if (this._forceSW) {
       videoConfig = { ...videoConfig, hardwareAcceleration: "prefer-software" };
@@ -1817,7 +1817,7 @@ class MediaWorker {
     return this.imageDataToVideoFrame(imageData, this.frameTimestampUs(frame));
   }
 
-  /** colorSpace WebCodecs du flux vidéo courant (null si SDR/inconnu). */
+  /** WebCodecs colorSpace of the current video stream (null if SDR/unknown). */
   currentVideoColor() {
     const c = this.streams?.[this.videoStreamIndex]?.codecpar?.color ?? null;
     if (!c || hdrMode(c) === "sdr") return null;
@@ -1911,8 +1911,8 @@ class MediaWorker {
       ...(color ? { colorSpace: color } : {}),
     });
     if (color) {
-      // HDR : conserver la VideoFrame (createImageBitmap la convertirigerait
-      // en SDR 8 bits sans tone mapping) — le renderer WebGL mappe lui-même.
+      // HDR: keep the VideoFrame (createImageBitmap would convert it
+      // to SDR 8-bit without tone mapping) — the WebGL renderer maps it itself.
       return { source: vf, timestamp: ts, displayWidth: width, displayHeight: height, close() { try { vf.close(); } catch {} } };
     }
     const bitmap = await createImageBitmap(vf);
@@ -1989,10 +1989,10 @@ class MediaWorker {
   async startOutput() {
     if (this.isPlaying) return;
 
-    // Lancement « rapide » (juste chargé, ou re-init) : pré-remplir l'anneau
-    // audio AVANT de démarrer l'horloge, sinon le worklet lit un anneau vide
-    // → silence + partial read pendant ~0,5s → le compteur avance sur du vide
-    // et la vidéo part en avance (petit décalage permanent).
+    // "Fast" start (just loaded, or re-init): pre-fill the audio
+    // ring BEFORE starting the clock, otherwise the worklet reads an empty ring
+    // → silence + partial read for ~0.5s → the counter advances over silence
+    // and video starts ahead (small permanent offset).
     if (
       this.audioStreamIndex !== -1 &&
       this.ringbuffer &&
@@ -2000,7 +2000,7 @@ class MediaWorker {
     ) {
       const serial = this.seekSerial;
       await this.primeAudioBuffer(serial, 0.45);
-      if (serial !== this.seekSerial) return; // seek arrivé pendant le prime
+      if (serial !== this.seekSerial) return; // seek arrived during priming
     }
 
     this.isPlaying = true;
@@ -2017,10 +2017,10 @@ class MediaWorker {
     }
     this.videoTimeStart = performance.now();
     self.postMessage({ type: "videoStatus", isPlaying: this.isPlaying });
-    // Ré-ancre l'horloge audio sur le début réel (frames + anneau amorcé).
-    // Sans ça, si l'AudioContext a démarré au clic (geste utilisateur) pendant
-    // le prime (~0,5 s), son compteur avance sur du silence : la vidéo paraît
-    // 0,5 s en retard et toutes ses frames sont jetées comme « périmées ».
+    // Re-anchor the audio clock on the actual start (frames + primed ring).
+    // Without this, if the AudioContext started on click (user gesture) during
+    // priming (~0.5 s), its counter advances over silence: video appears
+    // 0.5 s behind and all its frames are dropped as "stale".
     try {
       self.postMessage({
         type: "offsetMediaTime",
@@ -2058,8 +2058,8 @@ class MediaWorker {
     }
   }
 
-  /** Refill audio indépendant du rythme des frames vidéo (4K60 : le pompage
-   * déclenché par chaque frame ne doit pas retarder l'anneau audio). */
+  /** Audio refill independent of the video frame rate (4K60: pumping
+   * triggered by each frame must not delay the audio ring). */
   startAudioRefillTimer() {
     if (this._audioTimer || this.audioStreamIndex === -1) return;
     this._audioTimer = setInterval(() => {
@@ -2078,7 +2078,7 @@ class MediaWorker {
         this._pumpStartedAt = performance.now();
         this.schedulePipelinePump();
       }
-      // Diagnostic : creux d'anneau = famine (audio décalé/perceptible).
+      // Diagnostic: ring dip = starvation (audio offset/audible).
       try {
         const ring = this.audioBufferSeconds();
         if (ring < (this._ringMin ?? Infinity)) this._ringMin = ring;
@@ -2108,13 +2108,13 @@ class MediaWorker {
 
   async pumpPipeline() {
     if (!this.formatContext || this.isSeeking) return;
-    // Fencing d'époque : si un seek a eu lieu pendant les awaits ci-dessous,
-    // on abandonne (sinon l'ancien et le nouveau flux se mélangent : paquets
-    // d'avant-seek nourris au décodeur reset → "needs a key chunk" + positions
-    // atterrissant n'importe où — vu en beta surtout sans pause).
+    // Epoch fencing: if a seek happened during the awaits below,
+    // we bail out (otherwise the old and new streams mix: pre-seek packets
+    // fed to a reset decoder → "needs a key chunk" + positions
+    // landing anywhere — seen in beta especially without pause).
     const ep = this.seekSerial;
-    // Audio et vidéo en parallèle : un refill audio lent (RPC démux) ne doit
-    // pas retarder le décodage vidéo → frames en retard → drops en rafale.
+    // Audio and video in parallel: a slow audio refill (demux RPC) must
+    // not delay video decoding → late frames → bursty drops.
     const jobs = [];
     if (this.audioStreamIndex !== -1) jobs.push(this.feedAudioDecoder());
     if (this.videoStreamIndex !== -1) jobs.push(this.feedVideoDecoder());
@@ -2126,8 +2126,8 @@ class MediaWorker {
     if (this.pipelinePumpScheduled || this.isSeeking) return;
     this.pipelinePumpScheduled = true;
     this._pumpStartedAt = performance.now();
-    // Macrotâche (pas microtâche) : une rafale de sorties décodeur ne doit
-    // pas affamer les timers (refill audio, RPC) — vu sur 4K60.
+    // Macrotask (not microtask): a burst of decoder outputs must
+    // not starve timers (audio refill, RPC) — seen on 4K60.
     setTimeout(async () => {
       this.pipelinePumpScheduled = false;
       await this.pumpPipeline();
@@ -2138,10 +2138,10 @@ class MediaWorker {
 
   updateMediaTime(pausedVideoTime, videoTimeStart) {
     if (this._clockFrozen) return;
-    // Message périmé : si le worker était saturé (grosse frame, GC), une
-    // rafale d'updates anciens ferait reculer l'horloge → frames jetées et
-    // dérive A/V transitoire. On garde le dernier état frais.
-    // Date.now() est partagé page/worker (contrairement à performance.now()).
+    // Stale message: if the worker was saturated (large frame, GC), a
+    // burst of old updates would move the clock backward → dropped frames and
+    // transient A/V drift. We keep the last fresh state.
+    // Date.now() is shared between page/worker (unlike performance.now()).
     const ageMs = Date.now() - videoTimeStart;
     if (this.isPlaying && ageMs > 750) {
       this._staleClockUpdates = (this._staleClockUpdates ?? 0) + 1;
@@ -2149,8 +2149,8 @@ class MediaWorker {
     }
     const audioTimeMs = pausedVideoTime * 1000;
     this.lastAVDifference = audioTimeMs - this.currentVideoTime();
-    // Pas d'alerte pendant la première seconde (l'horloge n'est pas encore
-    // recalée sur le prime audio → faux positif à -0,5 s).
+    // No alert during the first second (the clock is not yet
+    // re-anchored on audio priming → false positive at -0.5 s).
     const warming = performance.now() - (this._playStartedAt ?? 0) < 1500;
     if (!warming && Math.abs(this.lastAVDifference) > 100) {
       self.postMessage({
@@ -2159,8 +2159,8 @@ class MediaWorker {
       });
     }
     this.pausedVideoTime = audioTimeMs;
-    // Ancre « maintenant » locale, recalée de l'âge du message : insensible
-    // aux origines performance.now() distinctes page/worker.
+    // Local "now" anchor, re-based by the message age: insensitive
+    // to the distinct page/worker performance.now() origins.
     this.videoTimeStart = performance.now() - Math.max(0, ageMs);
   }
 
@@ -2216,11 +2216,11 @@ class MediaWorker {
   }
 
   needsMorePackets(type) {
-    // Seuils d'origine uniquement (60 paquets / 16Mo). Tenté à deux reprises
-    // de brider le démux (plafond au présent, puis oldest-gate) : à chaque fois
-    // pire — ce décodeur exige un flux soutenu et meurt affamé (fatal
-    // EncodingError après ~10s de disette, irréversible). Le démux ne suit QUE
-    // ces compteurs ; la présentation (dû/périmé sur horloge saine) trie.
+    // Original thresholds only (60 packets / 16MB). Tried twice
+    // to throttle the demux (cap at present, then oldest-gate): worse
+    // every time — this decoder needs a sustained stream and dies starved (fatal
+    // EncodingError after ~10s of starvation, irreversible). The demux follows ONLY
+    // these counters; presentation (due/stale on a healthy clock) sorts.
     if (type === "video") {
       return this.videoStreamIndex !== -1 &&
         this.videoPacketQueue.length < this.PACKET_QUEUE_MIN_SIZE &&
@@ -2249,11 +2249,11 @@ class MediaWorker {
   async refillFrameQueuesInternal(want = null) {
     // Video step 1/4: fill videoPacketQueue with demuxed packets
     // Audio step 1/4: fill audioPacketQueue with demuxed packets
-    // `want` : ne remplir QUE la file demandée. Sans ça, l'audio attendait
-    // que la file vidéo atteigne 60 paquets (4K : plusieurs RPC lents) →
-    // refill de 1-2 s → anneau vidé. Le RPC read renvoie les deux files,
-    // donc rien n'est perdu.
-    const ep = this.seekSerial; // fencing d'époque (cf. pumpPipeline)
+    // `want`: fill ONLY the requested queue. Without this, audio waited
+    // for the video queue to reach 60 packets (4K: several slow RPCs) →
+    // 1-2 s refill → ring drained. The read RPC returns both queues,
+    // so nothing is lost.
+    const ep = this.seekSerial; // epoch fencing (cf. pumpPipeline)
     const need = (t) => (want == null || want === t) && this.needsMorePackets(t);
     if (!need("video") && !need("audio")) {
       return;
@@ -2267,7 +2267,7 @@ class MediaWorker {
     }
     while (need("video") || need("audio")) {
       const gotPackets = await this.readDemuxPackets(512 * 1024);
-      if (ep !== this.seekSerial) return; // seek entre-temps : on abandonne
+      if (ep !== this.seekSerial) return; // seek in the meantime: abort
       if (this.fileEnded) return;
       if (!gotPackets) break;
     }
@@ -2278,9 +2278,9 @@ class MediaWorker {
       this.packet = await this.libav.av_packet_alloc();
     }
     if (!this.formatContext) return;
-    // Remplit par RPC : le demux retourne tout ce qu'il parse (borné ~2Mo/RPC),
-    // on enfile (les seuils needsMorePackets bornent le staging côté decode).
-    // Génération : ignore les réponses périmées (seek entre-temps).
+    // Fills over RPC: demux returns everything it parses (bounded ~2MB/RPC),
+    // we enqueue (needsMorePackets thresholds bound decode-side staging).
+    // Generation: ignore stale replies (seek in the meantime).
     const gen = this.demuxGen ?? 0;
     const ep = this.seekSerial;
     let r;
@@ -2301,9 +2301,9 @@ class MediaWorker {
       console.error("Error reading frame:", e?.message ?? e);
       return false;
     }
-    if (ep !== this.seekSerial || serial !== this.seekSerial) return false; // périmé : on jette, on continue
-    if (r.gen !== gen) return true; // périmé (seek entre-temps) : on ignore, on continue
-    if (r.pos != null) this._demuxPos = r.pos; // debug beta (traçage EOF fantôme)
+    if (ep !== this.seekSerial || serial !== this.seekSerial) return false; // stale: drop, continue
+    if (r.gen !== gen) return true; // stale (seek in the meantime): ignore, continue
+    if (r.pos != null) this._demuxPos = r.pos; // beta debug (ghost EOF tracing)
     if (r.subtitles?.length) {
       this._subPkts = (this._subPkts ?? 0) + r.subtitles.length;
       if (!this._subPktLogged) {
@@ -2380,8 +2380,8 @@ class MediaWorker {
 
   async feedVideoDecoderInternal() {
     try {
-      // (fencing d'époque : voir pumpPipeline — un seek entre deux awaits
-      // invalide tout ce qui suit)
+      // (epoch fencing: see pumpPipeline — a seek between two awaits
+      // invalidates everything after it)
       const ep = this.seekSerial;
       if (!this.formatContext) {
         console.warn("Format context not initialized");
@@ -2404,7 +2404,7 @@ class MediaWorker {
         (this.audioStreamIndex !== -1 && this.audioPacketQueue.length === 0)
       ) {
         await this.refillFrameQueues("video");
-        if (ep !== this.seekSerial) return; // seek entre-temps : paquets périmés
+        if (ep !== this.seekSerial) return; // seek in the meantime: stale packets
       }
       let packet = null;
       while (this.videoFrameBuffer.length < this.FRAME_BUFFER_TARGET_SIZE) {
@@ -2417,7 +2417,7 @@ class MediaWorker {
         }
         if (this.videoPacketQueue.length === 0) {
           await this.refillFrameQueues("video");
-          if (ep !== this.seekSerial) return; // seek entre-temps : paquets périmés
+          if (ep !== this.seekSerial) return; // seek in the meantime: stale packets
           if (this.videoPacketQueue.length === 0) {
             break;
           }
@@ -2506,7 +2506,7 @@ class MediaWorker {
     }
   }
 
-  /** Taille approximative d'une frame décodée (YUV420 8 bits). */
+  /** Approximate size of a decoded frame (YUV420 8-bit). */
   frameBytes() {
     const st = this.streams?.[this.videoStreamIndex];
     const w = Number(st?.codecpar?.width ?? 0);
@@ -2514,7 +2514,7 @@ class MediaWorker {
     return w > 0 && h > 0 ? w * h * 1.5 : 0;
   }
 
-  /** Plafond mémoire du tampon de frames (4K = 13,5 Mio → 11 frames). */
+  /** Memory cap of the frame buffer (4K = 13.5 MiB → 11 frames). */
   frameBufferMax() {
     const b = this.frameBytes();
     if (!b) return this.FRAME_BUFFER_TARGET_SIZE + 8;
@@ -2524,8 +2524,8 @@ class MediaWorker {
     );
   }
 
-  /** Profondeur du décodeur WebCodecs (4K → 4, 1080p → 12).
-   * Un décodeur profond laisse sortir ~1 s d'avance → tampon plein. */
+  /** WebCodecs decoder depth (4K → 4, 1080p → 12).
+   * A deep decoder lets ~1 s out ahead → buffer full. */
   decoderQueueMax() {
     const b = this.frameBytes();
     if (!b) return 12;
@@ -2543,14 +2543,14 @@ class MediaWorker {
       );
     this._vOut = (this._vOut ?? 0) + 1;
     this._lastVOutT = performance.now();
-    // Pas de drop sec à l'entrée : quand le décodeur 4K logiciel est plus
-    // lent que le temps réel, TOUTES les frames sont en retard et les jeter
-    // ici gelait l'image pour de bon. La présentation trie (périmées) et le
-    // plafond mémoire borne la consommation.
+    // No hard drop on input: when the software 4K decoder is slower
+    // than real time, ALL frames are late and dropping them
+    // here froze the picture for good. Presentation sorts (stale) and the
+    // memory cap bounds consumption.
     this.videoFrameBuffer.push(frame);
-    // Plafond mémoire dur. On jette par la FIN (frames futures) : jeter la
-    // tête supprimait des frames pas encore présentées (flashs courts perdus,
-    // vidéo en avance de ~1 s quand le décodeur sort par rafales).
+    // Hard memory cap. We drop from the END (future frames): dropping the
+    // head discarded frames not yet presented (short flashes lost,
+    // video ~1 s ahead when the decoder emits in bursts).
     const max = this.frameBufferMax();
     while (this.videoFrameBuffer.length > max) {
       const f = this.videoFrameBuffer.pop();
@@ -2562,10 +2562,10 @@ class MediaWorker {
 
   renderVideoLoop() {
     if (!this.isPlaying || this.isSeeking) return;
-    // Chien de garde : décodeur muet avec du travail en attente (file paquets
-    // non vide, rien ne sort depuis 10s alors que ça a déjà démarré) → reset
-    // + reconfigure + vide les files (périmées de toute façon). Sans ça, un
-    // décodeur coincé fige l'image pour toujours (vu en beta).
+    // Watchdog: silent decoder with pending work (queue not
+    // empty, nothing out for 10s even though it already started) → reset
+    // + reconfigure + empty queues (stale anyway). Without this, a
+    // stuck decoder freezes the picture forever (seen in beta).
     try {
       // First stall: 6 s (reset + next keyframe). Subsequent stalls: 4 s so
       // a wedged hardware decoder reaches the software fallback quickly.
@@ -2575,13 +2575,13 @@ class MediaWorker {
         (this.videoPacketQueue.length > 0 || (this.videoFrameBuffer?.length ?? 0) > 0);
       if (stalled) {
         console.warn("[decode] video stall 10s — recovering");
-        this._lastVOutT = performance.now(); // répit 10s avant prochain signalement
+        this._lastVOutT = performance.now(); // 10s reprieve before next report
         void this.recoverVideoStall();
       }
     } catch {}
     const now = performance.now();
-    // Alerte unique : si une grande part des frames n'atteint jamais l'écran
-    // (source trop lourde pour ce navigateur/matériel), le dire clairement.
+    // One-time alert: if a large share of frames never reaches the screen
+    // (source too heavy for this browser/hardware), say so clearly.
     if (!this._slowWarned && this.isPlaying && (this._vOut ?? 0) > 120 &&
         now - (this._slowCheckAt ?? 0) > 5000) {
       const dropped = (this._lateDropped ?? 0) + (this._staleDropped ?? 0);
@@ -2633,8 +2633,8 @@ class MediaWorker {
     if (this.videoFrameBuffer.length == 0) return;
     const currentTime = this.currentVideoTime() * 1000 -
       (this.avOffsetMs || 0) * 1000;
-    // Rattrapage post-switch : jeter les frames antérieures à l'instant de
-    // reprise SANS les afficher (évite le fast-forward), puis reprendre.
+    // Post-switch catch-up: drop frames older than the resume point
+    // WITHOUT displaying them (avoids fast-forward), then resume.
     if (this._skipVideoBeforeUs != null) {
       while (
         this.videoFrameBuffer.length > 0 &&
@@ -2651,10 +2651,10 @@ class MediaWorker {
       }
       if (this.videoFrameBuffer.length === 0) return;
     }
-    // Tolérance de péremption en MICROSECONDES (frame.timestamp est en µs,
-    // currentTime aussi : currentVideoTime() est en ms × 1000). L'ancienne
-    // valeur 16.67 valait 16,67 µs, pas 16,67 ms : quasi toutes les frames
-    // étaient « périmées » et jetées (flashs courts invisibles, ~50 % de drops).
+    // Staleness tolerance in MICROSECONDS (frame.timestamp is in µs,
+    // currentTime too: currentVideoTime() is in ms × 1000). The old
+    // value 16.67 meant 16.67 µs, not 16.67 ms: almost all frames
+    // were "stale" and dropped (short flashes invisible, ~50 % drops).
     const VSYNC_INTERVAL = 50 * 1000;
     while (
       this.videoFrameBuffer.length > 1 &&
@@ -2665,30 +2665,30 @@ class MediaWorker {
       this._staleDropped = (this._staleDropped ?? 0) + 1;
     }
 
-    // Envoi au render worker (transfert zéro-copie) UNIQUEMENT si la tête a
-    // changé : le render ré-affiche son image en boucle via sa propre rAF
-    // (nécessaire en WebGL sans preserveDrawingBuffer). Même pixels qu'avant.
-    // Note : après transfert le handle local est neutralisé — lecture de
-    // .timestamp protégée (illisible = déjà affichée = on ne re-poste pas).
+    // Send to the render worker (zero-copy transfer) ONLY if the head has
+    // changed: the renderer redisplays its image in a loop via its own rAF
+    // (required in WebGL without preserveDrawingBuffer). Same pixels as before.
+    // Note: after transfer the local handle is neutralized — reading
+    // .timestamp is guarded (unreadable = already displayed = we do not re-post).
     const head = this.videoFrameBuffer[0];
     if (!head || !this.renderPort) return;
     let pts = null;
     try { pts = head.timestamp; } catch { return; }
     if (pts === this._lastSentPts) return;
-    // Présentation à l'heure : ne PAS envoyer une frame en avance. Le décodeur
-    // sort jusqu'à ~1 s d'avance (queue + burst) ; la poster tout de suite
-    // faisait jouer la vidéo en avance sur le son (flashs visibles ~1 s trop
-    // tôt, dérive A/V non détectée par l'horloge interne).
+    // On-time presentation: do NOT send a frame early. The decoder
+    // emits up to ~1 s ahead (queue + burst); posting it immediately
+    // made video play ahead of audio (visible flashes ~1 s too
+    // early, A/V drift not caught by the internal clock).
     if (pts > currentTime + 2000) return; // µs (lead 2 ms)
-    // Backpressure : une frame 4K = 13,5 Mio. Sans plafond, si le renderer
-    // dessine moins vite qu'on ne poste, le MessagePort accumule tout
-    // (+750 Mio/s observés jusqu'au crash) : on garde ≤2 frames en vol.
+    // Backpressure: one 4K frame = 13.5 MiB. Without a cap, if the renderer
+    // draws slower than we post, the MessagePort accumulates everything
+    // (+750 MiB/s observed until crash): we keep ≤2 frames in flight.
     if ((this._framesInFlight ?? 0) > 2) return;
     this._lastSentPts = pts;
     try {
-      // Payload sans fonctions : les wrappers SW portent close() (non
-      // clonable via postMessage — DataCloneError avalé = image noire pour
-      // TOUT décodage logiciel). On n'envoie que ce que le renderer utilise.
+      // Payload without functions: SW wrappers carry close() (not
+      // cloneable via postMessage — swallowed DataCloneError = black image for
+      // ALL software decoding). We only send what the renderer uses.
       const source = head.source || head.bitmap || head;
       const payload = {
         type: "frame",
@@ -2706,20 +2706,20 @@ class MediaWorker {
       this.renderPort.postMessage(payload, xfer);
       this._posted = (this._posted ?? 0) + 1;
       this._framesInFlight = (this._framesInFlight ?? 0) + 1;
-      // La tête est partie (transférée) : on l'avance tout de suite pour que
-      // la suivante devienne tête et soit présentée à SON heure.
+      // The head is gone (transferred): advance it immediately so
+      // the next one becomes head and is presented at ITS time.
       this.videoFrameBuffer.shift();
     } catch {
       this._lastSentPts = null;
     }
   }
 
-  /** Signale au render worker d'oublier son image (seek/track-change). */
+  /** Tells the render worker to forget its image (seek/track-change). */
   postRenderClear() {
-    this._lastSentPts = null; // la prochaine tête (même pts) doit repartir
+    this._lastSentPts = null; // the next head (same pts) must be sent again
     this._skipVideoBeforeUs = null;
-    this._framesInFlight = 0; // les acks en retard ne doivent pas bloquer
-    this._playStartedAt = performance.now(); // grâce après seek (drift)
+    this._framesInFlight = 0; // late acks must not block
+    this._playStartedAt = performance.now(); // grace after seek (drift)
     try { this.renderPort?.postMessage({ type: "clear" }); } catch {}
   }
 
@@ -2741,7 +2741,7 @@ class MediaWorker {
   async feedAudioDecoderInternal() {
     // Audio step 2/3: send the demuxed audio packets to the audio decoder
     // Based on https://github.com/w3c/webcodecs/blob/724b7d620519450c0c9630ab4eb97fe555f9007b/samples/lib/audio_renderer.js#L83
-    const ep = this.seekSerial; // fencing d'époque (cf. pumpPipeline)
+    const ep = this.seekSerial; // epoch fencing (cf. pumpPipeline)
     if (this.audioStreamIndex === -1 || !this.ringbuffer) return;
     if (this.audioUseWebCodecs && !this.WCAudioDecoder) return;
     if (!this.audioUseWebCodecs && !this.AudioDecoderCodecContext) return;
@@ -2785,10 +2785,10 @@ class MediaWorker {
           const tR = performance.now();
           await this.refillFrameQueues("audio");
           this._aRefillMs = performance.now() - tR;
-          if (ep !== this.seekSerial) return; // seek entre-temps : paquets périmés
+          if (ep !== this.seekSerial) return; // seek in the meantime: stale packets
           if (this.audioPacketQueue.length === 0) {
-            // Fin de piste ou famine : ne pas inonder la console (le pompage
-            // rappelle cette fonction en boucle).
+            // End of track or starvation: do not flood the console (pumping
+            // calls this function in a loop).
             const now = performance.now();
             this._audioEmptyCount = (this._audioEmptyCount ?? 0) + 1;
             if (now - (this._audioEmptyWarnAt ?? 0) > 2000) {

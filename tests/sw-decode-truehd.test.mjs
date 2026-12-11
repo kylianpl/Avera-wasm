@@ -1,12 +1,12 @@
-// tests/sw-decode-truehd.test.mjs — décodeur logiciel TrueHD/MLP (Phase 4).
-// Bridge FFmpeg decode-only (vendor/truehd) : units TrueHD décodées en FLT
-// entrelacé. Fixture stream-copée (3s, 6ch 48kHz, 40 éch./unit) de
+// tests/sw-decode-truehd.test.mjs — software TrueHD/MLP decoder (Phase 4).
+// FFmpeg decode-only bridge (vendor/truehd): TrueHD units decoded to interleaved
+// FLT. Stream-copied fixture (3s, 6ch 48kHz, 40 samples/unit) from
 // https://kytech.fr/sample-video-files/jellyfish-140-mbps-4k-uhd-hevc-10bit.mkv
-// (le cas `codec_0` 6 voies qui a motivé le support).
-// Le WASM (FFmpeg 8.1.2) et le natif (9.0.1) diffèrent au LSB près (DSP
-// float) : assertions RMS relatives (relerr natif ≤ 1e-4, vérifié) +
-// déterminisme strict (2 sessions + reprise post-flush bit-exactes).
-// E2E : démux MKV (3599 paquets, parité ffprobe) + seek + navigateur.
+// (the `codec_0` 6-channel case that motivated the support).
+// The WASM (FFmpeg 8.1.2) and native (9.0.1) builds differ at the LSB (float
+// DSP): relative RMS assertions (native relerr ≤ 1e-4, verified) +
+// strict determinism (2 sessions + bit-exact post-flush resume).
+// E2E: MKV demux (3599 packets, ffprobe parity) + seek + browser.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -20,7 +20,7 @@ import {
 
 const FIX = (n) => new URL(`./fixtures/${n}`, import.meta.url);
 
-// RMS natifs (ffmpeg -threads 1 -c:a truehd -f f32le) d'une sélection d'units.
+// Native RMS (ffmpeg -threads 1 -c:a truehd -f f32le) for a selection of units.
 const REF_RMS = { 0: 0.048084, 1: 0.056844, 100: 0.078515, 1000: 0.089717, 3598: 0.064915 };
 
 function rms(pcm) {
@@ -54,7 +54,7 @@ async function readAllAudio(session, aIdx) {
 }
 
 describe("sw-decode-truehd", () => {
-  it("démux mka → 3599 paquets truehd 6ch 48kHz (parité ffprobe)", async () => {
+  it("demux mka → 3599 truehd packets 6ch 48kHz (ffprobe parity)", async () => {
     const { session, streams } = await openMka();
     assert.equal(session.kind, "mkv");
     assert.equal(streams.length, 1);
@@ -72,12 +72,12 @@ describe("sw-decode-truehd", () => {
     assert.equal(res, AVERROR_EOF);
   });
 
-  it("decode → 40 éch./unit, niveaux natifs, seek continu", async () => {
+  it("decode → 40 samples/unit, native levels, continuous seek", async () => {
     const { session, streams } = await openMka();
     const full = await readAllAudio(session, 0);
-    // Décodage SÉQUENTIEL depuis 0 (le décodeur exige le major sync,
-    // toutes les 16 units : comme une keyframe — un saut direct sur une
-    // unit mineure ne sort rien jusqu'au prochain major sync).
+    // SEQUENTIAL decoding from 0 (the decoder requires the major sync,
+    // every 16 units: like a keyframe — jumping directly to a
+    // minor unit outputs nothing until the next major sync).
     const s = await createTRUEHDSession({ family: "truehd", channels: 6, sampleRate: 48000 });
     const outs = [];
     try {
@@ -94,15 +94,15 @@ describe("sw-decode-truehd", () => {
     assert.equal(outs.length, 3599);
     for (const [i, ref] of [[0, 0], [1, 1], [100, 100], [1000, 1000], [3598, 3598]]) {
       const o = outs[i];
-      assert.equal(o.nb_samples, 40, `unit ${i} : 40 éch.`);
+      assert.equal(o.nb_samples, 40, `unit ${i} : 40 samples`);
       assert.equal(o.channels, 6);
       assert.equal(o.sample_rate, 48000);
-      assert.equal(o.format, 3); // FLT entrelacé
-      for (const v of o.data) assert.ok(Number.isFinite(v), `unit ${i} finie`);
+      assert.equal(o.format, 3); // interleaved FLT
+      for (const v of o.data) assert.ok(Number.isFinite(v), `unit ${i} finite`);
       const r = rms(o.data);
       assert.ok(Math.abs(r - REF_RMS[ref]) / REF_RMS[ref] < 1e-3, `unit ${i} rms=${r}`);
     }
-    // Seek + continuité exacte jusqu'au bout.
+    // Seek + exact continuity to the end.
     assert.equal(await av_seek_frame(session, 0, 1500000000n, 0, 0), 0);
     const q = await readAllAudio(session, 0);
     assert.ok(q.length > 0 && q[0].pts <= 1500000000, `q0=${q[0]?.pts}`);
@@ -111,7 +111,7 @@ describe("sw-decode-truehd", () => {
     assert.equal(before + q.length, full.length);
   });
 
-  it("déterminisme strict (2 sessions) + reprise post-flush exacte", async () => {
+  it("strict determinism (2 sessions) + exact post-flush resume", async () => {
     const { session } = await openMka();
     const full = await readAllAudio(session, 0);
     const dec11 = async (s) => {
@@ -135,7 +135,7 @@ describe("sw-decode-truehd", () => {
         assert.equal(a[i].length, b[i].length);
         for (let k = 0; k < a[i].length; k++) assert.equal(a[i][k], b[i][k]);
       }
-      // Reprise post-seek : flush puis redémarrage au major sync (unit 0).
+      // Post-seek resume: flush then restart at the major sync (unit 0).
       await avcodec_flush_buffers({ reset: () => s1.reset() });
       const c = await dec11(s1);
       assert.equal(c.length, a.length);
@@ -148,7 +148,7 @@ describe("sw-decode-truehd", () => {
     }
   });
 
-  it("wiring compat : ff_init_decoder truehd", async () => {
+  it("compat wiring : ff_init_decoder truehd", async () => {
     const [, ctx] = await ff_init_decoder(86060, { family: "truehd", channels: 6, sampleRate: 48000 });
     try {
       const out = await ff_decode_multi(ctx, {}, {}, []);

@@ -7,7 +7,7 @@
 //     packages/       JS demuxers + WASM vendors (libass, bitmap, FFmpeg, ...)
 //     server.mjs      tiny static + Range + COOP/COEP server (dev/demo)
 //     version.json    {version, commit, builtAt}
-//     NOTICE.md, README.md
+//     README.md, BROWSERS.md
 //
 // Not included: tests/, media/ (large/private), crates/, target/, .git,
 // server/certs (the reverse proxy owns TLS), app/samples/samples.local.json
@@ -72,7 +72,7 @@ await cp(join(ROOT, "packages"), join(DIST, "packages"), {
   recursive: true,
   filter: (src) => !/[\\/]demux-wasm[\\/]nodejs(?:[\\/]|$)/.test(src),
 });
-for (const file of ["server.mjs", "NOTICE.md", "README.md", "BROWSERS.md"]) {
+for (const file of ["server.mjs", "README.md", "BROWSERS.md"]) {
   await cp(join(ROOT, file), join(DIST, file));
 }
 // Optional demo sample list (public URLs). Kept outside git; the repo's

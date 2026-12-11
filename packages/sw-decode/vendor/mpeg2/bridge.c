@@ -1,25 +1,26 @@
-// packages/sw-decode/vendor/mpeg2/bridge.c — pont minimal decode-only MPEG-2.
-// Compilé avec libavcodec + libavutil FFmpeg (LGPL-2.1-or-later, voir
-// BUILD.md). API pensée pour cwrap : slots int, buffers pré-alloués côté JS.
+// packages/sw-decode/vendor/mpeg2/bridge.c — minimal decode-only MPEG-2 bridge.
+// Built with FFmpeg libavcodec + libavutil (LGPL-2.1-or-later, see
+// BUILD.md). API designed for cwrap: int slots, buffers pre-allocated on
+// the JS side.
 //
-// Protocole :
+// Protocol:
 //   slot = mpeg2_create("mpeg2video"|"mpeg1video", w, h)
-//       → 0..3, <0 si échec (w/h informatifs : la séquence les impose).
+//       → 0..3, <0 on failure (w/h informational: the sequence sets them).
 //   r = mpeg2_decode(slot, in, len, out, cap, expW, expH, &o_w, &o_h)
-//       // Décode UN paquet (in==NULL ou len<=0 : drainage de fin).
-//       // Écrit de l'I420 dense (Y + U + V contigus, strides = largeurs).
-//       // Retourne 1 (frame écrite) / 0 (rien : délai ou drainage vide) / <0.
+//       // Decodes ONE packet (in==NULL or len<=0: end-of-stream drain).
+//       // Writes dense I420 (Y + U + V contiguous, strides = widths).
+//       // Returns 1 (frame written) / 0 (nothing: delay or empty drain) / <0.
 //
-// Conversion : YUV planaire 8 bits (420/422 → 420 par moyennes, 400 →
-// gris+128), plage recopiée telle quelle (comme libde265). Entrelacé :
-// les champs sont recopiés tels quels (pas de désentrelacement v1 —
-// peigne possible sur sources DVD entrelacées ; fixtures progressives).
-//   mpeg2_flush(slot)   // reset post-seek (avcodec_flush_buffers)
+// Conversion: planar 8-bit YUV (420/422 → 420 by averaging, 400 →
+// gray+128), range copied as-is (like libde265). Interlaced:
+// fields are copied as-is (no deinterlacing in v1 —
+// possible combing on interlaced DVD sources; progressive fixtures).
+//   mpeg2_flush(slot)   // post-seek reset (avcodec_flush_buffers)
 //   mpeg2_free(slot)
 //
-// Conversion : les décodeurs sortent du YUV planaire 8 bits (420/422/444,
-// full-range ou non, éventuellement 1 seul plan) ; on rééchantillonne ici
-// en 4:2:0 (moyennes), la plage est recopiée telle quelle (comme libde265).
+// Conversion: decoders output planar 8-bit YUV (420/422/444,
+// full-range or not, possibly a single plane); we resample here
+// to 4:2:0 (averaging), the range is copied as-is (like libde265).
 #include <stdint.h>
 #include <string.h>
 
@@ -58,7 +59,7 @@ int mpeg2_create(const char *name, int w, int h) {
   if (slot < 0) return -2;
   AVCodecContext *ctx = avcodec_alloc_context3(dec);
   if (!ctx) return -3;
-  // MPEG-1/2 portent leurs dimensions (séquence) : w/h informatifs.
+  // MPEG-1/2 carry their dimensions (sequence): w/h informational.
   (void)w; (void)h;
   if (avcodec_open2(ctx, dec, NULL) < 0) {
     avcodec_free_context(&ctx);
@@ -74,7 +75,7 @@ int mpeg2_create(const char *name, int w, int h) {
   return slot;
 }
 
-// Copie un plan avec sous-échantillonnage (sx, sy) vers une cible dense.
+// Copies a plane with subsampling (sx, sy) into a dense target.
 static void copy_plane(uint8_t *dst, int dst_stride, const uint8_t *src,
                        int src_stride, int w, int h, int sx, int sy) {
   for (int y = 0; y < h; y++) {
@@ -105,7 +106,7 @@ int mpeg2_decode(int slot, const uint8_t *in, int in_len, uint8_t *out, int cap,
   AVFrame *frm = G_frm[slot];
   int ret;
   if (!in || in_len <= 0) {
-    ret = avcodec_send_packet(ctx, NULL); // drainage
+    ret = avcodec_send_packet(ctx, NULL); // drain
     if (ret < 0) return 0;
   } else {
     pkt->data = (uint8_t *)in;
@@ -122,7 +123,7 @@ int mpeg2_decode(int slot, const uint8_t *in, int in_len, uint8_t *out, int cap,
   if (o_h) *o_h = h;
   if (w != exp_w || h != exp_h || w <= 0 || h <= 0) {
     av_frame_unref(frm);
-    return -6; // résolution inattendue (changements non supportés)
+    return -6; // unexpected resolution (changes not supported)
   }
   const int uv_w = (w + 1) >> 1, uv_h = (h + 1) >> 1;
   const int y_size = w * h, uv_size = uv_w * uv_h;
@@ -130,9 +131,9 @@ int mpeg2_decode(int slot, const uint8_t *in, int in_len, uint8_t *out, int cap,
     av_frame_unref(frm);
     return -6;
   }
-  // (sx, sy) = échantillons source par échantillon cible. Les plans du
-  // décodeur sont déjà à leur résolution native : 420 = copie directe,
-  // 422 = moyenne verticale, 444 = moyenne 2×2.
+  // (sx, sy) = source samples per target sample. The decoder
+  // planes are already at their native resolution: 420 = direct copy,
+  // 422 = vertical averaging, 444 = 2×2 averaging.
   int sx = 1, sy = 1, planes = 3;
   switch (frm->format) {
     case AV_PIX_FMT_YUV420P:
@@ -148,7 +149,7 @@ int mpeg2_decode(int slot, const uint8_t *in, int in_len, uint8_t *out, int cap,
       planes = 1; break;
     default:
       av_frame_unref(frm);
-      return -5; // format de sortie inattendu
+      return -5; // unexpected output format
   }
   copy_plane(out, w, frm->data[0], frm->linesize[0], w, h, 1, 1);
   if (planes == 3) {

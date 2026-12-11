@@ -417,7 +417,7 @@
                 opacity: 1;
                 visibility: visible;
             }
-            /* Curseur masqué avec les contrôles pendant la lecture (PC). */
+            /* Cursor hidden with the controls during playback (PC). */
             .player-stage.hide-cursor,
             .player-stage.hide-cursor * { cursor: none !important; }
             .overlay-scrim {
@@ -1093,8 +1093,8 @@ dom.media.webcodecs.h265.enabled = true</span></div>
             // Load samples from JSON and populate select
             async function loadSamples() {
                 try {
-                    // Distant PUIS local, chacun tolérant (la page ne doit jamais
-                    // rester bloquée sur "loading" si un seul manque).
+                    // Remote THEN local, each tolerant (the page must never
+                    // stay stuck on "loading" if only one is missing).
                     let samples = [];
                     try {
                         const response = await fetch("./samples/samples.json");
@@ -1133,8 +1133,8 @@ dom.media.webcodecs.h265.enabled = true</span></div>
                     }
                 } catch (error) {
                     console.error("Failed to load samples:", error);
-                    // Liste vide mais utilisable (?src= / ajout manuel) :
-                    // jamais d'option disabled seule (bloquerait waitForSamplesToLoad).
+                    // Empty but usable list (?src= / manual addition):
+                    // never a lone disabled option (would block waitForSamplesToLoad).
                     document.getElementById("video").innerHTML = "";
                 }
             }

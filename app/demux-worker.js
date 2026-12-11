@@ -1,8 +1,8 @@
-// app/demux-worker.js — Slice 2 Phase 3 : démux isolé.
-// Possède CompatLib + I/O HTTP (Range par bloc + prélecture séquentielle en
-// stream) + position de lecture. Parle au decode
-// worker en RPC (open/read/seek/close) sur MessagePort, paquets transférables.
-// Aucune décision de présentation/décodage ici : producteur bête et méchant.
+// app/demux-worker.js — Slice 2 Phase 3: isolated demux.
+// Owns CompatLib + HTTP I/O (per-block Range + sequential read-ahead via
+// stream) + read position. Talks to the decode
+// worker over RPC (open/read/seek/close) on a MessagePort, transferable packets.
+// No presentation/decoding decisions here: a plain producer.
 import { CompatLib } from "../packages/demux-compat/src/compat.js";
 import {
   ff_init_demuxer_file,
@@ -27,31 +27,31 @@ let port = null;
 const SUB_BATCH_MAX = 200;
 let pendingSubtitles = [];
 
-// Compteurs I/O (diagnostic) : octets réellement reçus du réseau, requêtes,
-// temps passé en attente HTTP. Exposés par l'op RPC "stats".
+// I/O counters (diagnostic): bytes actually received from the network, requests,
+// time spent waiting on HTTP. Exposed by the RPC op "stats".
 let ioBytes = 0;
 let ioRequests = 0;
 let ioMillis = 0;
 let ioStartedAt = 0;
 let ioRetries = 0; // timeouts/retries (diagnostic: flaky server/connection)
 
-// Prélecture séquentielle (Streams API, opportuniste) : pendant la lecture
-// le démuxeur avance de façon monotone, donc un GET ouvert (Range `N-`)
-// débite les blocs suivants en un seul aller-retour au lieu d'un RTT par
-// bloc Range. Le Range reste la source de vérité (probe, seeks, relectures,
-// repli si le stream échoue) : le stream ne fait que nourrir le même cache
-// de blocs en avance, borné par READAHEAD_BLOCKS.
-// Discipline : pause dès que l'avance suffit (backpressure naturelle — on ne
-// pull plus le reader), cancel à tout saut non séquentiel / open / close.
+// Sequential read-ahead (Streams API, opportunistic): during playback
+// the demuxer advances monotonically, so an open GET (Range `N-`)
+// streams the following blocks in a single round trip instead of one RTT per
+// Range block. Range remains the source of truth (probe, seeks, re-reads,
+// fallback if the stream fails): the stream only feeds the same cache
+// of blocks ahead, bounded by READAHEAD_BLOCKS.
+// Discipline: pause as soon as read-ahead is sufficient (natural backpressure — we no
+// longer pull the reader), cancel on any non-sequential jump / open / close.
 const READAHEAD_BLOCKS = 8;
-let seqGen = -1;        // génération du pump actif (ou -1 : aucun)
-let seqEpoch = 0;       // incrémenté à chaque (re)démarrage/annulation
-let seqPumping = false; // un pump tourne (peut être en pause capée)
-let seqReader = null;   // reader actif (pour cancel)
-let seqNext = 0n;       // prochain offset absolu à nourrir
-let seqBaseBlock = 0;   // premier bloc couvert par le pump courant
-let demandBlock = -1;   // dernier bloc explicitement demandé (feedTrigger)
-let seqFails = 0;       // échecs stream consécutifs (repli Range pur au-delà)
+let seqGen = -1;        // active pump generation (or -1: none)
+let seqEpoch = 0;       // incremented on every (re)start/cancel
+let seqPumping = false; // a pump is running (may be capped/paused)
+let seqReader = null;   // active reader (for cancel)
+let seqNext = 0n;       // next absolute offset to feed
+let seqBaseBlock = 0;   // first block covered by the current pump
+let demandBlock = -1;   // last explicitly requested block (feedTrigger)
+let seqFails = 0;       // consecutive stream failures (pure Range fallback beyond)
 const SEQ_MAX_FAILS = 3;
 
 /** read() with timeout: a stalled HTTP stream must not freeze the read-ahead. */
@@ -79,11 +79,11 @@ async function seqPump(fromOff, gen, epoch) {
   try {
     const size = lib.vfs.get(sourceName)?.size ?? 0n;
     if (fromOff >= size) return;
-    // Fenêtre bornée, pas `bytes=N-` : Firefox/Necko peut bufferiser tout le
-    // reste d'un fichier de plusieurs Go avant que le reader ne soit annulé
-    // (observé : ~4 Go de RSS parent en quelques secondes sur un MKV/MP4 de
-    // 4 Go). Une fenêtre de READAHEAD_BLOCKS garde le prefetch borné ; le
-    // prochain trigger reprend au bloc suivant.
+    // Bounded window, not `bytes=N-`: Firefox/Necko may buffer the whole
+    // rest of a multi-GB file before the reader is cancelled
+    // (observed: ~4 GB of parent RSS in a few seconds on a 4 GB MKV/MP4).
+    // A READAHEAD_BLOCKS window keeps the prefetch bounded; the
+    // next trigger resumes at the following block.
     const windowEnd = fromOff + BigInt(READAHEAD_BLOCKS * BLOCK) - 1n;
     const end = windowEnd < size - 1n ? windowEnd : size - 1n;
     const resp = await fetch(url, {
@@ -97,7 +97,7 @@ async function seqPump(fromOff, gen, epoch) {
     }
     let base = fromOff;
     if (resp.status === 200) {
-      if (fromOff !== 0n) return; // Range ignoré : le Range par bloc couvre
+      if (fromOff !== 0n) return; // Range ignored: per-block Range covers it
       base = 0n;
     }
     ioRequests++;
@@ -114,7 +114,7 @@ async function seqPump(fromOff, gen, epoch) {
     for (;;) {
       if (gen !== generation || epoch !== seqEpoch) return;
       const sizeNow = lib.vfs.get(sourceName)?.size ?? 0n;
-      // Assez d'avance : pause (le prochain trigger séquentiel reprendra).
+      // Enough read-ahead: pause (the next sequential trigger will resume).
       if (seqNext >= BigInt(demandBlock + 1 + READAHEAD_BLOCKS) * BigInt(BLOCK) ||
           seqNext >= sizeNow) return;
       let rd;
@@ -130,13 +130,13 @@ async function seqPump(fromOff, gen, epoch) {
       if (!rd.value?.length) continue;
       ioBytes += rd.value.length;
       carry = push(carry, rd.value);
-      // Découpe les blocs alignés couverts par [seqNext, seqNext+carry).
+      // Split the aligned blocks covered by [seqNext, seqNext+carry).
       for (;;) {
         const blockStart = Math.floor(Number(seqNext) / BLOCK) * BLOCK;
         const blockEnd = Math.min(blockStart + BLOCK, Number(sizeNow));
         const haveTo = Number(seqNext) + carry.length;
-        // EOF / saut au-delà de la fin : rien à découper. Sans ce garde,
-        // take ≤ 0 faisait tourner la boucle à vide (CPU 100 % → RPC gelés).
+        // EOF / jump past the end: nothing to split. Without this guard,
+        // take ≤ 0 spun the loop idle (100 % CPU → frozen RPCs).
         if (blockEnd <= Number(seqNext) || haveTo < blockEnd) break;
         const take = blockEnd - Number(seqNext);
         if (take <= 0) break;
@@ -148,7 +148,7 @@ async function seqPump(fromOff, gen, epoch) {
         } catch {}
         if (gen !== generation || epoch !== seqEpoch) return;
       }
-      // Garde-fou mémoire : carry ne retient qu'un reste de bloc (< 1 Mio).
+      // Memory guard: carry holds only a block remainder (< 1 MiB).
       if (carry.length > BLOCK) {
         const blockStart = Math.floor(Number(seqNext) / BLOCK) * BLOCK;
         const sizeNow2 = lib.vfs.get(sourceName)?.size ?? 0n;
@@ -177,20 +177,20 @@ async function seqPump(fromOff, gen, epoch) {
 }
 
 function seqKick(blockStartBytes, gen) {
-  if (seqFails >= SEQ_MAX_FAILS) return; // repli Range pur pour la génération
-  // blockStartBytes est un offset octets → on raisonne en index de bloc.
+  if (seqFails >= SEQ_MAX_FAILS) return; // pure Range fallback for this generation
+  // blockStartBytes is a byte offset → we reason in block indexes.
   const blockIdx = Math.floor(blockStartBytes / BLOCK);
   demandBlock = Math.max(demandBlock, blockIdx);
   const nextBlock = Number(seqNext / BigInt(BLOCK));
   if (seqGen === gen && seqBaseBlock <= blockIdx && blockIdx <= nextBlock + READAHEAD_BLOCKS + 2) {
-    // Toujours dans la foulée du stream : reprend s'il était en pause capée.
+    // Still within the stream's run: resume if it was capped/paused.
     if (!seqPumping) {
       seqEpoch++;
       void seqPump(seqNext, gen, seqEpoch);
     }
     return;
   }
-  // Saut (seek, ouverture, grand bond) : on repart juste après le bloc demandé.
+  // Jump (seek, open, big leap): restart right after the requested block.
   seqCancel();
   seqGen = gen;
   demandBlock = blockIdx;
@@ -199,11 +199,11 @@ function seqKick(blockStartBytes, gen) {
   void seqPump(BigInt(blockStartBytes) + BigInt(BLOCK), gen, seqEpoch);
 }
 
-// Sérialisation des opérations (mutex à chaîne de promesses) : sans ça, un
-// read en vol (await fetch) s'entrelace avec un seek et avance readPos au
-// milieu de la nouvelle position (paquets mélangés, keyframes manqués).
-// mpv fait pareil avec son verrou demux (demux_seek). Coût : un seek attend
-// la fin du read en cours (quelques ms).
+// Operation serialization (promise-chain mutex): without it, an in-flight
+// read (await fetch) interleaves with a seek and advances readPos into the
+// middle of the new position (mixed packets, missed keyframes).
+// mpv does the same with its demux lock (demux_seek). Cost: a seek waits
+// for the current read to finish (a few ms).
 let opTail = Promise.resolve();
 function serialized(fn) {
   const run = opTail.then(fn);
@@ -282,9 +282,9 @@ async function fetchBlock(deviceName, blockStart, fetchLen, gen) {
 
 function feedTrigger(filename, pos) {
   if (!lib) return;
-  // Devices connus : session A/V + session sous-titres (suffixe "-sub").
-  // (endsWith inversé interdit : "source-1-sub" ne finit PAS par "source-1"
-  // — bug vu au premier test du RPC subtitles : aucun fetch, timeout bloc.)
+  // Known devices: A/V session + subtitle session ("-sub" suffix).
+  // (Reverse endsWith forbidden: "source-1-sub" does NOT end with "source-1"
+  // — bug seen on the first subtitles RPC test: no fetch, block timeout.)
   if (filename !== sourceName && filename !== `${sourceName}-sub`) return;
   const size = lib.vfs.get(sourceName)?.size ?? 0n;
   const blockStart = Math.floor(Number(pos) / BLOCK) * BLOCK;
@@ -296,9 +296,9 @@ function feedTrigger(filename, pos) {
     console.error("Range fetch failed:", e);
     lib.ff_block_reader_dev_send(filename, pos, null, { errorCode: -1 }).catch(() => {});
   });
-  // Read-ahead séquentiel : nourrit les blocs suivants via un stream unique.
-  // Ne change rien à la correction (le Range ci-dessus reste la source de
-  // vérité du bloc demandé) — en cas de saut, seqKick annule et repart.
+  // Sequential read-ahead: feeds the following blocks via a single stream.
+  // Does not affect correctness (the Range above remains the source of
+  // truth for the requested block) — on a jump, seqKick cancels and restarts.
   seqKick(blockStart, gen);
 }
 
@@ -319,8 +319,8 @@ function collectTransfer(packets) {
 
 self.onmessage = async (e) => {
   const d = e.data;
-  // Init (port du canal decode↔demux). Les RPC arrivent SUR LE PORT, pas sur
-  // self : sans onmessage le port file sans être lu et tout pend (vu en beta).
+  // Init (decode↔demux channel port). RPCs arrive ON THE PORT, not on
+  // self: without onmessage the port queues unread and everything hangs (seen in beta).
   if (!d || d.id === undefined) {
     if (d && d.type === "init") {
       port = d.port ?? null;
@@ -343,7 +343,7 @@ async function handleRpc(d) {
     switch (d.op) {
       case "open": {
         generation++;
-        // (même ordre que close : reader d'abord, abort ensuite — voir close)
+        // (same order as close: reader first, abort second — see close)
         try { await seqReader?.cancel(); } catch {}
         seqCancel();
         abort?.abort?.();
@@ -387,10 +387,10 @@ async function handleRpc(d) {
         break;
       }
       case "read": {
-        // Remplit SANS quotas par type : tout ce qui est parsé est retourné.
-        // (Les quotas tronquaient : readPos avançait quand même → contenu perdu
-        // = sauts périodiques audio/vidéo en beta.) Le staging côté decode
-        // (60 paquets/16Mo) borne déjà l'avance ; ici on borne le travail/RPC.
+        // Fills WITHOUT per-type quotas: everything parsed is returned.
+        // (Quotas truncated: readPos still advanced → lost content
+        // = periodic audio/video gaps in beta.) Decode-side staging
+        // (60 packets/16MB) already bounds read-ahead; here we bound work/RPC.
         if (!session) throw new Error("not open");
         const vIdx = d.videoIdx, aIdx = d.audioIdx, sIdx = d.subIdx;
         const video = [], audio = [], subtitles = [];
@@ -401,7 +401,7 @@ async function handleRpc(d) {
         while (guard++ < 12 && bytes < 2 * 1048576) {
           const [res, dict] = await ff_read_frame_multi(session, {}, {
             limit: 524288,
-            // Priorité audio uniquement si demandée (changement de piste).
+            // Audio priority only when requested (track change).
             audioFirstIdx: d.audioFirst && aIdx != null && aIdx !== -1 ? aIdx : undefined,
           });
           if (res === AVERROR_EOF) { eof = true; break; }
@@ -409,7 +409,7 @@ async function handleRpc(d) {
           if (vIdx !== -1 && vIdx !== null) take(dict[vIdx] ?? [], video);
           if (aIdx !== -1 && aIdx !== null) take(dict[aIdx] ?? [], audio);
           if (sIdx !== -1 && sIdx !== null) take(dict[sIdx] ?? [], subtitles);
-          if (!Object.keys(dict).length) break; // fenêtre sans paquets : rend la main
+          if (!Object.keys(dict).length) break; // window with no packets: yield
         }
         if (subtitles.length) pendingSubtitles.push(...subtitles);
         const subOut = pendingSubtitles.splice(0, SUB_BATCH_MAX);
@@ -451,8 +451,8 @@ async function handleRpc(d) {
           ioMillis: Math.round(ioMillis),
           ioRetries,
           ioStartedAt,
-          // Temps écoulé calculé ICI : performance.now() n'est pas comparable
-          // entre la page et ce worker (origines distinctes).
+          // Elapsed time computed HERE: performance.now() is not comparable
+          // between the page and this worker (distinct origins).
           ioElapsedMs: ioStartedAt ? Math.round(performance.now() - ioStartedAt) : 0,
           seqPumping,
           seqFails,
@@ -463,9 +463,9 @@ async function handleRpc(d) {
       case "close": {
         sourceBlob = null;
         generation++;
-        // Ordre : d'abord le reader du stream (fin gracieuse de la réponse
-        // en vol), puis l'abort des Range (sinon l'abort mid-stream laisse
-        // un rejet non catché côté fetch).
+        // Order: first the stream reader (graceful end of the in-flight
+        // response), then abort the Range requests (otherwise aborting mid-stream leaves
+        // an uncaught rejection on the fetch side).
         try { await seqReader?.cancel(); } catch {}
         seqCancel();
         abort?.abort?.();

@@ -1,15 +1,15 @@
-// packages/mp3-demux/src/index.js — démuxeur MP3 maison (streaming-friendly).
-// ID3v2 (y compris unsynchronisation : le scan de sync qui suit tolère les
-// deux conventions de taille, voir skipLeadingTags) + APEv2 toléré en tête,
-// frames MPEG Layer I/II/III, Xing/Info (durée exacte), ID3v1 exclu.
-// Ouverture légère (tête seule). Index de frames EXACT et dense, étendu par
-//esse (fenêtres 1MiB, chaque frame parsée une seule fois) : les pts
-// (idx*spf/sr) restent exacts même après seek, sans estimation.
-// Lecture : lectures exactes par frame (blocs 1MiB en cache côté lib).
-// Gapless LAME : delay/padding du tag parsés (shift PTS + durée exacte,
-// clamp à 0 — le player compare des horloges, cf. worker.js).
-// Limites v1 : free-format refusé, fichiers hétérogènes concaténés
-// (version/layer/sr changeants) non supportés.
+// packages/mp3-demux/src/index.js — home-grown MP3 demuxer (streaming-friendly).
+// ID3v2 (including unsynchronisation: the following sync scan tolerates
+// both size conventions, see skipLeadingTags) + leading APEv2 tolerated,
+// MPEG Layer I/II/III frames, Xing/Info (exact duration), ID3v1 excluded.
+// Lightweight open (header only). EXACT and dense frame index, extended
+// lazily (1MiB windows, each frame parsed only once): pts
+// (idx*spf/sr) stay exact even after seek, without estimation.
+// Read: exact per-frame reads (1MiB blocks cached on the lib side).
+// Gapless LAME: tag delay/padding parsed (PTS shift + exact duration,
+// clamp to 0 — the player compares clocks, cf. worker.js).
+// v1 limits: free-format rejected, concatenated heterogeneous files
+// (changing version/layer/sr) unsupported.
 
 import { parseFrameHeader, sameStream, parseXing, parseLameTag, id3v2Size } from "./frames.js";
 
@@ -25,18 +25,18 @@ export function sniffMp3(head) {
 const nsOfSamples = (samplesBig, rate) => Number((samplesBig * 1000000000n) / BigInt(rate));
 
 async function skipLeadingTags(source, size) {
-  // Offset probable de l'audio (ID3v2 + APEv2 de tête). Le scan de sync
-  // qui suit tolère les approximations (junk/Lyrics).
+  // Probable audio offset (leading ID3v2 + APEv2). The following sync
+  // scan tolerates approximations (junk/Lyrics).
   let off = 0n;
   const head = await source.read(0n, 64);
   const tag = id3v2Size(head.subarray(0, Math.min(10, head.length)));
   if (tag && tag.size !== undefined) {
-    // Unsynchronisation (flag 0x80) : des 0x00 sont insérés après chaque
-    // 0xFF du tag. Ambiguïté historique : `size` compte les octets stockés
-    // (ffmpeg) ou dé-stuffés (iTunes). Dans les deux cas le resync qui suit
-    // (double sync + lookahead) retrouve la 1re frame : hint exact ou
-    // légèrement en avance dans la queue du tag (junk inoffensif).
-    off = BigInt(tag.size) + (tag.flags & 0x10 ? 10n : 0n); // footer éventuel
+    // Unsynchronisation (flag 0x80): 0x00 bytes are inserted after each
+    // 0xFF of the tag. Historical ambiguity: `size` counts stored bytes
+    // (ffmpeg) or de-stuffed bytes (iTunes). In both cases the following
+    // resync (double sync + lookahead) finds the 1st frame: exact hint or
+    // slightly ahead inside the tag tail (harmless junk).
+    off = BigInt(tag.size) + (tag.flags & 0x10 ? 10n : 0n); // possible footer
   }
   if (off + 32n < size) {
     const ah = await source.read(off, 32);
@@ -55,7 +55,7 @@ async function hasId3v1(source, size) {
   return tail.length >= 3 && tail[0] === 0x54 && tail[1] === 0x41 && tail[2] === 0x47; // 'TAG'
 }
 
-/** Resync : scan mémoire de fenêtres + lookahead. Retourne l'offset ou -1n. */
+/** Resync: in-memory window scan + lookahead. Returns the offset or -1n. */
 async function resync(lib, name, from, end, ref) {
   let winOff = from;
   while (winOff < end && winOff - from < BigInt(8 * 1048576)) {
@@ -74,7 +74,7 @@ async function resync(lib, name, from, end, ref) {
       const abs = winOff + BigInt(i);
       const next = abs + BigInt(h.frameLen);
       if (next + 4n > end) {
-        if (next <= end) return abs; // queue : accepte si elle tient
+        if (next <= end) return abs; // tail: accept if it fits
         continue;
       }
       let nb;
@@ -90,7 +90,7 @@ async function resync(lib, name, from, end, ref) {
       if (nb.length < 4) continue;
       if (sameStream(h, parseFrameHeader(nb, 0))) return abs;
     }
-    const adv = BigInt(win.length) - 4096n; // chevauchement (sync à cheval)
+    const adv = BigInt(win.length) - 4096n; // overlap (straddling sync)
     if (adv <= 0n) return -1n;
     winOff += adv;
   }
@@ -99,26 +99,26 @@ async function resync(lib, name, from, end, ref) {
 
 export async function openMp3(source) {
   const size = BigInt(await source.getSize());
-  if (size < 16n) throw new Error("fichier trop petit pour MP3");
+  if (size < 16n) throw new Error("file too small for MP3");
   const lib = { read: (_n, o, l) => source.read(o, l) };
   const hint = await skipLeadingTags(source, size);
   const first = await resync(lib, "", hint, size, null);
-  if (first < 0n) throw new Error("aucune frame MP3 trouvée");
+  if (first < 0n) throw new Error("no MP3 frame found");
   const probe = await source.read(first, 2881);
   const h0 = parseFrameHeader(probe, 0);
-  if (!h0) throw new Error("en-tête MP3 illisible");
+  if (!h0) throw new Error("unreadable MP3 header");
   const xing = parseXing(probe.subarray(0, Math.min(h0.frameLen, probe.length)));
-  // Gapless : tag LAME (1re frame). Absent des CBR ffmpeg (pas de Xing).
+  // Gapless: LAME tag (1st frame). Absent from ffmpeg CBR (no Xing).
   const lame = parseLameTag(probe.subarray(0, Math.min(h0.frameLen, probe.length)));
   const lameDelay = lame?.delay ?? 0, lamePad = lame?.pad ?? 0;
   let start = first;
   if (xing) {
-    // Frame Xing/Info : métadonnée, pas de l'audio (ffprobe ne l'émet pas
-    // non plus). On démarre à la frame suivante, pts 0 (parité ffprobe).
+    // Xing/Info frame: metadata, not audio (ffprobe does not emit it
+    // either). We start at the next frame, pts 0 (ffprobe parity).
     const second = first + BigInt(h0.frameLen);
     const probe2 = await source.read(second, 4);
     if (probe2.length < 4 || !parseFrameHeader(probe2, 0)) {
-      throw new Error("frame après Xing illisible");
+      throw new Error("unreadable frame after Xing");
     }
     start = second;
   }
@@ -126,7 +126,7 @@ export async function openMp3(source) {
   const sr = h0.sampleRate, spf = h0.samplesPerFrame;
   let durationNs;
   if (xing && xing.numFrames > 0) {
-    // Total exact : frames − délai − padding (réf lame --decode : N éch).
+    // Exact total: frames − delay − padding (ref lame --decode: N samples).
     const total = BigInt(xing.numFrames) * BigInt(spf) - BigInt(lameDelay) - BigInt(lamePad);
     durationNs = (total > 0n ? total : BigInt(xing.numFrames) * BigInt(spf)) * 1000000000n / BigInt(sr);
   } else {
@@ -160,17 +160,17 @@ export async function openMp3(source) {
       track, first: start, audioEnd, xing, spf,
       bitrate: h0.bitrate, header0: h0,
       lameDelay, lamePad,
-      index: [start], // offsets exacts des frames, dense depuis 0
+      index: [start], // exact frame offsets, dense from 0
       cursorIdx: 0,
     },
   };
 }
 
-/** Étend l'index (par fenêtres) jusqu'à couvrir `want` (ou EOF). */
+/** Extend the index (by windows) until it covers `want` (or EOF). */
 async function extendIndex(lib, name, st, want) {
   while (st.index.length <= want) {
     const from = st.index[st.index.length - 1];
-    // Re-parse l'en-tête de la dernière frame connue pour sa taille.
+    // Re-parse the last known frame header for its size.
     const hb = await lib.read(name, from, 4).catch(() => null);
     if (!hb || hb.length < 4) break;
     const hLast = parseFrameHeader(hb, 0);
@@ -192,10 +192,10 @@ async function extendIndex(lib, name, st, want) {
       const h = parseFrameHeader(win, i);
       if (!h || !sameStream(st.header0, h)) { i++; continue; }
       if (i + h.frameLen > win.length) {
-        if (!atEof) break; // à cheval : refenêtre depuis abs
+        if (!atEof) break; // straddling: re-window from abs
         if (abs + BigInt(h.frameLen) > st.audioEnd) break;
       }
-      // Lookahead sauf en queue d'audio.
+      // Lookahead except at the audio tail.
       const next = abs + BigInt(h.frameLen);
       if (next + 4n <= st.audioEnd && (i + h.frameLen + 4 <= win.length || atEof)) {
         let nb;
@@ -219,20 +219,20 @@ async function extendIndex(lib, name, st, want) {
     }
     if (done) break;
     if (i <= 0) {
-      // Fenêtre sans frame : avance (junk massif) avec chevauchement.
+      // Window without a frame: advance (massive junk) with overlap.
       const adv = BigInt(win.length) - 4096n;
       if (adv <= 0n) break;
-      // Évite la boucle infinie : marque la progression via un index factice ?
-      // Non : on avance le scan en réécrivant la dernière entrée si rien trouvé.
-      // Cas quasi-impossible (junk > 1MiB) : on abandonne l'extension.
+      // Avoid an infinite loop: mark progress through a dummy index?
+      // No: we advance the scan by rewriting the last entry if nothing is found.
+      // Nearly impossible case (junk > 1MiB): give up extending.
       break;
     }
-    // Reboucle : la fenêtre suivante repart de la dernière frame + sa taille
-    // (recalculée en tête de boucle).
+    // Loop again: the next window restarts from the last frame + its size
+    // (recomputed at the top of the loop).
   }
 }
 
-/** Lecture bornée → { res:0|-11, eof, byIdx }. */
+/** Bounded read → { res:0|-11, eof, byIdx }. */
 export async function readMp3(session, lib, name, opts = {}) {
   const limit = BigInt(opts.limit ?? 524288);
   const byIdx = {};
@@ -248,7 +248,7 @@ export async function readMp3(session, lib, name, opts = {}) {
       }
     }
     const off = st.index[st.cursorIdx];
-    // Taille via l'en-tête (4o suffisent, frameLen ≤ 2881o).
+    // Size from the header (4 bytes suffice, frameLen ≤ 2881 bytes).
     let hb;
     try {
       hb = await lib.read(name, off, 4);
@@ -261,7 +261,7 @@ export async function readMp3(session, lib, name, opts = {}) {
     }
     const h = parseFrameHeader(hb, 0);
     if (!h || !sameStream(st.header0, h)) {
-      // Désync (junk) : resync + réindexe depuis ici.
+      // Desync (junk): resync + re-index from here.
       st.index.length = st.cursorIdx;
       const found = await resync(lib, name, off + 1n, st.audioEnd, st.header0).catch(() => -1n);
       if (found < 0n) {
@@ -283,7 +283,7 @@ export async function readMp3(session, lib, name, opts = {}) {
     }
     const samp = BigInt(st.cursorIdx) * BigInt(st.spf) - BigInt(st.lameDelay);
     const pts = samp <= 0n ? 0 : nsOfSamples(samp, t.timescale);
-    // Dernière frame du stream : durée rognée du padding (gapless).
+    // Last frame of the stream: duration trimmed by padding (gapless).
     const lastSamp = st.spf - (off + BigInt(h.frameLen) >= st.audioEnd ? st.lamePad : 0);
     (byIdx[t.index] = byIdx[t.index] ?? []).push({
       pts,
@@ -303,7 +303,7 @@ export async function readMp3(session, lib, name, opts = {}) {
   return { res: 0, eof: false, byIdx };
 }
 
-/** Seek exact : idx = plancher((cible+delay)/spf), extension si besoin. */
+/** Exact seek: idx = floor((target+delay)/spf), extended if needed. */
 export function seekMp3Prepare(session, targetNs) {
   const st = session.mp3;
   const sr = st.track.timescale;

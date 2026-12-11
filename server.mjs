@@ -1,4 +1,4 @@
-// server.mjs — statique racine avera-wasm + Range + COOP/COEP (SAB requis).
+// server.mjs — avera-wasm static root + Range + COOP/COEP (SAB required).
 // Usage: node server.mjs --port 8899
 //   TLS: node server.mjs --port 8455 --tls --cert <crt> --key <key>
 import { createServer } from "node:http";

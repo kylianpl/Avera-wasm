@@ -1,14 +1,14 @@
-// packages/avi-demux/src/index.js — démuxeur AVI/RIFF maison (v1 : RIFF unique).
-// hdrl (avih + strl/strh/strf/strd/strn), movi (descente récursive incl. 'rec '),
-// idx1 (offsets vérifiés : base testée movi-payload/movi-liste/fichier).
-// Sans idx1 : balayage movi séquentiel (lecture OK, seek dégradé → reprise à 0).
-// OpenDML multi-segments (AVIX) : refusé explicitement (v1).
-// Vidéo : H264 Annex B → avcc (avcC construit des SPS/PPS in-band ; strd
-// avcC accepté), autres fourcc verbatim, pts=dts=ordinal (pas de ctts en AVI
-// → pas de B-frames présentables : fixtures encodées -bf 0).
-// Audio : MP3 découpé en frames, (E)AC-3 verbatim, PCM verbatim, AAC/ADTS
-// découpé ; pts cumulés exacts (compteurs d'échantillons, pas d'estimation).
-// Timestamps en ns, timebase 1/1e9 (contrat demux-compat).
+// packages/avi-demux/src/index.js — home-grown AVI/RIFF demuxer (v1: single RIFF).
+// hdrl (avih + strl/strh/strf/strd/strn), movi (recursive descent incl. 'rec '),
+// idx1 (verified offsets: base tested movi-payload/movi-list/file).
+// Without idx1: sequential movi walk (read OK, degraded seek → restart at 0).
+// OpenDML multi-segment (AVIX): explicitly rejected (v1).
+// Video: H264 Annex B → avcc (avcC built from in-band SPS/PPS; strd
+// avcC accepted), other fourcc verbatim, pts=dts=ordinal (no ctts in AVI
+// → no presentable B-frames: fixtures encoded -bf 0).
+// Audio: MP3 split into frames, (E)AC-3 verbatim, PCM verbatim, AAC/ADTS
+// split; exact cumulative pts (sample counters, no estimation).
+// Timestamps in ns, timebase 1/1e9 (demux-compat contract).
 
 import { LR, chunkHeader, chunkEnd } from "./riff.js";
 import { parseAvih, parseStrl } from "./hdrl.js";
@@ -32,7 +32,7 @@ export function sniffAvi(head) {
 }
 
 const nsTicks = (ticks, num, den) => Number((BigInt(ticks) * 1000000000n * BigInt(num)) / BigInt(den));
-// Échantillons (ticks @sr) → ns.
+// Samples (ticks @sr) → ns.
 const nsSamp = (samp, sr) => Number((BigInt(samp) * 1000000000n) / BigInt(sr));
 
 function avcProfileLevel(avcC) {
@@ -47,9 +47,9 @@ function aacProfile(asc) {
   if (aot === 29) return 28;
   return aot;
 }
-// Filler de délai d'encodeur ffmpeg en tête d'audio AVI ("Lavc63.1.101…" :
-// chunk 'dc 00 "Lavc…"', pas un frame décodable). Présent en AAC-in-AVI et
-// parfois ailleurs : 0 échantillon, à sauter (comme les chunks sans sync).
+// ffmpeg encoder-delay filler at the start of AVI audio ("Lavc63.1.101…":
+// chunk 'dc 00 "Lavc…"', not a decodable frame). Present in AAC-in-AVI and
+// sometimes elsewhere: 0 samples, to be skipped (like chunks without sync).
 function isLavcFiller(data) {
   const n = Math.min(data.length, 32);
   for (let i = 0; i + 4 <= n; i++) {
@@ -59,12 +59,12 @@ function isLavcFiller(data) {
   }
   return false;
 }
-// ASC LC minimal depuis un header ADTS (profil LC seulement).
+// Minimal LC ASC from an ADTS header (LC profile only).
 function ascFromAdts(data) {
   for (let i = 0; i + 7 <= data.length; i++) {
     if (data[i] !== 0xff || (data[i + 1] & 0xf0) !== 0xf0) continue;
     const profile = ((data[i + 2] >> 6) & 0x03) + 1;
-    if (profile !== 2) return null; // LC seul en synthèse
+    if (profile !== 2) return null; // synthesis only supports LC
     const freqIdx = (data[i + 2] >> 2) & 0x0f;
     const chCfg = ((data[i + 2] & 0x01) << 2) | ((data[i + 3] >> 6) & 0x03);
     return new Uint8Array([(2 << 3) | (freqIdx >> 1), ((freqIdx & 1) << 7) | (chCfg << 3)]);
@@ -83,11 +83,11 @@ function streamIdxFromId(id, nStreams) {
 
 export async function openAvi(source) {
   const size = BigInt(await source.getSize());
-  if (size < 12n) throw new Error("fichier trop petit pour AVI");
+  if (size < 12n) throw new Error("file too small for AVI");
   const head = await source.read(0n, 12);
-  if (!sniffAvi(head)) throw new Error("pas un RIFF AVI");
-  // Top-level : hdrl, movi, idx1 (+ JUNK/INFO sautés). OpenDML/AVIX :
-  // segments RIFF chaînés, chacun avec son LIST movi (+ idx1 propre).
+  if (!sniffAvi(head)) throw new Error("not a RIFF AVI");
+  // Top-level: hdrl, movi, idx1 (+ JUNK/INFO skipped). OpenDML/AVIX:
+  // chained RIFF segments, each with its own LIST movi (+ its own idx1).
   let off = 12n;
   let hdrl = null;
   const segments = []; // { movi, idx1 }
@@ -97,7 +97,7 @@ export async function openAvi(source) {
     const h = chunkHeader(hb, 0);
     if (h.id === "LIST") {
       if (h.listType === "hdrl") {
-        if (h.size > 16 * 1048576) throw new Error("hdrl démesuré");
+        if (h.size > 16 * 1048576) throw new Error("hdrl oversized");
         const payload = await source.read(off + 12n, Number(BigInt(h.size) - 4n));
         hdrl = { payload, off };
       } else if (h.listType === "movi") {
@@ -106,45 +106,45 @@ export async function openAvi(source) {
           idx1: null,
         });
       }
-      // INFO/autres LIST : sautées.
+      // INFO/other LIST: skipped.
     } else if (h.id === "RIFF") {
-      // Segment OpenDML : le type suit l'en-tête (AVIX attendu). On
-      // DESCEND dedans (pas de chunkEnd : il skippingait les enfants).
+      // OpenDML segment: the type follows the header (AVIX expected). We
+      // DESCEND into it (no chunkEnd: that skipped the children).
       const sub = hb.length >= 12
         ? String.fromCharCode(hb[8], hb[9], hb[10], hb[11]) : "";
-      if (sub !== "AVIX") throw new Error(`RIFF inattendu (${sub || "?"}) : OpenDML exige AVIX`);
+      if (sub !== "AVIX") throw new Error(`unexpected RIFF (${sub || "?"}): OpenDML requires AVIX`);
       off += 12n;
       continue;
     } else if (h.id === "idx1") {
       const e = { off: off + 8n, size: BigInt(h.size) };
-      // Rattaché au dernier segment sans idx1 (en pratique : celui qui
-      // précède), sinon au dernier (fichiers à index regroupés).
+      // Attached to the last segment without idx1 (in practice: the one
+      // before), otherwise to the last one (files with grouped indexes).
       let seg = null;
       for (let i = segments.length - 1; i >= 0; i--) {
         if (!segments[i].idx1) { seg = segments[i]; break; }
       }
       const tgt = seg ?? segments[segments.length - 1];
-      if (tgt) tgt.idx1 = e; // idx1 orphelin (avant tout movi) : ignoré
+      if (tgt) tgt.idx1 = e; // orphan idx1 (before any movi): ignored
     }
     const nx = chunkEnd(off, { hdr: h.hdr, size: BigInt(h.size) });
     if (nx <= off) break;
     off = nx;
   }
-  if (!hdrl) throw new Error("hdrl introuvable");
-  if (!segments.length) throw new Error("movi introuvable");
+  if (!hdrl) throw new Error("hdrl not found");
+  if (!segments.length) throw new Error("movi not found");
   // hdrl → avih + streams.
   const { avih, streams: rawStreams } = parseHdrl(hdrl.payload);
   const tracks = [];
   for (let i = 0; i < rawStreams.length; i++) {
     const s = rawStreams[i];
-    if (s.fccType !== "vids" && s.fccType !== "auds") continue; // sous-titres AVI : ignorés (v1)
+    if (s.fccType !== "vids" && s.fccType !== "auds") continue; // AVI subtitles: ignored (v1)
     if (!s.strf) continue;
     tracks.push(buildTrack(s, i));
   }
-  if (!tracks.length) throw new Error("aucune piste A/V");
-  // Chunks : idx1 vérifié par segment, sinon balayage movi du segment.
-  // (OpenDML : les offsets idx1 sont relatifs au movi de leur segment ;
-  // applyIdx1 re-vérifie chaque entrée sur place.)
+  if (!tracks.length) throw new Error("no A/V track");
+  // Chunks: idx1 verified per segment, otherwise movi walk of the segment.
+  // (OpenDML: idx1 offsets are relative to their segment's movi;
+  // applyIdx1 re-verifies each entry in place.)
   let hasIndex = false;
   const applied = new Set();
   for (const seg of segments) {
@@ -157,7 +157,7 @@ export async function openAvi(source) {
       } catch {}
     }
   }
-  // Repli : balaye les segments sans index valide (tout si aucun).
+  // Fallback: walk segments without a valid index (all if none).
   for (const seg of segments) {
     if (!applied.has(seg)) await walkMovi(source, seg.movi, size, tracks);
   }
@@ -165,13 +165,13 @@ export async function openAvi(source) {
     t.chunks.sort((a, b) => (a.off < b.off ? -1 : 1));
     t.cursor = 0;
   }
-  if (!tracks.some((t) => t.chunks.length)) throw new Error("aucun chunk A/V");
-  // H264 : format + avcC (lecture des clés).
+  if (!tracks.some((t) => t.chunks.length)) throw new Error("no A/V chunk");
+  // H264: format + avcC (keyframe probing).
   for (const t of tracks) {
     if (t.family === "h264") await initH264(source, t);
   }
-  // Audio sans famille (tag 0xFFFE/inconnu) : sniff du 1er chunk.
-  // + repli avih pour le timing vidéo si strh muet.
+  // Audio without a family (0xFFFE/unknown tag): sniff the 1st chunk.
+  // + avih fallback for video timing if strh is silent.
   for (const t of tracks) {
     if (t.ffCodecType === T_VIDEO && t.frameDurNs <= 0n && avih?.usPerFrame > 0) {
       t.frameDurNs = BigInt(avih.usPerFrame) * 1000n;
@@ -186,7 +186,7 @@ export async function openAvi(source) {
       await initMp3Gapless(source, t);
     }
   }
-  // Durée : vidéo (ordinal exact), sinon -1 (audio-only : strh peu fiable).
+  // Duration: video (exact ordinal), otherwise -1 (audio-only: strh unreliable).
   let durationNs = -1n;
   const vt = tracks.find((t) => t.ffCodecType === T_VIDEO);
   if (vt && vt.frameDurNs > 0n) {
@@ -243,10 +243,10 @@ function buildTrack(s, index) {
     defaultDurationNs: 0n,
     chunks: [], // {off,size,key}
     cursor: 0,
-    cum: [0n], // audio : échantillon de départ du chunk i (BigInt)
-    _aacAdts: false, // AAC : true si chunks ADTS (headers à retirer), sinon RAW
-    _lameDelay: 0, _lamePad: 0, // MP3 gapless (échantillons ; cum[0] = −delay)
-    _lastAudioOrd: -1, // dernier ordinal non vide (rogne du padding LAME)
+    cum: [0n], // audio: starting sample of chunk i (BigInt)
+    _aacAdts: false, // AAC: true if ADTS chunks (headers to strip), otherwise RAW
+    _lameDelay: 0, _lamePad: 0, // MP3 gapless (samples; cum[0] = −delay)
+    _lastAudioOrd: -1, // last non-empty ordinal (LAME padding trim)
     h264: null,
     bitsPerSample: 0,
     isFloat: false,
@@ -261,7 +261,7 @@ function buildTrack(s, index) {
     t.ffCodecId = m.id;
     t.width = Math.abs(s.strf.width || 0);
     t.height = Math.abs(s.strf.height || 0);
-    // Timing : strh rate/scale, sinon avih (traité par l'appelant si besoin).
+    // Timing: strh rate/scale, otherwise avih (handled by the caller if needed).
     if (s.rate > 0 && s.scale > 0) {
       t.timescale = s.rate / gcd(s.rate, s.scale);
       t._tickScale = s.scale / gcd(s.rate, s.scale);
@@ -271,8 +271,8 @@ function buildTrack(s, index) {
       t.h264 = { format: null, avcC: null };
       const strd = s.strd;
       if (strd && strd.length > 7 && strd[0] === 1) {
-        // avcC fourni (rare en AVI) : gardé si les paquets sont length-prefixed
-        // (initH264 tranche par détection sur le 1er chunk).
+        // avcC provided (rare in AVI): kept if packets are length-prefixed
+        // (initH264 decides by detecting on the 1st chunk).
         t.h264.avcC = Uint8Array.from(strd);
       }
     }
@@ -292,8 +292,8 @@ function buildTrack(s, index) {
       t.extradata = t.codecPrivate;
     }
     if (t.family === "aac") {
-      // strf ext : cbSize compte 2o (WAVEFORMATEX) — l'ASC suit. Certains
-      // muxers y ajoutent du padding : on ne garde que l'ASC (2o LC).
+      // strf ext: cbSize counts 2 bytes (WAVEFORMATEX) — the ASC follows. Some
+      // muxers add padding there: we keep only the ASC (2-byte LC).
       let asc = t.extradata.length >= 2 ? t.extradata.subarray(0, 2) : t.extradata;
       if (asc.length < 2 || (asc[0] >> 3) > 5) asc = new Uint8Array(0);
       if (asc.length) {
@@ -315,31 +315,31 @@ function gcd(a, b) {
   return a || 1;
 }
 
-/** idx1 → listes de chunks (offsets vérifiés). Retourne true si index utilisable. */
+/** idx1 → chunk lists (verified offsets). Returns true if the index is usable. */
 async function applyIdx1(source, idx1, movi, tracks) {
   source._size = BigInt(await source.getSize());
   if (idx1.size > 256n * 1048576n || idx1.size < 16n) return false;
   const buf = await source.read(idx1.off, Number(idx1.size));
   if (buf.length < 16) return false;
   const n = Math.floor(buf.length / 16);
-  // Bases d'offsets : on compte les coups de chaque base sur TOUT l'idx1
-  // (chaque entrée vérifiée : id+taille sur place + chunk suivant valide) et
-  // on garde la MEILLEURE. La vérification par entrée seule est ambiguë
-  // (un mauvais offset tombe souvent sur un faux header plausible).
-  // Bases : 'movi'-type (listOff+8 — offsets relatifs au fourcc 'movi', le cas
-  // ffmpeg vérifié : idx1.off + listOff+8 tombe sur l'id + taille exacte),
-  // 'movi'-payload (listOff+12), liste, absolus fichier.
+  // Offset bases: count hits for each base over ALL of idx1
+  // (each entry verified: id+size in place + valid next chunk) and
+  // keep the BEST one. Verifying an entry alone is ambiguous
+  // (a bad offset often lands on a plausible fake header).
+  // Bases: 'movi'-type (listOff+8 — offsets relative to the 'movi' fourcc, the
+  // verified ffmpeg case: idx1.off + listOff+8 lands on the id + exact size),
+  // 'movi'-payload (listOff+12), list, absolute file positions.
   const bases = [movi.listOff + 8n, movi.payloadOff, movi.listOff, 0n];
-  // Passe 1 : score chaque base. Critère STRICT : l'en-tête sur place
-  // (id du chunk + taille exacte) ET le chunk suivant (id de stream valide
-  // + taille bornée). Les chunks vides (sz 0) sont ignorés au score (leur
-  // "suivant" est ambigu : off+8 sans payload).
+  // Pass 1: score each base. STRICT criterion: the header in place
+  // (chunk id + exact size) AND the next chunk (valid stream id
+  // + bounded size). Empty chunks (sz 0) are ignored in the score (their
+  // "next" is ambiguous: off+8 with no payload).
   const scores = [0, 0, 0, 0];
   const checkEntry = async (i, b) => {
     const o = i * 16;
     const off = (buf[o + 8] | (buf[o + 9] << 8) | (buf[o + 10] << 16)) + buf[o + 11] * 0x1000000;
     const sz = (buf[o + 12] | (buf[o + 13] << 8) | (buf[o + 14] << 16)) + buf[o + 15] * 0x1000000;
-    if (sz === 0) return null; // vide : ne vote pas
+    if (sz === 0) return null; // empty: does not vote
     const cand = b + BigInt(off);
     if (cand + 16n > source._size) return false;
     const hb = await source.read(cand, 16).catch(() => null);
@@ -354,7 +354,7 @@ async function applyIdx1(source, idx1, movi, tracks) {
     const ns = (nb[4] | (nb[5] << 8) | (nb[6] << 16)) + nb[7] * 0x1000000;
     return ns <= 256 * 1048576;
   };
-  // Échantillonne (toutes si petit index, sinon ~64 entrées réparties).
+  // Sample (all if the index is small, otherwise ~64 spread entries).
   const sampleIdx = [];
   if (n <= 256) {
     for (let i = 0; i < n; i++) sampleIdx.push(i);
@@ -374,11 +374,11 @@ async function applyIdx1(source, idx1, movi, tracks) {
     if (scores[bi] > scores[best]) best = bi;
   }
   if (!scores[best]) return false;
-  // Passe 2 : applique la base gagnante. Chaque entrée non vide est
-  // vérifiée individuellement (id+taille sur place) : si elle échoue avec la
-  // base gagnante, on essaie les autres bases (fichiers mixtes / idx1 avec
-  // bases hétérogènes). Les vides sont gardés pour l'ordinal (tick de
-  // présentation, cf. ffprobe) mais n'émettront aucun paquet.
+  // Pass 2: apply the winning base. Each non-empty entry is
+  // verified individually (id+size in place): if it fails with the
+  // winning base, try the other bases (mixed files / idx1 with
+  // heterogeneous bases). Empty ones are kept for the ordinal (presentation
+  // tick, cf. ffprobe) but will emit no packet.
   const per = tracks.map(() => []);
   const verifyAt = async (cand, o, sz) => {
     const hb = await source.read(cand, 8).catch(() => null);
@@ -397,10 +397,10 @@ async function applyIdx1(source, idx1, movi, tracks) {
     if (si < 0) continue;
     let abs = null;
     if (sz === 0) {
-      abs = bases[best] + BigInt(off); // vide : pas de payload à vérifier
+      abs = bases[best] + BigInt(off); // empty: no payload to verify
     } else {
       for (let k = 0; k < bases.length; k++) {
-        const bi = (best + k) % bases.length; // gagnante d'abord
+        const bi = (best + k) % bases.length; // winning one first
         const cand = bases[bi] + BigInt(off);
         try {
           if (await verifyAt(cand, o, sz)) { abs = cand; break; }
@@ -411,12 +411,12 @@ async function applyIdx1(source, idx1, movi, tracks) {
     per[si].push({ off: abs + 8n, size: sz, key: !!(flags & 0x10), id });
   }
   if (!per.some((a) => a.length)) return false;
-  // Append (pas d'assignation) : OpenDML chaine plusieurs idx1/segments.
+  // Append (no assignment): OpenDML chains several idx1/segments.
   for (let i = 0; i < tracks.length; i++) tracks[i].chunks.push(...per[i]);
   return true;
 }
 
-/** Balayage movi séquentiel (sans idx1) : descente récursive ('rec ' inclus). */
+/** Sequential movi walk (without idx1): recursive descent ('rec ' included). */
 async function walkMovi(source, movi, fileSize, tracks) {
   const end = movi.payloadOff + movi.size;
   const stack = [{ off: movi.payloadOff, end: end > fileSize ? fileSize : end }];
@@ -425,8 +425,8 @@ async function walkMovi(source, movi, fileSize, tracks) {
     const si = streamIdxFromId(id, tracks.length);
     if (si < 0) return;
     const suf = id.slice(2);
-    if (suf !== "dc" && suf !== "db" && suf !== "wb") return; // 'tx'/autres : sautés (v1)
-    tracks[si].chunks.push({ off: off + 8n, size, key: false, id }); // vides inclus (ordinal)
+    if (suf !== "dc" && suf !== "db" && suf !== "wb") return; // 'tx'/others: skipped (v1)
+    tracks[si].chunks.push({ off: off + 8n, size, key: false, id }); // empty ones included (ordinal)
   };
   while (stack.length && guard++ < MAX_MOVI_CHUNKS) {
     const { off, end: e } = stack.pop();
@@ -435,9 +435,9 @@ async function walkMovi(source, movi, fileSize, tracks) {
     if (!hb || hb.length < 8) continue;
     const h = chunkHeader(hb, 0);
     if (h.isList) {
-      // Descend (quel que soit le type : 'rec ' ou autre).
+      // Descend (whatever the type: 'rec ' or other).
       const inner = off + 12n, iend = off + 12n + BigInt(h.size) - 4n;
-      // On traite séquentiellement : empile la suite, descend d'abord.
+      // Process sequentially: push the rest, descend first.
       stack.push({ off: off + 12n + BigInt(h.size) - 4n + BigInt((h.size - 4) & 1), end: e });
       stack.push({ off: inner, end: iend > e ? e : iend });
       void inner;
@@ -450,9 +450,9 @@ async function walkMovi(source, movi, fileSize, tracks) {
   }
 }
 
-/** H264 : détecte le format + construit avcC (SPS/PPS in-band). */
+/** H264: detect the format + build avcC (in-band SPS/PPS). */
 async function initH264(source, t) {
-  const strdAvcC = t.h264.avcC; // éventuel avcC fourni (rare en AVI)
+  const strdAvcC = t.h264.avcC; // possible provided avcC (rare in AVI)
   const keyChunks = t.chunks.filter((c) => c.key);
   const cands = (keyChunks.length ? keyChunks : t.chunks).slice(0, 10);
   for (const c of cands) {
@@ -466,14 +466,14 @@ async function initH264(source, t) {
     const det = detectH264Format(data) ?? "annexb";
     t.h264.format = det;
     if (det === "annexb") {
-      t.h264.avcC = null; // un strd-avcC serait incohérent avec des paquets Annex B
+      t.h264.avcC = null; // a strd-avcC would be inconsistent with Annex B packets
       const { sps, pps } = findParamSets(splitAnnexB(data));
       if (sps && pps) {
         t.h264.avcC = buildAvcC(sps, pps);
         break;
       }
     } else {
-      t.h264.avcC = strdAvcC; // avcc : seul un strd peut fournir l'avcC
+      t.h264.avcC = strdAvcC; // avcc: only a strd can provide the avcC
       break;
     }
   }
@@ -487,7 +487,7 @@ async function initH264(source, t) {
   }
 }
 
-/** Sniff du 1er chunk audio (tags 0xFFFE/inconnus) + ASC AAC de repli. */
+/** Sniff the 1st audio chunk (0xFFFE/unknown tags) + AAC ASC fallback. */
 async function sniffAudioTrack(source, t) {
   const c = t.chunks[0];
   let data;
@@ -510,12 +510,12 @@ async function sniffAudioTrack(source, t) {
       t.audioProfile = aacProfile(asc);
     }
   }
-  if (fam === "aac") t._aacAdts = true; // sniffé par sync ADTS → mode ADTS
+  if (fam === "aac") t._aacAdts = true; // sniffed by ADTS sync → ADTS mode
 }
 
-/** Gapless MP3-in-AVI : scanne les premiers chunks + le dernier à la
- * recherche du tag LAME (Xing/Info). Le faux tag "LAME4.0UUU" de ffmpeg
- * (ancillaire, sans magic Xing) est rejeté par parseLameTag. */
+/** Gapless MP3-in-AVI: scan the first chunks + the last one looking
+ * for the LAME tag (Xing/Info). ffmpeg's fake "LAME4.0UUU" tag
+ * (ancillary, without the Xing magic) is rejected by parseLameTag. */
 async function initMp3Gapless(source, t) {
   const ords = [];
   for (let i = 0; i < t.chunks.length && ords.length < 4; i++) {
@@ -547,10 +547,10 @@ async function initMp3Gapless(source, t) {
     }
   }
 }
-/** AAC-in-AVI : ffmpeg multiplexe des frames RAW (1 chunk = 1 frame 1024
- * échantillons, ASC dans strf), pas de l'ADTS. Certains muxers écrivent de
- * l'ADTS : on tranche en testant la sync sur les premiers chunks non vides
- * (le filler "Lavc" de tête ne doit pas faire voter : sync à 0 exigée). */
+/** AAC-in-AVI: ffmpeg multiplexes RAW frames (1 chunk = 1 frame of 1024
+ * samples, ASC in strf), not ADTS. Some muxers write
+ * ADTS: we decide by testing sync on the first non-empty chunks
+ * (the leading "Lavc" filler must not vote: sync at 0 required). */
 async function initAacMode(source, t) {
   let checked = 0;
   for (const c of t.chunks) {
@@ -571,14 +571,14 @@ async function initAacMode(source, t) {
   t._aacAdts = false;
 }
 
-/** Échantillons d'un chunk audio décodé (sans émission). `ord` = ordinal
- * du chunk (rogne du padding LAME sur le dernier, comme à l'émission). */
+/** Samples of a decoded audio chunk (without emitting). `ord` = chunk
+ * ordinal (trims LAME padding on the last one, as at emission). */
 function countChunkSamples(t, data, ord = t.cursor) {
   switch (t.family) {
     case "mp3": {
       let n = 0;
-      // Xing/Info : métadonnée sautée (cf. émission) ; le padding LAME
-      // rogne la durée du dernier vrai frame.
+      // Xing/Info: metadata skipped (cf. emission); LAME padding
+      // trims the duration of the last real frame.
       const frames = splitMp3Chunk(data).filter(
         (f) => !parseXing(data.subarray(f.off, f.off + f.len)));
       const last = t._lamePad > 0 && ord === t._lastAudioOrd;
@@ -605,7 +605,7 @@ function countChunkSamples(t, data, ord = t.cursor) {
         for (const f of splitAdtsChunk(data)) n += f.samples;
         return n;
       }
-      // RAW (cas ffmpeg) : 1 chunk = 1 frame = 1024 échantillons, sauf filler.
+      // RAW (ffmpeg case): 1 chunk = 1 frame = 1024 samples, except filler.
       if (isLavcFiller(data)) return 0;
       return data.length ? 1024 : 0;
     }
@@ -614,15 +614,15 @@ function countChunkSamples(t, data, ord = t.cursor) {
   }
 }
 
-/** Étend cum[] (échantillons cumulés par chunk) jusqu'à couvrir `unit`.
- * cum[i] = échantillon de départ du chunk i ; cum[0] = 0 (−delay en
- * gapless LAME). L'émission (packetsForChunk) pose cum[cursor+1] à chaque
- * séquentielle les bases existent toujours. Seul un seek peut sauter par
- * dessus des chunks non mesurés : extendCum les mesure alors en relisant
- * leurs données (cache 1MiB : borné et paresseux). */
+/** Extend cum[] (cumulative samples per chunk) until it covers `unit`.
+ * cum[i] = starting sample of chunk i; cum[0] = 0 (−delay in
+ * gapless LAME). Emission (packetsForChunk) sets cum[cursor+1] on each
+ * sequential pass so the bases always exist. Only a seek can skip over
+ * unmeasured chunks: extendCum then measures them by re-reading
+ * their data (1MiB cache: bounded and lazy). */
 async function extendCum(lib, name, t, unit) {
   for (;;) {
-    const i = t.cum.length - 1; // chunk à mesurer
+    const i = t.cum.length - 1; // chunk to measure
     if (i >= t.chunks.length) break;
     if (t.cum[i] >= unit && i > 0) break;
     const c = t.chunks[i];
@@ -638,7 +638,7 @@ async function extendCum(lib, name, t, unit) {
   }
 }
 
-/** Lecture bornée → { res:0|-11, eof, byIdx }. Fusion par offset fichier. */
+/** Bounded read → { res:0|-11, eof, byIdx }. Merged by file offset. */
 export async function readAvi(session, lib, name, opts = {}) {
   const limit = BigInt(opts.limit ?? 524288);
   const byIdx = {};
@@ -659,11 +659,11 @@ export async function readAvi(session, lib, name, opts = {}) {
     const t = tracks[bi];
     const c = t.chunks[t.cursor];
     if (c.size === 0) {
-      // Chunk vide (padding) : consomme l'ordinal, n'émet rien.
-      // cum[cursor+1] est posé par packetsForChunk après émission ; ici
-      // aucun paquet ne sort, on propage la base (index dense cohérent).
-      // NOTE : ne JAMAIS mettre continue AVANT d'avoir vérifié que la
-      // boucle progresse (voir garde-fou ci-dessous).
+      // Empty chunk (padding): consumes the ordinal, emits nothing.
+      // cum[cursor+1] is set by packetsForChunk after emission; here
+      // no packet comes out, so propagate the base (consistent dense index).
+      // NOTE: NEVER put continue BEFORE checking that the
+      // loop progresses (see guard below).
       if (t.ffCodecType === T_AUDIO && t.cum[t.cursor + 1] === undefined) {
         t.cum[t.cursor + 1] = t.cum[t.cursor] ?? 0n;
       }
@@ -678,7 +678,7 @@ export async function readAvi(session, lib, name, opts = {}) {
       return { res: -11, eof: false, byIdx };
     }
     if (!data || data.length < c.size) {
-      t.cursor++; // chunk illisible : saute (pas de boucle infinie)
+      t.cursor++; // unreadable chunk: skip (no infinite loop)
       continue;
     }
     const pkts = packetsForChunk(t, c, data, session.avi.hasIndex);
@@ -695,7 +695,7 @@ export async function readAvi(session, lib, name, opts = {}) {
 
 function packetsForChunk(t, c, data, hasIndex) {
   if (t.ffCodecType === T_VIDEO) {
-    const ord = t.cursor; // ordinal fichier (vides inclus : parité ffprobe)
+    const ord = t.cursor; // file ordinal (empty ones included: ffprobe parity)
     const pts = t.frameDurNs > 0n ? Number(BigInt(ord) * t.frameDurNs) : 0;
     let payload = data;
     let key = c.key;
@@ -714,20 +714,20 @@ function packetsForChunk(t, c, data, hasIndex) {
       time_base_num: 1, time_base_den: 1000000000, duration: dur, key: !!key,
     }];
   }
-  // Audio : découpe + pts cumulés.
-  // NOTE (transfert inter-workers) : chaque paquet doit POSSEDER son buffer
-  // (pas de subarray partagé) — voir demux-worker collectTransfer. Les
-  // découpes (MP3/ADTS/(E)AC-3) sont donc copiées.
-  // Si le chunk ne donne aucun échantillon (filler "Lavc" ffmpeg en tête
-  // d'AAC-in-AVI, junk), on n'émet rien MAIS on pose cum[cursor+1] = base
-  // (cohérence de l'index dense).
+  // Audio: split + cumulative pts.
+  // NOTE (inter-worker transfer): each packet must OWN its buffer
+  // (no shared subarray) — see demux-worker collectTransfer. The
+  // splits (MP3/ADTS/(E)AC-3) are therefore copied.
+  // If the chunk yields no samples (ffmpeg "Lavc" filler at the start
+  // of AAC-in-AVI, junk), we emit nothing BUT set cum[cursor+1] = base
+  // (dense index consistency).
   const sr = t.timescale || t.sampleRate || 1;
   const base = t.cum[t.cursor] ?? 0n;
   let acc = 0;
   const out = [];
   const pushPcm = (samples, bytes) => {
-    // Gapless LAME : cum[0] = −delay → pts négatifs clampés à 0 (le player
-    // compare des horloges ; le relatif reste exact à l'échantillon).
+    // Gapless LAME: cum[0] = −delay → negative pts clamped to 0 (the player
+    // compares clocks; the relative value stays sample-exact).
     const q = base + BigInt(acc);
     const ts = q <= 0n ? 0 : nsSamp(q, sr);
     out.push({
@@ -742,11 +742,11 @@ function packetsForChunk(t, c, data, hasIndex) {
   if (t.family === "mp3") {
     const frames = splitMp3Chunk(data).filter(
       (f) => !parseXing(data.subarray(f.off, f.off + f.len)));
-    // Dernier chunk audio : le padding LAME rogne la durée du dernier paquet.
+    // Last audio chunk: LAME padding trims the duration of the last packet.
     const last = t._lamePad > 0 && t.cursor === t._lastAudioOrd;
     frames.forEach((f, i) => {
-      // Frame Xing/Info : métadonnée, pas de l'audio (comme mp3-demux ;
-      // ffprobe l'émet en AVI — divergence documentée d'1 paquet).
+      // Xing/Info frame: metadata, not audio (like mp3-demux;
+      // ffprobe emits it in AVI — documented 1-packet divergence).
       const raw = data.subarray(f.off, f.off + f.len);
       const spf = last && i === frames.length - 1 ? Math.max(1, f.spf - t._lamePad) : f.spf;
       pushPcm(spf, Uint8Array.from(raw));
@@ -754,7 +754,7 @@ function packetsForChunk(t, c, data, hasIndex) {
   } else if (t.family === "ac3" || t.family === "eac3") {
     const frames = splitAc3Frames(data);
     if (!frames.length) {
-      // Chunk sans sync (padding) : 0 échantillon, cum inchangé.
+      // Chunk without sync (padding): 0 samples, cum unchanged.
     }
     for (const f of frames) {
       const n = ac3FrameSamples(f) || (t.family === "ac3" ? 1536 : 0);
@@ -768,29 +768,29 @@ function packetsForChunk(t, c, data, hasIndex) {
     if (n > 0) pushPcm(n, data);
   } else if (t.family === "aac") {
     if (t._aacAdts) {
-      // WebCodecs AAC veut du RAW (sans en-têtes ADTS) : on les retire.
-      // Le 1er chunk ffmpeg ("Lavc…", filler de délai) n'a pas de sync :
-      // 0 paquet, cum inchangé (l'audio démarre au 1er vrai ADTS).
+      // WebCodecs AAC wants RAW (without ADTS headers): we strip them.
+      // The 1st ffmpeg chunk ("Lavc…", delay filler) has no sync:
+      // 0 packets, cum unchanged (audio starts at the 1st real ADTS).
       for (const f of splitAdtsChunk(data)) {
         pushPcm(f.samples, Uint8Array.from(data.subarray(f.off + f.hdr, f.off + f.len)));
       }
     } else if (!isLavcFiller(data)) {
-      // RAW ffmpeg : 1 chunk = 1 frame AAC (1024 échantillons), tel quel.
-      // `data` est déjà un buffer propre à ce chunk (lib.read).
+      // RAW ffmpeg: 1 chunk = 1 AAC frame (1024 samples), as-is.
+      // `data` is already a buffer owned by this chunk (lib.read).
       pushPcm(1024, data);
     }
-    // Filler "Lavc" : 0 paquet, cum inchangé (cf. commentaire d'en-tête).
+    // "Lavc" filler: 0 packets, cum unchanged (cf. header comment).
   } else {
-    // Audio inconnu : paquet brut (le décodeur échouera proprement).
+    // Unknown audio: raw packet (the decoder will fail cleanly).
     pushPcm(0, data);
   }
-  // cum[cursor+1] : borne de fin du chunk (l'émission mesure en même temps :
-  // pas de double lecture, et le comptage vaut pour les paquets émis).
+  // cum[cursor+1]: end bound of the chunk (emission measures at the same
+  // time: no double read, and the count applies to the emitted packets).
   t.cum[t.cursor + 1] = base + BigInt(acc);
   return out;
 }
 
-/** IDR présent dans un chunk avcc (repli sans idx1 ; SPS/PPS en tête). */
+/** IDR present in an avcc chunk (fallback without idx1; SPS/PPS at the start). */
 function keyIsIdrAvcc(data) {
   try {
     return nalsHaveIdr(avccNals(data));
@@ -813,13 +813,13 @@ function avccNals(data) {
   return out;
 }
 
-/** Seek : vidéo par ordinal+clé, audio par cumul exact (extension paresseuse). */
-/** Sonde clé d'un chunk vidéo sans idx1 (cache dans c.key).
- * H264 : chunk CONTENANT une NAL IDR (les IDR ffmpeg commencent par
- * SPS/PPS/SEI — même règle qu'à l'émission) ; autres codecs : pas
- * d'info → false (seek à l'ordinal, approximatif documenté). Rater un
- * IDR ne casse rien (départ plus tôt) ; un faux positif si (extradata
- * avcC de secours : l'IDR reste décodable). */
+/** Seek: video by ordinal+key, audio by exact cumulative samples (lazy extension). */
+/** Probe the key flag of a video chunk without idx1 (cached in c.key).
+ * H264: chunk CONTAINING an IDR NAL (ffmpeg IDRs start with
+ * SPS/PPS/SEI — same rule as at emission); other codecs: no
+ * info → false (seek by ordinal, documented as approximate). Miss an
+ * IDR breaks nothing (starts earlier); a false positive is fine (fallback
+ * avcC extradata: the IDR remains decodable). */
 async function probeKeyChunk(lib, name, t, k) {
   const c = t.chunks[k];
   if (c.key || c.size === 0 || !c.size) return c.key;
@@ -836,12 +836,12 @@ async function probeKeyChunk(lib, name, t, k) {
     let p = 0;
     while (p + 5 <= head.length) {
       const l = (head[p] * 0x1000000) + ((head[p + 1] << 16) | (head[p + 2] << 8) | head[p + 3]);
-      if (l <= 0 || p + 4 + l > c.size) break; // taille vs chunk réel (tête tronquée)
+      if (l <= 0 || p + 4 + l > c.size) break; // size vs real chunk (truncated head)
       if ((head[p + 4] & 0x1f) === 5) { isIdr = true; break; }
       p += 4 + l;
     }
   } else {
-    // Annex B : balaye les start codes de la tête (SPS/PPS/IDR en tête).
+    // Annex B: scan the start codes near the head (SPS/PPS/IDR at the start).
     for (let i = 0; i + 4 < head.length; i++) {
       if (head[i] === 0 && head[i + 1] === 0 &&
         (head[i + 2] === 1 || (head[i + 2] === 0 && head[i + 3] === 1))) {
@@ -850,12 +850,12 @@ async function probeKeyChunk(lib, name, t, k) {
       }
     }
   }
-  if (isIdr) c.key = true; // cache (cohérent avec l'émission sans idx1)
+  if (isIdr) c.key = true; // cache (consistent with emission without idx1)
   return isIdr;
 }
 
-/** Seek audio par échantillons cumulés (avec ou sans idx1 : extendCum
- * paresseux + dichotomie, troncature de cum au curseur). */
+/** Seek audio by cumulative samples (with or without idx1: lazy
+ * extendCum + binary search, truncate cum at the cursor). */
 async function seekAudioCum(session, lib, name, t, targetNs) {
   const sr = t.timescale || t.sampleRate || 1;
   const unit = (BigInt(targetNs < 0n ? 0n : targetNs) * BigInt(sr)) / 1000000000n;
@@ -875,9 +875,9 @@ export async function seekAvi(session, lib, name, targetNs) {
   const tracks = session.avi.tracks;
   const hasIndex = session.avi.hasIndex;
   if (!hasIndex) {
-    // Sans idx1 : seek réel quand même. Vidéo H264 : ordinal + recul au
-    // précédent IDR sondé (têtes de chunks, cache) ; autres codecs :
-    // ordinal brut (pas d'info clé — approximatif). Audio : cum exact.
+    // Without idx1: real seek anyway. H264 video: ordinal + rewind to the
+    // previous probed IDR (chunk heads, cache); other codecs:
+    // raw ordinal (no key info — approximate). Audio: exact cum.
     for (const t of tracks) {
       if (!t.chunks.length) { t.cursor = 0; continue; }
       if (t.ffCodecType === T_VIDEO) {
@@ -921,8 +921,8 @@ export async function seekAvi(session, lib, name, targetNs) {
       let ord = Number(BigInt(targetNs < 0n ? 0n : targetNs) / dur);
       if (ord < 0) ord = 0;
       if (ord >= t.chunks.length) ord = t.chunks.length - 1;
-      // Recul keyframe en sautant les vides, puis avance past les vides
-      // (atterrir sur un vide casserait l'amorçage du décodeur).
+      // Rewind to the keyframe while skipping empty ones, then advance past empty ones
+      // (landing on an empty chunk would break decoder priming).
       let k = ord;
       while (k > 0 && (!t.chunks[k].key || t.chunks[k].size === 0)) k--;
       if (!t.chunks[k].key || t.chunks[k].size === 0) {
@@ -933,7 +933,7 @@ export async function seekAvi(session, lib, name, targetNs) {
       while (k < t.chunks.length && t.chunks[k].size === 0) k++;
       t.cursor = Math.min(Math.max(0, k), t.chunks.length);
     } else {
-      // Audio : unité = échantillons @sr (cum, cf. seekAudioCum).
+      // Audio: unit = samples @sr (cum, cf. seekAudioCum).
       await seekAudioCum(session, lib, name, t, targetNs);
     }
   }

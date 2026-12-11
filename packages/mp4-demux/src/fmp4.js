@@ -1,7 +1,7 @@
-// packages/mp4-demux/src/fmp4.js — parse moof/traf → échantillons fragmentés.
-// Entre : payload moof + offset fichier du moof + descripteurs init
-// (trex par track_ID, timescale par track_ID). Sortie : Map(trackId → sample[]),
-// même forme que buildProgressiveSamples (ticks piste, offsets absolus bigint).
+// packages/mp4-demux/src/fmp4.js — parse moof/traf → fragmented samples.
+// Input: moof payload + file offset of the moof + init descriptors
+// (trex by track_ID, timescale by track_ID). Output: Map(trackId → sample[]),
+// same shape as buildProgressiveSamples (track ticks, absolute bigint offsets).
 
 import { BR, children, findChild } from "./boxes.js";
 
@@ -59,7 +59,7 @@ function parseTrun(buf, start, end) {
   return t;
 }
 
-/** sdtp → tableau de bytes (1/échantillon), ou null. */
+/** sdtp → byte array (1 per sample), or null. */
 function parseSdtp(buf, start, end) {
   const r = new BR(buf, start);
   r.fullbox();
@@ -67,14 +67,14 @@ function parseSdtp(buf, start, end) {
 }
 
 /**
- * Parse un payload moof (SANS son en-tête).
+ * Parse a moof payload (WITHOUT its header).
  * @param {Uint8Array} buf payload [moofOff+hdr, moofEnd)
- * @param {bigint} moofOff offset fichier du début du moof (base par défaut)
- * @param {Map<number,{trex,timescale}>} init par track_ID
+ * @param {bigint} moofOff file offset of the start of the moof (default base)
+ * @param {Map<number,{trex,timescale}>} init by track_ID
  */
 export function parseMoof(buf, moofOff, moofEnd, init) {
   const out = new Map(); // trackId -> sample[]
-  // buf couvre exactement [moofOff, moofEnd) : enfants relatifs à 0.
+  // buf covers exactly [moofOff, moofEnd): children relative to 0.
   for (const t of children(buf, 0, buf.length)) {
     if (t.type !== "traf") continue;
     parseTraf(buf, t.start, t.end, moofOff, init, out);
@@ -88,7 +88,7 @@ function parseTraf(buf, start, end, moofOff, init, out) {
   const tfhd = parseTfhd(buf, tfhdBox.start, tfhdBox.end);
   if (tfhd.flags & TFHD_DUR_EMPTY) return;
   const ini = init.get(tfhd.trackId);
-  if (!ini) return; // piste inconnue du moov init
+  if (!ini) return; // track unknown to the moov init
   const trex = ini.trex ?? {};
   const tfdtBox = findChild(buf, start, end, "tfdt");
   let dts = tfdtBox ? parseTfdt(buf, tfdtBox.start, tfdtBox.end) : 0n;
@@ -111,7 +111,7 @@ function parseTraf(buf, start, end, moofOff, init, out) {
       const cts = e.cts ?? 0;
       let key = !(flags & NON_SYNC_FLAG);
       if (sdtp && (e.flags === undefined && tfhd.defFlags === undefined && trex.defFlags === undefined)) {
-        // Pas d'info de sync par flags : sdtp (depends==2 → clé).
+        // No sync info from flags: sdtp (depends==2 → key).
         const sd = sdtp[i];
         if (sd !== undefined) key = ((sd >> 4) & 3) === 2;
       }

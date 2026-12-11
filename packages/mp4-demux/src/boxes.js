@@ -1,8 +1,8 @@
-// packages/mp4-demux/src/boxes.js — lecteur bas niveau de boîtes ISO-BMFF.
-// Big-endian strict, offsets en Number (buffers bornés), tailles en bigint.
-// Convention : toute boîte = { type, off, hdr, start, end } où [off,end) couvre
-// l'en-tête + payload, [start,end) le payload. size==0 → jusqu'à parentEnd
-// (top-level : jusqu'à EOF). size==1 → largesize u64.
+// packages/mp4-demux/src/boxes.js — low-level ISO-BMFF box reader.
+// Strict big-endian, offsets as Number (bounded buffers), sizes as bigint.
+// Convention: every box = { type, off, hdr, start, end } where [off,end) covers
+// the header + payload, [start,end) the payload. size==0 → up to parentEnd
+// (top-level: up to EOF). size==1 → largesize u64.
 
 export class BR {
   constructor(buf, pos = 0) { this.b = buf; this.p = pos; }
@@ -42,44 +42,44 @@ export class BR {
     return s;
   }
   fullbox() { const v = this.u8(); const f = this.u24(); return { version: v, flags: f }; }
-  #need(n) { if (this.p + n > this.b.length) throw new RangeError(`boîte tronquée (veut ${n}, reste ${this.left})`); }
+  #need(n) { if (this.p + n > this.b.length) throw new RangeError(`truncated box (wants ${n}, left ${this.left})`); }
 }
 
-/** Lit l'en-tête d'une boîte à `pos` dans `buf`. `parentEnd` borne size==0. */
+/** Read a box header at `pos` in `buf`. `parentEnd` bounds size==0. */
 export function readBoxHeader(buf, pos, parentEnd) {
-  if (pos + 8 > buf.length) throw new RangeError("en-tête de boîte tronqué");
+  if (pos + 8 > buf.length) throw new RangeError("truncated box header");
   const size32 = (buf[pos] * 0x1000000) + ((buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3]);
   const type = String.fromCharCode(buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]);
   let hdr = 8;
   let total;
   if (size32 === 1) {
-    if (pos + 16 > buf.length) throw new RangeError("largesize tronqué");
+    if (pos + 16 > buf.length) throw new RangeError("truncated largesize");
     let v = 0n;
     for (let i = 0; i < 8; i++) v = (v << 8n) | BigInt(buf[pos + 8 + i]);
     hdr = 16;
     total = v;
   } else if (size32 === 0) {
-    total = BigInt(parentEnd - pos); // jusqu'à la fin du parent
+    total = BigInt(parentEnd - pos); // up to the end of the parent
   } else {
     total = BigInt(size32);
   }
-  if (total < BigInt(hdr)) throw new Error(`boîte ${type} trop petite (${total})`);
+  if (total < BigInt(hdr)) throw new Error(`box ${type} too small (${total})`);
   const end = pos + Number(total > BigInt(buf.length) ? BigInt(buf.length) : total);
   return { type, off: pos, hdr, start: pos + hdr, end, size: total };
 }
 
-/** Itère les boîtes filles dans buf[start,end). */
+/** Iterate child boxes in buf[start,end). */
 export function* children(buf, start, end) {
   let p = start;
   while (p + 8 <= end) {
     const b = readBoxHeader(buf, p, end);
     yield b;
-    if (b.end <= p) break; // garde-fou
+    if (b.end <= p) break; // guard
     p = b.end;
   }
 }
 
-/** Cherche le premier enfant `type` (retourne la boîte ou null). */
+/** Find the first child `type` (returns the box or null). */
 export function findChild(buf, start, end, type) {
   for (const b of children(buf, start, end)) {
     if (b.type === type) return b;

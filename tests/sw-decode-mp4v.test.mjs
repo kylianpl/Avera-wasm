@@ -1,10 +1,10 @@
-// tests/sw-decode-mp4v.test.mjs — décodeur logiciel MPEG-4 ASP et cousins.
-// Bridge FFmpeg decode-only (vendor/mp4v) : mpeg4 (XVID/DIVX), h263,
-// mjpeg (420/422/444 → I420). Référence native bit-exacte (MD5) pour les
-// chemins 420, moyennes + déterminisme pour 422/444 (rééchantillonnage C).
-// Note : le natif duplique la frame en position 2 sur les fixtures avec
-// chunk vide (76 frames pour 75 paquets) — mapping pris en compte, et notre
-// sortie (75 frames propres) est la référence saine.
+// tests/sw-decode-mp4v.test.mjs — software MPEG-4 ASP decoder and relatives.
+// FFmpeg decode-only bridge (vendor/mp4v): mpeg4 (XVID/DIVX), h263,
+// mjpeg (420/422/444 → I420). Bit-exact native reference (MD5) for the
+// 420 paths, means + determinism for 422/444 (C resampling).
+// Note: the native build duplicates the frame at position 2 on fixtures with
+// an empty chunk (76 frames for 75 packets) — mapping accounted for, and our
+// output (75 clean frames) is the healthy reference.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -19,8 +19,8 @@ import {
 const FIX = (n) => new URL(`./fixtures/${n}`, import.meta.url);
 const md5 = (b) => createHash("md5").update(b).digest("hex");
 
-// MD5 natifs (ffmpeg 8.1.2 -- non, 9.0.1 -threads 1 -f rawvideo) par frame.
-// Les 3s ont un doublon natif en position 2 (chunk vide ffmpeg) : mapping i<2→i, i≥2→i+1.
+// Native MD5s (ffmpeg 8.1.2 -- no, 9.0.1 -threads 1 -f rawvideo) per frame.
+// The 3s have a native duplicate at position 2 (ffmpeg empty chunk): mapping i<2→i, i≥2→i+1.
 const REF_XVID = [
   "0fac011b450ebd5e3306269b9de77ae3", "8b9b7da28ab3839c296b607b9b0ee8ad", "8b9b7da28ab3839c296b607b9b0ee8ad", "8bdd76104f8e6d2a4029eaa69f1f8eca",
   "bf6540728fec1d6059f91b97dae64d20", "2f2fdd1eb5d666ef9c648042b4950451", "5bb47fc8bb7548638d9e005f9cc3032d", "fdf5bfc3e6beeb1a149a61ef0ee7f0f0",
@@ -84,10 +84,10 @@ const REF_M420 = [
   "70e2ffeaf475a810f59e44b7ac7e41cc", "e0d3e22696f57b4f1ffa0ad8806d1cd6", "7b4e08ce54c06a2a36b9b17848a17b36", "fbcc6b534257a242295e6579b3388383",
   "aadf76d69163844fce80a76ae0d2ef47", "028fb0f8989f23e4d345a2aa96f3be36", "a9a87745c282e84000ad9947aeab4e07", "ded8f9aeb330dac35c2d728b94475e2d",
 ];
-// Moyennes natives [Y,U,V] par frame (422/444 : rééchantillonnage C vs SIMD, tolérance).
+// Native means [Y,U,V] per frame (422/444: C resampling vs SIMD, tolerance).
 const REF_M422_MEANS = [[127.01, 126.8, 124.26], [127.12, 126.76, 124.34], [127.24, 126.72, 124.3], [127.28, 126.78, 124.37], [127.32, 126.8, 124.36], [127.31, 126.86, 124.43], [127.31, 126.93, 124.51], [127.31, 127, 124.58], [127.3, 127.07, 124.49], [127.29, 127.16, 124.37], [127.31, 127.23, 124.27], [127.28, 127.29, 124.17], [127.25, 127.4, 124.14], [127.29, 127.37, 124.09], [127.35, 127.25, 124.12], [127.33, 127.23, 124.23], [127.35, 127.11, 124.32], [127.36, 127.05, 124.42], [127.38, 126.95, 124.42], [127.37, 126.93, 124.37], [127.42, 126.8, 124.27], [127.38, 126.75, 124.27], [127.36, 126.69, 124.31], [127.34, 126.62, 124.21], [127.36, 126.54, 124.1]];
 const REF_M444_MEANS = [[127.01, 126.78, 124.23], [127.12, 126.75, 124.31], [127.24, 126.71, 124.27], [127.28, 126.77, 124.34], [127.32, 126.78, 124.33], [127.31, 126.85, 124.4], [127.31, 126.91, 124.49], [127.31, 126.99, 124.55], [127.3, 127.05, 124.46], [127.29, 127.14, 124.35], [127.31, 127.22, 124.24], [127.28, 127.28, 124.14], [127.25, 127.39, 124.12], [127.29, 127.35, 124.06], [127.35, 127.24, 124.09], [127.33, 127.21, 124.2], [127.35, 127.1, 124.29], [127.36, 127.04, 124.4], [127.38, 126.94, 124.4], [127.37, 126.92, 124.34], [127.42, 126.79, 124.24], [127.38, 126.74, 124.24], [127.36, 126.69, 124.27], [127.34, 126.6, 124.18], [127.36, 126.52, 124.06]];
-// Nos MD5 (déterminisme du build WASM versionné).
+// Our MD5s (determinism of the versioned WASM build).
 const OUR_M422 = [
   "6661ba472a4054ea0e2de17afd08b93f", "ed25100c6bcb1817b28636afd38127e8", "49a2180ad2c5249a156170406097245a", "7fdce2a63df3c6304fb1b2360ff4c857",
   "4cdb48cc82b2670997324bb2f80a98c7", "1a5a8bbe5c1a8143bfc7d4a18bf5f75f", "72e377c1fd61cceaf295fb8726615356", "ea7a06ba2218fef695f87af241cc8520",
@@ -107,8 +107,8 @@ const OUR_M444 = [
   "b85d78aa559e8569b2b02047edf206a4",
 ];
 
-// Mapping référence : doublon natif en position 2 (chunk vide ffmpeg).
-// Si la réf a une frame de plus (le doublon), on saute l'index 2.
+// Reference mapping: native duplicate at position 2 (ffmpeg empty chunk).
+// If the ref has one extra frame (the duplicate), skip index 2.
 const refIdx = (i, refLen, oursLen) => (refLen === oursLen + 1 && i >= 2 ? i + 1 : i);
 
 async function openAviPackets(path) {
@@ -157,11 +157,11 @@ function frameMeans(f, w, h) {
 }
 
 describe("sw-decode-mp4v", () => {
-  it("xvid → 75 frames 640x360 bit-exactes vs natif", async () => {
+  it("xvid → 75 frames 640x360 bit-exact vs native", async () => {
     const { v, pkts } = await openAviPackets(FIX("avi-xvid-mp3.avi"));
     assert.equal(pkts.length, 75);
     const frames = await decodeAll(v.codecpar, "mpeg4", pkts);
-    assert.equal(frames.length, REF_XVID.length - 1); // -1 : doublon natif
+    assert.equal(frames.length, REF_XVID.length - 1); // -1: native duplicate
     for (const f of frames) {
       assert.equal(f.format, 0);
       assert.equal(f.width, 640);
@@ -171,7 +171,7 @@ describe("sw-decode-mp4v", () => {
     frames.forEach((f, i) => assert.equal(md5(f.data), REF_XVID[refIdx(i, REF_XVID.length, frames.length)], `frame ${i}`));
   });
 
-  it("h263 → 75 frames 352x288 bit-exactes vs natif", async () => {
+  it("h263 → 75 frames 352x288 bit-exact vs native", async () => {
     const { v, pkts } = await openAviPackets(FIX("avi-h263-mp3.avi"));
     assert.equal(pkts.length, 75);
     const frames = await decodeAll(v.codecpar, "h263", pkts);
@@ -183,14 +183,14 @@ describe("sw-decode-mp4v", () => {
     });
   });
 
-  it("mjpeg 420 → 75 frames bit-exactes vs natif", async () => {
+  it("mjpeg 420 → 75 frames bit-exact vs native", async () => {
     const { v, pkts } = await openAviPackets(FIX("avi-mjpeg-420.avi"));
     const frames = await decodeAll(v.codecpar, "mjpeg", pkts);
     assert.equal(frames.length, REF_M420.length - 1);
     frames.forEach((f, i) => assert.equal(md5(f.data), REF_M420[refIdx(i, REF_M420.length, frames.length)], `frame ${i}`));
   });
 
-  it("mjpeg 422/444 → contenu fidèle (moyennes) + déterminisme", async () => {
+  it("mjpeg 422/444 → faithful content (means) + determinism", async () => {
     for (const [fix, means, ours, n] of [
       ["avi-mjpeg-422.avi", REF_M422_MEANS, OUR_M422, 25],
       ["avi-mjpeg-444.avi", REF_M444_MEANS, OUR_M444, 25],
@@ -199,21 +199,21 @@ describe("sw-decode-mp4v", () => {
       const frames = await decodeAll(v.codecpar, "mjpeg", pkts);
       assert.equal(frames.length, n);
       frames.forEach((f, i) => {
-        assert.equal(md5(f.data), ours[i], `${fix} frame ${i} (déterminisme)`);
+        assert.equal(md5(f.data), ours[i], `${fix} frame ${i} (determinism)`);
         const m = frameMeans(f, 640, 360);
         for (let c = 0; c < 3; c++) {
-          assert.ok(Math.abs(m[c] - means[i][c]) < 1.0, `${fix} f${i} voie${c} : ${m[c].toFixed(2)} vs ${means[i][c]}`);
+          assert.ok(Math.abs(m[c] - means[i][c]) < 1.0, `${fix} f${i} channel${c} : ${m[c].toFixed(2)} vs ${means[i][c]}`);
         }
       });
     }
   });
 
-  it("reset() → reprise déterministe bit-exacte (depuis une clé)", async () => {
+  it("reset() → deterministic bit-exact resume (from a keyframe)", async () => {
     const { v, pkts } = await openAviPackets(FIX("avi-xvid-mp3.avi"));
     const ref = await decodeAll(v.codecpar, "mpeg4", pkts);
-    // Reprise post-seek = depuis une keyframe (comme le demux : recul clé).
+    // Post-seek resume = from a keyframe (like the demux: key rollback).
     const at = pkts.findIndex((p, i) => i >= 20 && p.key);
-    assert.ok(at > 0, "clé trouvée");
+    assert.ok(at > 0, "keyframe found");
     const s = await createMP4VSession(v.codecpar, "mpeg4");
     try {
       let t = 0;
@@ -225,13 +225,13 @@ describe("sw-decode-mp4v", () => {
         t += 40000;
       }
       assert.equal(tail.length, ref.length - at);
-      tail.forEach((f, i) => assert.equal(md5(f.data), md5(ref[at + i].data), `reprise ${i}`));
+      tail.forEach((f, i) => assert.equal(md5(f.data), md5(ref[at + i].data), `resume ${i}`));
     } finally {
       s.destroy();
     }
   });
 
-  it("wiring compat : ff_init_decoder mp4v/h263/mjpeg + build msmpeg4", async () => {
+  it("compat wiring : ff_init_decoder mp4v/h263/mjpeg + msmpeg4 build", async () => {
     const { v } = await openAviPackets(FIX("avi-xvid-mp3.avi"));
     const [, ctx] = await ff_init_decoder(12, v.codecpar);
     try {
@@ -240,13 +240,13 @@ describe("sw-decode-mp4v", () => {
     } finally {
       await ff_free_decoder(ctx);
     }
-    // Décodeurs du build, sans fixture (pas d'encodeur) : création OK.
-    // (le v3 s'enregistre "msmpeg4" côté FFmpeg, particularité couverte ici)
+    // Build decoders, without a fixture (no encoder): creation OK.
+    // (v3 registers as "msmpeg4" on the FFmpeg side, a quirk covered here)
     for (const [family, decoder] of [["h263", "h263"], ["msmpeg4v1", "msmpeg4v1"],
         ["msmpeg4v2", "msmpeg4v2"], ["msmpeg4v3", "msmpeg4"]]) {
       const s = await createMP4VSession({ family, width: 352, height: 288 }, decoder);
       s.destroy();
     }
-    await assert.rejects(ff_init_decoder(99, {}), /non migré|invalide|SW fallback/);
+    await assert.rejects(ff_init_decoder(99, {}), /not migrated|invalid|SW fallback/);
   });
 });

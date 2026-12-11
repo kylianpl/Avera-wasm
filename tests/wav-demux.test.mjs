@@ -1,6 +1,6 @@
-// tests/wav-demux.test.mjs — démuxeur WAV/RIFF maison (PCM + flottant).
-// Fixtures figées (ffmpeg : sinus 440Hz 48kHz stéréo, 3s = 144000 frames) :
-//   wav-pcm16.wav   : PCM s16le (144000 frames, paquets 4096 → 35×4096+640)
+// tests/wav-demux.test.mjs — in-house WAV/RIFF demuxer (PCM + float).
+// Frozen fixtures (ffmpeg : 440Hz sine 48kHz stereo, 3s = 144000 frames) :
+//   wav-pcm16.wav   : PCM s16le (144000 frames, packets 4096 → 35×4096+640)
 //   wav-float32.wav : PCM f32le
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -51,7 +51,7 @@ function correlation(pcm, ch, channels, freq, sr) {
 }
 
 describe("wav-demux", () => {
-  it("open s16 → piste PCM, durée exacte 3.0s", async () => {
+  it("open s16 → PCM track, exact duration 3.0s", async () => {
     const { session, streams } = await openFile(FIX("wav-pcm16.wav"));
     assert.equal(session.kind, "wav");
     assert.equal(streams.length, 1);
@@ -66,23 +66,23 @@ describe("wav-demux", () => {
     assert.equal(dur / AV_TIME_BASE, 3.0);
   });
 
-  it("read s16 → 36 paquets, pts exacts au sample, EOF", async () => {
+  it("read s16 → 36 packets, sample-exact pts, EOF", async () => {
     const { session } = await openFile(FIX("wav-pcm16.wav"));
     const a = await readAll(session);
-    // 144000 = 35×4096 + 640 (dernier paquet court).
+    // 144000 = 35×4096 + 640 (last short packet).
     assert.equal(a.length, 36);
     assert.equal(a[0].pts, 0);
     for (let i = 0; i < a.length; i++) {
-      assert.equal(a[i].pts, Math.floor((i * 4096 * 1000000000) / SR), `paquet ${i}`);
+      assert.equal(a[i].pts, Math.floor((i * 4096 * 1000000000) / SR), `packet ${i}`);
       assert.equal(a[i].size, a[i].data.length);
     }
     assert.equal(a[35].duration, Math.floor((640 * 1000000000) / SR));
-    assert.ok(Math.abs(a[35].pts + a[35].duration - 3000000000) < 2); // arrondi ns
+    assert.ok(Math.abs(a[35].pts + a[35].duration - 3000000000) < 2); // ns rounding
     const [res] = await ff_read_frame_multi(session, {}, { limit: 262144 });
     assert.equal(res, AVERROR_EOF);
   });
 
-  it("s16 → pont SW bit-exact (corrélation sinus ≈ 1)", async () => {
+  it("s16 → bit-exact SW bridge (sine correlation ≈ 1)", async () => {
     const { session, streams } = await openFile(FIX("wav-pcm16.wav"));
     const [, ctx] = await ff_init_decoder(streams[0].codec_id, streams[0].codecpar);
     try {
@@ -93,14 +93,14 @@ describe("wav-demux", () => {
       const pcm = new Float32Array(out.reduce((n, f) => n + f.data.length, 0));
       let o = 0;
       for (const f of out) { pcm.set(f.data, o); o += f.data.length; }
-      assert.ok(correlation(pcm, 0, 2, 440, SR) > 0.9999, "voie 0");
-      assert.ok(correlation(pcm, 1, 2, 440, SR) > 0.9999, "voie 1");
+      assert.ok(correlation(pcm, 0, 2, 440, SR) > 0.9999, "channel 0");
+      assert.ok(correlation(pcm, 1, 2, 440, SR) > 0.9999, "channel 1");
     } finally {
       await ff_free_decoder(ctx);
     }
   });
 
-  it("float32 → lecture + seek exacts", async () => {
+  it("float32 → exact read + seek", async () => {
     const { session, streams } = await openFile(FIX("wav-float32.wav"));
     const cp = await ff_copyout_codecpar(streams[0].codecpar);
     assert.equal(cp.bitsPerSample, 32);
@@ -125,7 +125,7 @@ describe("wav-demux", () => {
     assert.ok(Math.abs(b[b.length - 1].pts + b[b.length - 1].duration - 3000000000) < 2);
   });
 
-  it("seek 0 → reprise ; seek hors-fin → EOF", async () => {
+  it("seek 0 → resume ; seek past end → EOF", async () => {
     const { session } = await openFile(FIX("wav-pcm16.wav"));
     await readAll(session);
     assert.equal(await av_seek_frame(session, 0, 0n, 0, 0), 0);

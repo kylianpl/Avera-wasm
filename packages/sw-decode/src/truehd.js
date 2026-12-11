@@ -1,31 +1,31 @@
-// packages/sw-decode/src/truehd.js — décodage logiciel TrueHD/MLP (fallback audio).
-// Backend : vendor/truehd/truehd.mjs (build decode-only FFmpeg truehd, LGPL-2.1+,
-// voir vendor/truehd/BUILD.md). Les navigateurs n'exposent TrueHD ni en
-// WebCodecs ni en MSE géré : quand isConfigSupported échoue, worker.js
-// bascule sur setupFallbackAudioDecoder → ff_init_decoder(dts).
+// packages/sw-decode/src/truehd.js — TrueHD/MLP software decoding (audio fallback).
+// Backend: vendor/truehd/truehd.mjs (decode-only FFmpeg truehd build, LGPL-2.1+,
+// see vendor/truehd/BUILD.md). Browsers expose TrueHD neither in
+// WebCodecs nor in managed MSE: when isConfigSupported fails, worker.js
+// switches to setupFallbackAudioDecoder → ff_init_decoder(dts).
 //
-// Contrat (même que le chemin libav historique) :
+// Contract (same as the historical libav path):
 //   - createTRUEHDSession(codecpar) -> session
-//     (codecpar = piste enrichie : { family:'truehd', channels,
-//     sampleRate|sample_rate, extradata? } — le TrueHD n'a pas
-//     d'extradata, les units sont auto-délimitées)
-//   - session.decode(packetBytes, ptsUs) -> frames[] (0 ou 1 frame)
+//     (codecpar = enriched track: { family:'truehd', channels,
+//     sampleRate|sample_rate, extradata? } — TrueHD has no
+//     extradata, units are self-delimiting)
+//   - session.decode(packetBytes, ptsUs) -> frames[] (0 or 1 frame)
 //     frame = { format:3 (FLT), sample_rate, channels, nb_samples,
-//       data:Float32Array ENTRELACÉ, pts (µs, Number), time_base_num:1,
-//       time_base_den:1000000 } — consommé tel quel par bufferAudioSamples
-//     (branche "LibAV frame / interleaved data").
-//   - session.reset()   -> flush post-seek (état overlap-add réinitialisé)
-//   - session.destroy() -> libération slot + tampons
+//       data:Float32Array INTERLEAVED, pts (µs, Number), time_base_num:1,
+//       time_base_den:1000000 } — consumed as-is by bufferAudioSamples
+//     ("LibAV frame / interleaved data" branch).
+//   - session.reset()   -> post-seek flush (overlap-add state reset)
+//   - session.destroy() -> release slot + buffers
 //
-// Le contexte natif accumule l'état inter-frames : décoder les paquets en
-// continu donne un PCM exact (vérifié bit-à-bit ±1e-6 contre le même
-// FFmpeg natif, cf. vendor/truehd/BUILD.md).
+// The native context accumulates inter-frame state: decoding packets
+// continuously yields exact PCM (verified bit-for-bit ±1e-6 against the same
+// native FFmpeg, cf. vendor/truehd/BUILD.md).
 import createTruehdModule from "../vendor/truehd/truehd.mjs";
 
-const FRAME_SAMPLES = 2560; // max échantillons/voie par unit TrueHD
-const MAX_FRAMES_PER_PACKET = 64; // borne tampon (units fines : 40 éch. @48k)
+const FRAME_SAMPLES = 2560; // max samples/channel per TrueHD unit
+const MAX_FRAMES_PER_PACKET = 64; // buffer bound (fine units: 40 samples @48k)
 const MAX_CHANNELS = 8;
-const IN_CAP = 65536; // une unit TrueHD fait au plus ~64 Ko
+const IN_CAP = 65536; // a TrueHD unit is at most ~64KB
 
 let modulePromise = null;
 async function loadModule() {
@@ -46,9 +46,9 @@ async function loadModule() {
 }
 
 const TRUEHD_ERRORS = {
-  "-1": "slot invalide", "-2": "tampon invalide", "-3": "paquet rejeté",
-  "-4": "erreur interne du décodeur", "-5": "format de sortie inattendu",
-  "-6": "paquet trop gros / layout changeant",
+  "-1": "invalid slot", "-2": "invalid buffer", "-3": "rejected packet",
+  "-4": "internal decoder error", "-5": "unexpected output format",
+  "-6": "packet too large / changing layout"
 };
 
 export class TRUEHDSession {
@@ -73,23 +73,23 @@ export class TRUEHDSession {
     const { api } = this;
     if (!packetBytes?.length) return [];
     if (packetBytes.length > IN_CAP) {
-      throw new Error(`[sw-dec] paquet ${this.codec} trop gros (${packetBytes.length} o)`);
+      throw new Error(`[sw-dec] ${this.codec} packet too large (${packetBytes.length} bytes)`);
     }
     api.mod.HEAPU8.set(packetBytes, this._inPtr);
     const n = api.decode(this.slot, this._inPtr, packetBytes.length,
       this._outPtr, this._outCap, this._pSr, this._pCh, this._pNb);
     if (n < 0) {
-      throw new Error(`[sw-dec] ${this.codec}: ${TRUEHD_ERRORS[String(n)] ?? `erreur ${n}`}`);
+      throw new Error(`[sw-dec] ${this.codec}: ${TRUEHD_ERRORS[String(n)] ?? `error ${n}`}`);
     }
     if (n === 0) return [];
     const H32 = api.mod.HEAP32;
     const sr = H32[this._pSr / 4];
     let ch = H32[this._pCh / 4];
     if (sr !== this.sampleRate) {
-      throw new Error(`[sw-dec] ${this.codec}: sr négocié ${sr} ≠ déclaré ${this.sampleRate}`);
+      throw new Error(`[sw-dec] ${this.codec}: negotiated sr ${sr} ≠ declared ${this.sampleRate}`);
     }
-    // Le ringbuffer audio est dimensionné sur les voies déclarées (codecpar).
-    // En pratique elles correspondent ; sinon on remappe sans casser le flux.
+    // The audio ring buffer is sized on the declared channels (codecpar).
+    // In practice they match; otherwise we remap without breaking the flow.
     let data;
     if (ch === this.channels) {
       data = new Float32Array(api.mod.HEAPF32.buffer, this._outPtr, n * ch).slice();
@@ -107,7 +107,7 @@ export class TRUEHDSession {
       ch = this.channels;
     }
     return [{
-      format: 3, // FLT (cf. fmtNames dans worker.js)
+      format: 3, // FLT (cf. fmtNames in worker.js)
       sample_rate: this.sampleRate,
       channels: ch,
       ch_layout_nb_channels: ch,
@@ -143,18 +143,18 @@ export class TRUEHDSession {
   }
 }
 
-/** Crée une session TrueHD depuis le codecpar (famille + voies + taux). */
+/** Create a TrueHD session from codecpar (family + channels + rate). */
 export async function createTRUEHDSession(codecpar) {
   const family = codecpar?.family;
   const codecId = 86060;
   const channels = Number(codecpar?.channels ?? codecpar?.channelCount ?? 0);
   const sampleRate = Number(codecpar?.sample_rate ?? codecpar?.sampleRate ?? 0);
   if (!channels || !sampleRate) {
-    throw new Error(`[sw-dec] ${family ?? "truehd?"}: codecpar incomplet (ch=${channels} sr=${sampleRate})`);
+    throw new Error(`[sw-dec] ${family ?? "truehd?"}: incomplete codecpar (ch=${channels} sr=${sampleRate})`);
   }
   const api = await loadModule();
   const slot = api.create(codecId);
-  if (slot < 0) throw new Error(`[sw-dec] truehd_create a échoué (${slot})`);
+  if (slot < 0) throw new Error(`[sw-dec] truehd_create failed (${slot})`);
   console.log(`[sw-dec] software decoder ${family} enabled (WASM FFmpeg): ${channels}ch ${sampleRate}Hz`);
   return new TRUEHDSession(api, slot, { codec: family, channels, sampleRate });
 }

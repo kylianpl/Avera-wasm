@@ -1,11 +1,11 @@
-// tests/sw-decode-dca.test.mjs — décodeur logiciel DTS core (Phase 4).
-// Bridge FFmpeg decode-only (vendor/dca) : frames DTS core BE décodées en
-// FLT entrelacé. Fixture extraite (8 frames core, 4ch 48kHz, 512 éch.) de
-// https://samples.ffmpeg.org/A-codecs/DTS/dts/3-1.dts (cores seuls, les
-// extensions HD intercalées sont ignorées — core seul, v1).
-// Le WASM (FFmpeg 8.1.2) et le natif (9.0.1) diffèrent au LSB près (DSP
-// float) : assertions RMS relatives (relerr natif ≤ 1e-4, vérifié) +
-// déterminisme strict (2 sessions + reprise post-flush bit-exactes).
+// tests/sw-decode-dca.test.mjs — software DTS core decoder (Phase 4).
+// FFmpeg decode-only bridge (vendor/dca): BE DTS core frames decoded to
+// interleaved FLT. Extracted fixture (8 core frames, 4ch 48kHz, 512 samples) from
+// https://samples.ffmpeg.org/A-codecs/DTS/dts/3-1.dts (cores only; interleaved
+// HD extensions are ignored — core only, v1).
+// The WASM (FFmpeg 8.1.2) and native (9.0.1) builds differ at the LSB (float
+// DSP): relative RMS assertions (native relerr ≤ 1e-4, verified) +
+// strict determinism (2 sessions + bit-exact post-flush resume).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -18,7 +18,7 @@ import {
 
 const FIX = (n) => new URL(`./fixtures/${n}`, import.meta.url);
 
-// RMS natifs (ffmpeg -threads 1 -c:a dca -f f32le) des 8 frames du fixture.
+// Native RMS (ffmpeg -threads 1 -c:a dca -f f32le) of the fixture's 8 frames.
 const REF_RMS = [0.003956, 0.007596, 0.007013, 0.005121, 0.005451, 0.007147, 0.006672, 0.007975];
 
 function rms(pcm) {
@@ -27,7 +27,7 @@ function rms(pcm) {
   return Math.sqrt(e / pcm.length);
 }
 
-/** Découpe le fixture brut en frames core (sync BE + fsize). */
+/** Split the raw fixture into core frames (BE sync + fsize). */
 function splitCores(data) {
   const out = [];
   let off = 0;
@@ -45,7 +45,7 @@ function splitCores(data) {
 }
 
 describe("sw-decode-dca", () => {
-  it("dts core → 8 frames 512 éch. 4ch 48kHz, niveaux natifs", async () => {
+  it("dts core → 8 frames 512 samples 4ch 48kHz, native levels", async () => {
     const data = await readFile(FIX("dts-core-4ch.dts"));
     const frames = splitCores(data);
     assert.equal(frames.length, 8);
@@ -53,12 +53,12 @@ describe("sw-decode-dca", () => {
     try {
       frames.forEach((f, i) => {
         const out = s.decode(f, i * 1000);
-        assert.equal(out.length, 1, `frame ${i} : 1 sortie`);
-        assert.equal(out[0].nb_samples, 512, `frame ${i} : 512 éch.`);
+        assert.equal(out.length, 1, `frame ${i} : 1 output`);
+        assert.equal(out[0].nb_samples, 512, `frame ${i} : 512 samples`);
         assert.equal(out[0].channels, 4);
         assert.equal(out[0].sample_rate, 48000);
-        assert.equal(out[0].format, 3); // FLT entrelacé
-        for (const v of out[0].data) assert.ok(Number.isFinite(v), `frame ${i} finie`);
+        assert.equal(out[0].format, 3); // interleaved FLT
+        for (const v of out[0].data) assert.ok(Number.isFinite(v), `frame ${i} finite`);
         const r = rms(out[0].data);
         assert.ok(Math.abs(r - REF_RMS[i]) / REF_RMS[i] < 1e-3, `frame ${i} rms=${r}`);
       });
@@ -67,7 +67,7 @@ describe("sw-decode-dca", () => {
     }
   });
 
-  it("déterminisme strict (2 sessions) + reprise post-flush exacte", async () => {
+  it("strict determinism (2 sessions) + exact post-flush resume", async () => {
     const data = await readFile(FIX("dts-core-4ch.dts"));
     const frames = splitCores(data);
     const s1 = await createDCASession({ family: "dts", channels: 4, sampleRate: 48000 });
@@ -77,7 +77,7 @@ describe("sw-decode-dca", () => {
       const b = s2.decode(frames[0], 0)[0].data;
       assert.equal(a.length, b.length);
       for (let i = 0; i < a.length; i++) assert.equal(a[i], b[i]);
-      // Reprise post-seek : flush puis même frame → bit-exact.
+      // Post-seek resume: flush then same frame → bit-exact.
       await avcodec_flush_buffers({ reset: () => s1.reset() });
       const c = s1.decode(frames[0], 0)[0].data;
       assert.equal(c.length, a.length);
@@ -88,7 +88,7 @@ describe("sw-decode-dca", () => {
     }
   });
 
-  it("wiring compat : ff_init_decoder dts", async () => {
+  it("compat wiring : ff_init_decoder dts", async () => {
     const [, ctx] = await ff_init_decoder(86056, { family: "dts", channels: 4, sampleRate: 48000 });
     try {
       const out = await ff_decode_multi(ctx, {}, {}, []);
@@ -96,10 +96,10 @@ describe("sw-decode-dca", () => {
     } finally {
       await ff_free_decoder(ctx);
     }
-    await assert.rejects(ff_init_decoder(99, {}), /non migré|invalide|SW fallback/);
+    await assert.rejects(ff_init_decoder(99, {}), /not migrated|invalid|SW fallback/);
   });
 
-  it("e2e mkv avc+dts-hd-ma → 75v+281a, SW decode s32p converti", async () => {
+  it("e2e mkv avc+dts-hd-ma → 75v+281a, SW decode s32p converted", async () => {
     const data = await readFile(FIX("mkv-avc-dts.mkv"));
     const lib = new CompatLib();
     await lib.mkblockreaderdev("t.mkv", data.length);
@@ -119,17 +119,17 @@ describe("sw-decode-dca", () => {
       assert.equal(res, 0);
       pkts.push(...(dict[a.index] ?? []));
     }
-    assert.equal(pkts.length, 281); // parité ffprobe (core+extensions HD)
-    // Les paquets HD (core+extensions) décodent en s32p→float dans le pont.
+    assert.equal(pkts.length, 281); // ffprobe parity (core+HD extensions)
+    // HD packets (core+extensions) decode as s32p→float in the bridge.
     const [, ctx] = await ff_init_decoder(a.codec_id, a.codecpar);
     try {
       const out = await ff_decode_multi(ctx, {}, {}, pkts.slice(0, 2));
-      assert.ok(out.length >= 1, "au moins 1 frame DTS-HD");
+      assert.ok(out.length >= 1, "at least 1 DTS-HD frame");
       assert.equal(out[0].channels, 4);
       assert.equal(out[0].sample_rate, 48000);
       assert.equal(out[0].format, 3);
       for (const v of out[0].data) assert.ok(Number.isFinite(v));
-      assert.ok(rms(out[0].data) > 0, "non-silencieux");
+      assert.ok(rms(out[0].data) > 0, "non-silent");
     } finally {
       await ff_free_decoder(ctx);
     }

@@ -1,16 +1,16 @@
-// packages/demux-compat/src/compat.js — interface "libav" pour app/worker.js,
-// adossée à packages/mkv-demux (JS prouvé) au lieu de libav.js.
-// Couvre D1–D10 (voir PLAN.md) : le worker ne change que ses imports.
-// SW fallback : décodage logiciel WASM HEVC (libde265, cf. packages/sw-decode),
-// branché sur ff_init_decoder/ff_decode_multi (voir en bas de fichier).
+// packages/demux-compat/src/compat.js — "libav" interface for app/worker.js,
+// backed by packages/mkv-demux (proven JS) instead of libav.js.
+// Covers D1–D10: the worker only changes its imports.
+// SW fallback: WASM software HEVC decoding (libde265, cf. packages/sw-decode),
+// wired into ff_init_decoder/ff_decode_multi (see bottom of file).
 //
-// Conventions : timebase paquets = nanosecondes (num=1, den=1e9) — les maths
-// du worker (pts*num/den, streamTimestamp) tombent juste ; seek en ns.
+// Conventions: packet timebase = nanoseconds (num=1, den=1e9) — the worker's
+// math (pts*num/den, streamTimestamp) comes out right; seek in ns.
 import { Reader, ID, parseTracks, parseChapters, parseCues, parseAttachments, pickCue } from "../../mkv-demux/src/ebml.js";
 import { parseBlock } from "../../mkv-demux/src/blocks.js";
 import { probeSource } from "../../mkv-demux/src/probe.js";
 
-// ---- Constantes FFmpeg (valeurs réelles, comparées par worker.js) ----
+// ---- FFmpeg constants (real values, compared by worker.js) ----
 export const AV_TIME_BASE = 1000000;
 export const AVSEEK_FLAG_BACKWARD = 1;
 export const AVERROR_EOF = -541478725;
@@ -22,7 +22,7 @@ export const AVMEDIA_TYPE_DATA = 2;
 export const AVMEDIA_TYPE_SUBTITLE = 3;
 export const AVMEDIA_TYPE_ATTACHMENT = 4;
 
-// Famille (interne) + codec_id FFmpeg + nom affichage, depuis CodecID MKV.
+// (Internal) family + FFmpeg codec_id + display name, from a MKV CodecID.
 function mapCodec(codecId, kind) {
   const c = codecId || "";
   const V = (family, id) => ({ family, type: AVMEDIA_TYPE_VIDEO, id });
@@ -47,7 +47,7 @@ function mapCodec(codecId, kind) {
   if (c.startsWith("A_VORBIS")) return A("vorbis", 86021);
   if (c.startsWith("A_FLAC")) return A("flac", 86028);
   if (c.startsWith("A_PCM")) return A("pcm", 65536);
-  if (c.startsWith("A_MLP")) return A("truehd", 86060); // MLP brut : même décodeur
+  if (c.startsWith("A_MLP")) return A("truehd", 86060); // raw MLP: same decoder
   if (c.startsWith("S_TEXT/UTF8")) return S("srt", 94225);
   if (c.startsWith("S_TEXT/ASS")) return S("ass", 94226);
   if (c.startsWith("S_HDMV/PGS")) return S("pgs", 94227);
@@ -74,7 +74,7 @@ export function ff_error(ret) {
   return `LibAV error ${ret}`;
 }
 
-// Profil/niveau H264 depuis avcC (pour le bridge) : idc + bit constrained.
+// H264 profile/level from avcC (for the bridge): idc + constrained bit.
 function avcProfileLevel(priv) {
   if (!priv || priv.length < 4 || priv[0] !== 1) return { profile: -1, level: -1 };
   return {
@@ -82,7 +82,7 @@ function avcProfileLevel(priv) {
     level: priv[3],
   };
 }
-// Profil audio FFmpeg depuis ASC (AAC) : AOT→profil (LC→LOW…).
+// FFmpeg audio profile from ASC (AAC): AOT→profile (LC→LOW…).
 function aacProfile(priv) {
   if (!priv || !priv.length) return -1;
   const aot = priv[0] >> 3;
@@ -92,7 +92,7 @@ function aacProfile(priv) {
   return aot;
 }
 
-// ---- Lecteur Range avec cache blocs 1MiB, servi par onblockread (worker) ----
+// ---- Range reader with 1MiB block cache, served by onblockread (worker) ----
 const BLOCK = 1048576;
 const CACHE_MAX = 48;
 
@@ -100,8 +100,8 @@ export class CompatLib {
   constructor() {
     this.vfs = new Map(); // name -> { size, blocks: Map<start, Uint8Array> }
     this.waiters = new Map(); // `${name}:${start}` -> [{resolve, reject}]
-    this.onblockread = null; // posé par worker.js
-    // Constantes (lues comme this.libav.X par worker.js).
+    this.onblockread = null; // set by worker.js
+    // Constants (read as this.libav.X by worker.js).
     this.AV_TIME_BASE = AV_TIME_BASE;
     this.AVSEEK_FLAG_BACKWARD = AVSEEK_FLAG_BACKWARD;
     this.AVERROR_EOF = AVERROR_EOF;
@@ -112,10 +112,10 @@ export class CompatLib {
     this.AVMEDIA_TYPE_DATA = AVMEDIA_TYPE_DATA;
     this.AVMEDIA_TYPE_SUBTITLE = AVMEDIA_TYPE_SUBTITLE;
     this.AVMEDIA_TYPE_ATTACHMENT = AVMEDIA_TYPE_ATTACHMENT;
-    this.libavjsMode = "demux-compat (sans libav)";
+    this.libavjsMode = "demux-compat (without libav)";
   }
-  // Espace de noms statique (remplace `LibAV.AVMEDIA_TYPE_*` du worker).
-  // (voir export LibAV plus bas)
+  // Static namespace (replaces the worker's `LibAV.AVMEDIA_TYPE_*`).
+  // (see LibAV export below)
   async init({ wasm = true } = {}) {
     if (wasm) {
       try {
@@ -141,12 +141,12 @@ export class CompatLib {
     const ws = this.waiters.get(key);
     this.waiters.delete(key);
     if (!v) {
-      for (const w of ws ?? []) w.reject(new Error("fichier inconnu"));
+      for (const w of ws ?? []) w.reject(new Error("unknown file"));
       return -1;
     }
     if (!data) {
       v.blocks.delete(BigInt(pos));
-      for (const w of ws ?? []) w.reject(new Error("lecture bloc rejetée"));
+      for (const w of ws ?? []) w.reject(new Error("block read rejected"));
       return -1;
     }
     const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
@@ -159,7 +159,7 @@ export class CompatLib {
   }
   #requestBlock(name, start) {
     const v = this.vfs.get(name);
-    if (!v) throw new Error("fichier inconnu");
+    if (!v) throw new Error("unknown file");
     const hit = v.blocks.get(start);
     if (hit) return Promise.resolve(hit);
     const key = `${name}:${start}`;
@@ -172,7 +172,7 @@ export class CompatLib {
         const i = ws.findIndex((w) => w.resolve === resolve);
         if (i >= 0) {
           ws.splice(i, 1);
-          reject(new Error("timeout bloc"));
+          reject(new Error("block timeout"));
         }
       }, 30000).unref?.();
       try {
@@ -182,12 +182,12 @@ export class CompatLib {
       }
     });
   }
-  /** Lecture [off, off+len) — assemble depuis les blocs (erreurs si trou). */
+  /** Read [off, off+len) — assembled from blocks (errors on a hole). */
   async read(name, off, len) {
     off = BigInt(off); len = BigInt(len);
     if (len <= 0n) return new Uint8Array(0);
     const v = this.vfs.get(name);
-    if (!v) throw new Error("fichier inconnu");
+    if (!v) throw new Error("unknown file");
     const end = off + len > v.size ? v.size : off + len;
     if (end <= off) return new Uint8Array(0);
     const out = new Uint8Array(Number(end - off));
@@ -204,19 +204,19 @@ export class CompatLib {
   }
 }
 
-// ---- Session démux (opaque, passée telle quelle au worker) ----
+// ---- Demux session (opaque, passed as-is to the worker) ----
 export async function ff_init_demuxer_file(lib, name) {
   const v = lib.vfs.get(name);
-  if (!v) throw new Error("fichier inconnu");
+  if (!v) throw new Error("unknown file");
   const source = {
     read: (off, len) => lib.read(name, off, len),
     getSize: async () => v.size,
   };
-  // Routeur de conteneur : FLAC, OggS, WAV, TS, EBML (MKV/WebM), ftyp (MP4/MOV/fMP4), MP3 ou AVI.
+  // Container router: FLAC, OggS, WAV, TS, EBML (MKV/WebM), ftyp (MP4/MOV/fMP4), MP3 or AVI.
   const head = await source.read(0n, 16);
   let isFlac = sniffFlac(head);
   if (!isFlac && head.length >= 10 && head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
-    // .flac taggé ID3v2 (rare) : fLaC après le tag (avant la branche MP3).
+    // ID3v2-tagged .flac (rare): fLaC after the tag (before the MP3 branch).
     const tag = flacId3Size(head);
     if (tag > 0) {
       try {
@@ -249,7 +249,7 @@ export async function ff_init_demuxer_file(lib, name) {
     return [session, streams];
   }
   if (head.length >= 1 && (head[0] === 0x47 || (head.length > 4 && head[4] === 0x47))) {
-    // TS/m2ts : stride 188/192 exige ~400o pour triple-sync — vérifie avant MP3/EBML.
+    // TS/m2ts: stride 188/192 requires ~400 bytes for triple-sync — check before MP3/EBML.
     try {
       const h512 = await source.read(0n, 512);
       if (sniffTs(h512)) {
@@ -400,7 +400,7 @@ export async function ff_init_demuxer_file(lib, name) {
   const idx = await probeSource(source);
   const tracksRaw = await source.read(idx.tracks.off, Number(idx.tracks.size)).then(parseTracks);
   const tracks = tracksRaw.map((t, i) => ({ ...t, index: i }));
-  // Enrichissement (bridge + codecpar) : famille, profil/niveau H264, profil AAC.
+  // Enrichment (bridge + codecpar): family, H264 profile/level, AAC profile.
   for (const t of tracks) {
     const m = mapCodec(t.codecId, t.kind);
     t.family = m.family;
@@ -408,22 +408,22 @@ export async function ff_init_demuxer_file(lib, name) {
     t.ffCodecType = m.type;
     t.profile = -1; t.level = -1; t.audioProfile = -1;
     const priv = t.codecPrivate ?? new Uint8Array(0);
-    t.extradata = priv; // alias : le bridge lit `extradata` (codecPrivate MKV)
+    t.extradata = priv; // alias: the bridge reads `extradata` (MKV codecPrivate)
     if (m.family === "h264") {
       const pl = avcProfileLevel(priv);
       t.profile = pl.profile; t.level = pl.level;
     }
     if (m.family === "aac") t.audioProfile = aacProfile(priv);
     if (m.family === "pcm") {
-      // Profondeur : BitDepth MKV (0 = absent → le pont refusera, propre).
+      // Depth: MKV BitDepth (0 = absent → the bridge will refuse, cleanly).
       t.bitsPerSample = Number(t.bitDepth ?? 0);
-      // A_PCM/FLOAT/IEEE = flottant (LE, vérifié) ; …/INT/BIG = big-endian.
+      // A_PCM/FLOAT/IEEE = float (LE, verified); …/INT/BIG = big-endian.
       t.isFloat = t.codecId.startsWith("A_PCM/FLOAT");
       t.isBigEndian = t.codecId.includes("/BIG");
     }
     if (m.family === "opus" && priv.length >= 12 &&
         priv[0] === 0x4f && priv[1] === 0x70 && priv[2] === 0x75 && priv[3] === 0x73) {
-      // OpusHead ("OpusHead", LE) : pre-skip à +10, @48kHz interne.
+      // OpusHead ("OpusHead", LE): pre-skip at +10, internal @48kHz.
       t._opusPreskip = priv[10] | (priv[11] << 8);
     } else {
       t._opusPreskip = 0;
@@ -484,7 +484,7 @@ export async function ff_init_demuxer_file(lib, name) {
       number: t.number,
       codec_type: t.ffCodecType,
       codec_id: t.ffCodecId,
-      codecpar: t, // objet piste interne (ff_copyout_codecpar + bridge l'exploitent)
+      codecpar: t, // internal track object (used by ff_copyout_codecpar + bridge)
       time_base_num: 1,
       time_base_den: 1000000000,
       metadata: t.name ? { title: t.name } : {},
@@ -525,10 +525,10 @@ export async function ff_copyout_codecpar(track) {
   };
 }
 
-// ---- D5 : durée/métadonnées/chapitres ----
+// ---- D5: duration/metadata/chapters ----
 export async function AVFormatContext_duration(session) {
   if (session.durationNs < 0n) return -1;
-  return Number(session.durationNs / 1000n); // ticks AV_TIME_BASE (µs)
+  return Number(session.durationNs / 1000n); // AV_TIME_BASE ticks (µs)
 }
 export async function AVFormatContext_metadata(_session) { return 0; }
 export async function ff_copyout_dict(_ptr) { return {}; }
@@ -542,13 +542,13 @@ export async function ff_get_demuxer_chapters(session) {
   }));
 }
 
-// Espace de noms pour `import { LibAV }` (remplace les statiques libav).
+// Namespace for `import { LibAV }` (replaces the libav statics).
 export const LibAV = {
   AVMEDIA_TYPE_UNKNOWN, AVMEDIA_TYPE_VIDEO, AVMEDIA_TYPE_AUDIO,
   AVMEDIA_TYPE_DATA, AVMEDIA_TYPE_SUBTITLE, AVMEDIA_TYPE_ATTACHMENT,
 };
 
-// Méthodes d'instance (worker.js appelle this.libav.*) — délégation fine.
+// Instance methods (worker.js calls this.libav.*) — thin delegation.
 const _m = CompatLib.prototype;
 _m.ff_init_demuxer_file = function (name) { return ff_init_demuxer_file(this, name); };
 _m.ff_read_frame_multi = function (s, p, o) { return ff_read_frame_multi(s, p, o); };
@@ -567,12 +567,12 @@ _m.ff_decode_multi = function (...a) { return ff_decode_multi(...a); };
 _m.ff_free_decoder = function (...a) { return ff_free_decoder(...a); };
 _m.avcodec_flush_buffers = function (...a) { return avcodec_flush_buffers(...a); };
 
-// ---- D6 : curseur paquet (opaque, compat gère son curseur) ----
+// ---- D6: packet cursor (opaque, compat manages its own cursor) ----
 export async function av_packet_alloc() { return {}; }
 
-// ---- Backend WASM optionnel (Phase 1B) : même parsing, en Rust.
-// Chargé à la demande (défaut ON quand dispo, ?nowasm=1 pour forcer JS).
-// Parité byte-exact prouvée (tests/demux-wasm-parity).
+// ---- Optional WASM backend (Phase 1B): same parsing, in Rust.
+// Loaded on demand (default ON when available, ?nowasm=1 to force JS).
+// Byte-exact parity proven (tests/demux-wasm-parity).
 let wasmMod = null;
 export async function enableWasm() {
   if (wasmMod) return true;
@@ -586,15 +586,15 @@ export async function enableWasm() {
   }
 }
 
-/** Parse un payload Cluster (JS) → [{block, payload, durTicks}] (tests/parité). */
+/** Parse a Cluster payload (JS) → [{block, payload, durTicks}] (parity tests). */
 export function parseClusterJs(buf, timecodeScale) {
   return parseClusterPayload({ timecodeScale }, buf, 0n).blocks;
 }
 
-// ---- Lecture clusters → paquets ----
+// ---- Cluster reading → packets ----
 function parseClusterPayload(session, buf, baseOff) {
-  // buf = payload Cluster complet ; baseOff = offset absolu du payload.
-  // Backend WASM si armé (parité prouvée) : normalisé vers la forme JS.
+  // buf = full Cluster payload; baseOff = absolute offset of the payload.
+  // WASM backend if armed (proven parity): normalized to the JS shape.
   if (wasmMod) {
     try {
       const arr = wasmMod.parseCluster(buf, Number(session.timecodeScale));
@@ -612,7 +612,7 @@ function parseClusterPayload(session, buf, baseOff) {
         })),
       };
     } catch {
-      // Repli JS silencieux (robustesse beta).
+      // Silent JS fallback (beta robustness).
     }
   }
   const out = [];
@@ -642,7 +642,7 @@ function parseClusterPayload(session, buf, baseOff) {
 }
 
 function parseBlockGroup(session, payload, clusterTicks) {
-  // BlockGroup : Block + BlockDuration? + ReferenceBlock* (clé = absence).
+  // BlockGroup: Block + BlockDuration? + ReferenceBlock* (key = absence).
   const gr = new Reader(payload);
   let blockPayload = null, durTicks = 0n, hasRef = false;
   while (!gr.eof) {
@@ -662,7 +662,7 @@ function parseBlockGroup(session, payload, clusterTicks) {
   }
   if (!blockPayload) return null;
   const b = parseBlock(blockPayload, clusterTicks, session.timecodeScale);
-  b.key = !hasRef; // pas de référence = keyframe (les flags Block n'ont pas de bit clé)
+  b.key = !hasRef; // no reference = keyframe (Block flags have no key bit)
   return { block: b, payload: blockPayload, durTicks, group: true };
 }
 
@@ -682,9 +682,9 @@ async function ensureCues(session) {
     return parseCues(payload, session.timecodeScale);
   };
   try {
-    // 1) SeekHead : position EXACTE des Cues (pas de devinette de queue —
-    //    les Cues d'un long film dépassent la fenêtre de balayage, et un
-    //    balayage qui les rate fait retomber le seek à 0).
+    // 1) SeekHead: EXACT position of the Cues (no tail guessing —
+    //    the Cues of a long movie exceed the scan window, and a
+    //    scan that misses them makes seek fall back to 0).
     const se = (session.seekEntries ?? []).find((s) => s.id === ID.Cues);
     if (se) {
       const off = session.segOff + BigInt(se.pos);
@@ -703,7 +703,7 @@ async function ensureCues(session) {
         }
       }
     }
-    // 2) Balayage borné de la queue (fichiers sans SeekHead).
+    // 2) Bounded tail scan (files without a SeekHead).
     const tail = 2 * 1048576;
     const start = session.segEnd > BigInt(tail) ? session.segEnd - BigInt(tail) : 0n;
     const buf = await session.lib.read(session.name, start, Number(session.segEnd - start));
@@ -725,7 +725,7 @@ async function ensureCues(session) {
   return session.cues ?? [];
 }
 
-// ---- D7 : lecture bornée → paquets par index de stream ----
+// ---- D7: bounded read → packets by stream index ----
 export async function ff_read_frame_multi(session, _packet, opts = {}) {
   if (session.kind === "mp4") {
     const r = await readMp4(session, session.lib, session.name, opts);
@@ -770,8 +770,8 @@ export async function ff_read_frame_multi(session, _packet, opts = {}) {
     return [0, r.byIdx];
   }
   const limit = BigInt(opts.limit ?? 524288);
-  // Scan d'une seule piste (sous-titres) : on parse tout mais on ne COPIE
-  // que les frames demandées. Sur 1,5 Go, copier vidéo+audio dominait le coût.
+  // Single-track scan (subtitles): we parse everything but only COPY
+  // the requested frames. On 1.5 GB, copying video+audio dominated the cost.
   const onlyIdx = opts.onlyIdx == null ? null : Number(opts.onlyIdx);
   const byIdx = {};
   if (session.eof) return [-541478725, byIdx];
@@ -803,24 +803,24 @@ export async function ff_read_frame_multi(session, _packet, opts = {}) {
         e = r.elem();
         hlen = r.p - s0;
       } catch {
-        // Header à cheval sur la fin de fenêtre : complète (ID ≤4 + taille ≤8).
+        // Header straddling the end of the window: complete it (ID ≤4 + size ≤8).
         try {
           const hb = await lib.read(name, abs0, 12);
           const hr = new Reader(hb);
           e = hr.elem();
           hlen = hr.p;
         } catch {
-          break; // illisible : avance d'un cran (ci-dessous)
+          break; // unreadable: advance by one step (below)
         }
       }
       if (!e) break;
-      // Fin absolue de l'élément (null = taille inconnue).
+      // Absolute end of the element (null = unknown size).
       const elemEnd = e.size === null ? null : abs0 + BigInt(hlen) + e.size;
       if (e.id === ID.Cluster && (elemEnd === null || elemEnd > winStart + BigInt(win.length))) {
         if (elemEnd !== null) {
-          // À cheval : complète (borné par la taille annoncée).
+          // Straddling: complete it (bounded by the announced size).
           const need = Number(elemEnd - (winStart + BigInt(win.length)));
-          if (need > 64 * 1048576) break; // garde-fou cluster absurde
+          if (need > 64 * 1048576) break; // absurd-cluster guard
           try {
             const tail = await lib.read(name, winStart + BigInt(win.length), need);
             if (tail.length < need) break;
@@ -836,7 +836,7 @@ export async function ff_read_frame_multi(session, _packet, opts = {}) {
             break;
           }
         }
-        // Unknown-size : parse jusqu'au bout de la fenêtre (shortWindow).
+        // Unknown-size: parse to the end of the window (shortWindow).
         const { blocks } = parseClusterPayload(session, win.subarray(r.p), abs0 + BigInt(hlen));
         routeBlocks(session, blocks, byIdx, onlyIdx);
         spent += BigInt(win.length - s0);
@@ -855,16 +855,16 @@ export async function ff_read_frame_multi(session, _packet, opts = {}) {
         if (spent >= limit) return [0, byIdx];
         continue;
       }
-      // Métadonnée (Info/Tracks/Chapters/Tags/Attachments/SeekHead/Void…) :
-      // on la SAUTE par sa taille annoncée SANS lire ses données (les Attachments
-      // font des Mo : les télécharger puis les parser comme EBML = saut à l'EOF).
-      if (elemEnd === null) break; // taille inconnue hors Cluster : rien de fiable
+      // Metadata (Info/Tracks/Chapters/Tags/Attachments/SeekHead/Void…):
+      // SKIP it using its announced size WITHOUT reading its data (Attachments
+      // are megabytes: downloading them then parsing as EBML = jump to EOF).
+      if (elemEnd === null) break; // unknown size outside Cluster: nothing reliable
       session.readPos = elemEnd;
       r.p = Number(elemEnd - winStart);
-      break; // rend la main (prochain appel continue après la métadonnée)
+      break; // yield (next call continues after the metadata)
     }
-    // Positionnement absolu (les clusters avancent eux-mêmes + continue).
-    // Si rien n'a bougé (header illisible en début de fenêtre) : +1 anti-blocage.
+    // Absolute positioning (clusters advance themselves + continue).
+    // If nothing moved (unreadable header at the start of the window): +1 anti-stall.
     if (session.readPos <= winStart) session.readPos = winStart + 1n;
     if (Object.keys(byIdx).length || spent >= limit) return [0, byIdx];
   }
@@ -875,21 +875,21 @@ function routeBlocks(session, blocks, byIdx, onlyIdx = null) {
     const track = session.tracks.find((t) => t.number === b.track);
     if (!track) continue;
     const idx = track.index;
-    // Filtre (scan sous-titres) : évite de COPIER chaque frame vidéo/audio
-    // (le coût dominant sur un long fichier).
+    // Filter (subtitle scan): avoids COPYING every video/audio frame
+    // (the dominant cost on a long file).
     if (onlyIdx != null && idx !== onlyIdx) continue;
     byIdx[idx] = byIdx[idx] ?? [];
     const durNs = durTicks > 0n ? durTicks * session.timecodeScale
       : (track.defaultDurationNs > 0n ? track.defaultDurationNs : 0n);
     for (const f of b.frames) {
       const data = payload.slice(f.off, f.off + f.len);
-      // Opus : pre-skip retranché, clampé à 0 (cf. MP4, motif delay LAME).
-      // Autres pistes : timestamps bruts.
+      // Opus: pre-skip subtracted, clamped to 0 (cf. MP4, LAME delay pattern).
+      // Other tracks: raw timestamps.
       const opsh = track._opusPreskip
         ? Number((BigInt(track._opusPreskip) * 1000000000n) / 48000n) : 0;
       const ts = opsh ? Math.max(0, Number(b.ptsNs) - opsh) : Number(b.ptsNs);
       byIdx[idx].push({
-        pts: ts, // ticks ns (timebase 1/1e9)
+        pts: ts, // ns ticks (timebase 1/1e9)
         dts: ts,
         size: data.length,
         data,
@@ -902,15 +902,15 @@ function routeBlocks(session, blocks, byIdx, onlyIdx = null) {
   }
 }
 
-// ---- D8 : seek (temps s, ns internes) ----
+// ---- D8: seek (time in s, internal ns) ----
 export async function av_seek_frame(session, streamIdx, ts, _a, _flags) {
   return seekNs(session, coerceTs(ts), streamIdx);
 }
 export async function avformat_seek_file_max(session, streamIdx, ts, _a, _flags) {
   return seekNs(session, coerceTs(ts), streamIdx);
 }
-// Le worker calcule ts en float (currentTime * den/num) : BigInt() direct
-// jetterait sur les non-entiers et tuerait le changeStream (vu en beta).
+// The worker computes ts as a float (currentTime * den/num): a direct BigInt()
+// would throw on non-integers and kill changeStream (seen in beta).
 function coerceTs(ts) {
   const n = Number(ts);
   if (!Number.isFinite(n) || n < 0) return 0n;
@@ -983,7 +983,7 @@ async function seekNs(session, targetNs, streamIdx = null) {
   try {
     const cues = await ensureCues(session);
     if (!cues.length) {
-      // Sans index : repart du premier cluster (dégradé, pas fatal).
+      // Without an index: restart from the first cluster (degraded, not fatal).
       session.readPos = session.firstClusterOff;
     } else {
       // Cues are per track. Picking a subtitle cue for a video seek lands in
@@ -1006,11 +1006,11 @@ async function seekNs(session, targetNs, streamIdx = null) {
   }
 }
 
-// ---- D9/D10 déjà couverts (unlink, consts) ----
+// ---- D9/D10 already covered (unlink, consts) ----
 
-// ---- SW fallback : Phase 4 (décodage logiciel WASM, libde265) ----
-// Remplace les stubs : HEVC → session libde265 (frames I420 format 0 que
-// libavFrameToVideoFrame sait rendre). Audio : non migré (WebCodecs suffit).
+// ---- SW fallback: Phase 4 (WASM software decoding, libde265) ----
+// Replaces the stubs: HEVC → libde265 session (I420 format 0 frames that
+// libavFrameToVideoFrame can render). Audio: not migrated (WebCodecs is enough).
 import * as SW from "../../sw-decode/src/index.js";
 import { sniffMp4, openMp4, readMp4, seekMp4 } from "../../mp4-demux/src/index.js";
 import { sniffMp3, openMp3, readMp3, seekMp3 } from "../../mp3-demux/src/index.js";
@@ -1022,8 +1022,8 @@ import { sniffFlac, openFlac, readFlac, seekFlac } from "../../flac-demux/src/in
 import { id3v2Size as flacId3Size } from "../../flac-demux/src/frames.js";
 import { colorFromExtradata, mergeColor } from "../../color-meta/src/index.js";
 
-/** Couleur/HDR d'une piste vidéo : conteneur (t.color) + VUI du bitstream
- *  (repli). Idempotent ; sans effet sur l'audio. */
+/** Color/HDR of a video track: container (t.color) + bitstream VUI
+ *  (fallback). Idempotent; no effect on audio. */
 function enrichColor(t) {
   if (t.ffCodecType !== AVMEDIA_TYPE_VIDEO) return;
   const vui = colorFromExtradata(t.family, t.extradata ?? t.codecPrivate);
@@ -1063,9 +1063,9 @@ export async function ff_init_decoder(codec_id, codecpar) {
       return [null, ctx, {}, {}];
     }
     if (name === "mp4v" || name === "h263" || name === "msmpeg4v1" ||
-        name === "msmpeg4v2" || name === "msmpeg4v3" || name === "mjpeg") {      // Famille MPEG-4 ASP et cousins (XVID/DIVX/H.263/DivX3/MJPEG).
-      // Noms décodeurs FFmpeg (le v3 s'enregistre "msmpeg4", particularité).
-      // MKV VFW : le fourcc réel est dans le BITMAPINFOHEADER (priv+16).
+        name === "msmpeg4v2" || name === "msmpeg4v3" || name === "mjpeg") {      // MPEG-4 ASP family and relatives (XVID/DIVX/H.263/DivX3/MJPEG).
+      // FFmpeg decoder names (v3 registers as "msmpeg4", a quirk).
+      // MKV VFW: the real fourcc is in the BITMAPINFOHEADER (priv+16).
       const DECODERS = { mp4v: "mpeg4", msmpeg4v3: "msmpeg4" };
       let decoder = DECODERS[name] ?? name;
       try {
@@ -1083,7 +1083,7 @@ export async function ff_init_decoder(codec_id, codecpar) {
       return [null, ctx, {}, {}];
     }
     if (name === "mpeg2video") {
-      // MPEG-1/2 (DVD, TV, TS) : jamais supporté WebCodecs.
+      // MPEG-1/2 (DVD, TV, TS): never supported by WebCodecs.
       const decoder = "mpeg2video";
       const ctx = await SW.createMPEG2Session(codecpar, decoder);
       console.log(`[sw-dec] software decoder ${decoder} enabled (WASM FFmpeg)`);
@@ -1104,14 +1104,14 @@ export async function ff_init_decoder(codec_id, codecpar) {
       console.log("[sw-dec] software H.264 decoder enabled (WASM FFmpeg)");
       return [null, ctx, {}, {}];
     }
-    throw new Error(`SW fallback non migré pour ${name} (Phase 4 : HEVC + (E)AC3/DTS/TrueHD + PCM + MPEG-4/H.263/MJPEG/MPEG-2 + AAC/Opus/H.264)`);
+    throw new Error(`SW fallback not migrated for ${name} (Phase 4: HEVC + (E)AC3/DTS/TrueHD + PCM + MPEG-4/H.263/MJPEG/MPEG-2 + AAC/Opus/H.264)`);
   }
   const ctx = await SW.createHEVCSession(codecpar);
   console.log("[sw-dec] libde265: HEVC software decoding enabled (WASM)");
   return [null, ctx, {}, {}];
 }
 export async function ff_decode_multi(ctx, _packet, _frame, packets) {
-  if (!ctx?.decode) throw new Error("ff_decode_multi : contexte SW invalide");
+  if (!ctx?.decode) throw new Error("ff_decode_multi: invalid SW context");
   const out = [];
   for (const p of packets ?? []) {
     if (!p?.data || !p.data.length) continue;
@@ -1132,5 +1132,5 @@ export async function avcodec_flush_buffers(ctx) {
   return ctx ?? null;
 }
 export async function laFrameToVideoFrame() {
-  throw new Error("SW fallback libav : Phase 4 — non migré (WebCodecs uniquement pour l'instant)");
+  throw new Error("SW fallback libav: Phase 4 — not migrated (WebCodecs only for now)");
 }

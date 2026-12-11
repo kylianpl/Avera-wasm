@@ -1,7 +1,7 @@
-// tests/sw-decode-eac3.test.mjs — fallback audio logiciel (E)AC-3 (Phase 4).
-// Stratégie : paquets élémentaires (frames (E)AC-3 découpées par sync word)
-// → EAC3Session → PCM float, vérifié contre le signal analytique connu
-// (sinusoïdes lavfi) + reprise exacte post-flush + wiring compat.
+// tests/sw-decode-eac3.test.mjs — software audio (E)AC-3 fallback (Phase 4).
+// Strategy: elementary packets ((E)AC-3 frames split on sync word)
+// → EAC3Session → float PCM, checked against the known analytic signal
+// (lavfi sine waves) + exact resume after flush + compat wiring.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -21,8 +21,8 @@ import {
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FIX = (n) => join(root, "tests", "fixtures", n);
 
-/** Corrélation maximale (insensible à l'amplitude ET au retard encodeur/
- *  décodeur ~512 éch.) contre sin(2πft/sr), lag cherché sur ±2000 éch. */
+/** Maximum correlation (insensitive to amplitude AND encoder/decoder
+ *  delay ~512 samples) against sin(2πft/sr), lag searched over ±2000 samples. */
 function sineCorrelation(pcm, ch, channels, freq, sr, skipFrames = 0, useFrames = 20) {
   const start = skipFrames * 1536;
   const n = Math.min(useFrames * 1536, pcm.length / channels - start);
@@ -65,7 +65,7 @@ async function decodeAll(session, frames, tbUs = 1000) {
 }
 
 await test("sw-decode-eac3", async (t) => {
-  await t.test("AC-3 stéréo → PCM fidèle au sinus 440Hz", async () => {
+  await t.test("AC-3 stereo → PCM faithful to the 440Hz sine", async () => {
     const raw = await readFile(FIX("ac3-stereo.ac3"));
     const frames = splitAc3Frames(raw);
     assert.ok(frames.length >= 30, `${frames.length} frames AC-3`);
@@ -73,28 +73,28 @@ await test("sw-decode-eac3", async (t) => {
     try {
       const pcm = await decodeAll(session, frames);
       assert.equal(pcm.length, frames.length * 1536 * 2);
-      assert.ok(sineCorrelation(pcm, 0, 2, 440, 48000) > 0.995, "voie L ≈ sinus");
-      assert.ok(sineCorrelation(pcm, 1, 2, 440, 48000) > 0.995, "voie R ≈ sinus");
+      assert.ok(sineCorrelation(pcm, 0, 2, 440, 48000) > 0.995, "channel L ≈ sine");
+      assert.ok(sineCorrelation(pcm, 1, 2, 440, 48000) > 0.995, "channel R ≈ sine");
     } finally {
       session.destroy();
     }
   });
 
-  await t.test("E-AC-3 stéréo → PCM fidèle au sinus 440Hz", async () => {
+  await t.test("E-AC-3 stereo → PCM faithful to the 440Hz sine", async () => {
     const raw = await readFile(FIX("eac3-stereo.ec3"));
     const frames = splitAc3Frames(raw);
     assert.ok(frames.length >= 30, `${frames.length} frames E-AC-3`);
     const session = await createEAC3Session({ family: "eac3", channels: 2, sampleRate: 48000 });
     try {
       const pcm = await decodeAll(session, frames);
-      assert.ok(sineCorrelation(pcm, 0, 2, 440, 48000) > 0.995, "voie L ≈ sinus");
-      assert.ok(sineCorrelation(pcm, 1, 2, 440, 48000) > 0.995, "voie R ≈ sinus");
+      assert.ok(sineCorrelation(pcm, 0, 2, 440, 48000) > 0.995, "channel L ≈ sine");
+      assert.ok(sineCorrelation(pcm, 1, 2, 440, 48000) > 0.995, "channel R ≈ sine");
     } finally {
       session.destroy();
     }
   });
 
-  await t.test("E-AC-3 5.1 → 6 voies alimentées", async () => {
+  await t.test("E-AC-3 5.1 → 6 channels fed", async () => {
     const raw = await readFile(FIX("eac3-51.ec3"));
     const frames = splitAc3Frames(raw);
     assert.ok(frames.length >= 10, `${frames.length} frames 5.1`);
@@ -103,14 +103,14 @@ await test("sw-decode-eac3", async (t) => {
       const pcm = await decodeAll(session, frames);
       assert.equal(pcm.length, frames.length * 1536 * 6);
       for (let c = 0; c < 6; c++) {
-        assert.ok(rms(pcm, c, 6) > 0.01, `voie ${c} alimentée (rms=${rms(pcm, c, 6).toFixed(3)})`);
+        assert.ok(rms(pcm, c, 6) > 0.01, `channel ${c} fed (rms=${rms(pcm, c, 6).toFixed(3)})`);
       }
     } finally {
       session.destroy();
     }
   });
 
-  await t.test("reset : reprise à froid déterministe + proche du continu", async () => {
+  await t.test("reset : deterministic cold start + close to continuous", async () => {
     const raw = await readFile(FIX("eac3-stereo.ec3"));
     const frames = splitAc3Frames(raw);
     async function run(feed, doFlush) {
@@ -130,14 +130,14 @@ await test("sw-decode-eac3", async (t) => {
         s.destroy();
       }
     }
-    const cold = await run([frames.slice(10)]); // démarrage à froid (cas seek)
+    const cold = await run([frames.slice(10)]); // cold start (seek case)
     const resumed = await run([frames.slice(0, 10), "flush", frames.slice(10)]);
     const tail = resumed.subarray(10 * 1536 * 2);
-    // 1) Le flush réinitialise totalement l'historique : reprise bit-exacte.
+    // 1) The flush fully resets the history: bit-exact resume.
     assert.equal(tail.length, cold.length);
-    for (let i = 0; i < tail.length; i++) assert.equal(tail[i], cold[i], `échantillon ${i}`);
-    // 2) Proche du décodage continu (écart borné : overlap froid + historique
-    // verrouillé — dialnorm/AHT — comme tout seek avec flush, ffmpeg inclus).
+    for (let i = 0; i < tail.length; i++) assert.equal(tail[i], cold[i], `sample ${i}`);
+    // 2) Close to continuous decoding (bounded deviation: cold overlap + locked
+    // history — dialnorm/AHT — like any seek with flush, ffmpeg included).
     const cont = await run([frames]);
     const refTail = cont.subarray(10 * 1536 * 2);
     let m0 = 0, mRest = 0;
@@ -146,11 +146,11 @@ await test("sw-decode-eac3", async (t) => {
       if (i < 1536 * 2) { if (d > m0) m0 = d; }
       else if (d > mRest) mRest = d;
     }
-    assert.ok(m0 < 0.15, `1re frame post-seek bornée (max=${m0.toExponential(2)})`);
-    assert.ok(mRest < 5e-5, `convergence immédiate (max=${mRest.toExponential(2)})`);
+    assert.ok(m0 < 0.15, `first frame post-seek bounded (max=${m0.toExponential(2)})`);
+    assert.ok(mRest < 5e-5, `immediate convergence (max=${mRest.toExponential(2)})`);
   });
 
-  await t.test("wiring compat : ff_init_decoder/décode/flush/free (eac3)", async () => {
+  await t.test("compat wiring : ff_init_decoder/decode/flush/free (eac3)", async () => {
     const [, ctx] = await ff_init_decoder(86055, { family: "eac3", channels: 2, sampleRate: 48000 });
     const raw = await readFile(FIX("eac3-stereo.ec3"));
     const frames = splitAc3Frames(raw).slice(0, 4);
@@ -162,7 +162,7 @@ await test("sw-decode-eac3", async (t) => {
     assert.equal(out.length, 4);
     assert.equal(out[0].format, 3);
     assert.ok(out[0].data instanceof Float32Array);
-    assert.equal(out[2].pts, 64000); // pts ns → µs
+    assert.equal(out[2].pts, 64000); // ns pts → µs
     await avcodec_flush_buffers(ctx);
     const out2 = await ff_decode_multi(ctx, {}, {}, packets.slice(0, 1));
     assert.equal(out2.length, 1);

@@ -1,12 +1,12 @@
-// tests/ts-demux.test.mjs — démuxeur MPEG-TS maison (188/192o, m2ts).
-// Fixtures figées (ffmpeg : testsrc2 640x360@25 + sinus 440Hz 48kHz stéréo, 3s) :
+// tests/ts-demux.test.mjs — in-house MPEG-TS demuxer (188/192B, m2ts).
+// Frozen fixtures (ffmpeg : testsrc2 640x360@25 + 440Hz sine 48kHz stereo, 3s) :
 //   ts-h264-aac.ts  : H264 (-bf 0) + AAC (PAT/PMT/PCR)
-//   ts-hevc-aac.ts  : HEVC + AAC (hvcC reconstruit, IRAP)
-//   ts-mpeg2-mp2.ts : MPEG-2 vidéo + MP2 (stream_type 0x03 → layer réel)
+//   ts-hevc-aac.ts  : HEVC + AAC (hvcC rebuilt, IRAP)
+//   ts-mpeg2-mp2.ts : MPEG-2 video + MP2 (stream_type 0x03 → real layer)
 //   ts-h264-ac3.ts  : H264 + AC-3
 //   ts-h264-eac3.ts : H264 + E-AC-3
-//   ts-h264-aac.m2ts : H264 + AAC, stride 192 (TP_extra_header, AAC en 0x06 nu)
-// Comptes ffprobe : parité exacte (voir chaque test).
+//   ts-h264-aac.m2ts : H264 + AAC, stride 192 (TP_extra_header, raw AAC in 0x06)
+// ffprobe counts: exact parity (see each test).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -46,7 +46,7 @@ async function readAll(session, vIdx, aIdx) {
 }
 
 describe("ts-demux", () => {
-  it("open h264-aac → streams, avcC/SPS parsés, durée PCR", async () => {
+  it("open h264-aac → streams, avcC/SPS parsed, PCR duration", async () => {
     const { session, streams } = await openFile(FIX("ts-h264-aac.ts"));
     assert.equal(session.kind, "ts");
     const v = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO);
@@ -65,10 +65,10 @@ describe("ts-demux", () => {
     assert.equal(ca.channels, 2);
     assert.equal(Buffer.from(ca.extradata).length, 2); // ASC
     const dur = await AVFormatContext_duration(session);
-    assert.ok(Math.abs(dur / AV_TIME_BASE - 2.96) < 0.15, `durée=${dur / AV_TIME_BASE}`);
+    assert.ok(Math.abs(dur / AV_TIME_BASE - 2.96) < 0.15, `duration=${dur / AV_TIME_BASE}`);
   });
 
-  it("read h264-aac → 75v+142a, avcc, clés 0/25/50", async () => {
+  it("read h264-aac → 75v+142a, avcc, keys 0/25/50", async () => {
     const { session, streams } = await openFile(FIX("ts-h264-aac.ts"));
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
     const aIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO).index;
@@ -81,26 +81,26 @@ describe("ts-demux", () => {
     for (const p of v) {
       assert.ok(p.data.length > 4);
       const l0 = (p.data[0] * 0x1000000) + ((p.data[1] << 16) | (p.data[2] << 8) | p.data[3]);
-      assert.ok(l0 > 0 && l0 < p.data.length, `1re NAL plausible (${l0}/${p.data.length})`);
+      assert.ok(l0 > 0 && l0 < p.data.length, `first NAL plausible (${l0}/${p.data.length})`);
       assert.equal(p.size, p.data.length);
     }
-    // Offset A/V préservé (t0 normalisé sur le min) : audio à 0, vidéo +1 frame AAC.
+    // A/V offset preserved (t0 normalized to the min): audio at 0, video +1 AAC frame.
     assert.equal(a[0].pts, 0);
     assert.equal(v[0].pts, 21333333);
     for (let i = 1; i < a.length; i++) assert.ok(a[i].pts >= a[i - 1].pts);
-    // Contrat transfert : buffers uniques (un buffer partagé duplique la
-    // transfer list → postMessage jette le batch, vu en navigateur AC-3).
+    // Transfer contract: unique buffers (a shared buffer duplicates the
+    // transfer list → postMessage drops the batch, seen in browser AC-3).
     const bufs = new Set();
     for (const p of [...v, ...a]) {
       assert.equal(p.size, p.data.length);
-      assert.ok(!bufs.has(p.data.buffer), "buffer partagé entre paquets");
+      assert.ok(!bufs.has(p.data.buffer), "buffer shared between packets");
       bufs.add(p.data.buffer);
     }
     const [res] = await ff_read_frame_multi(session, {}, { limit: 262144 });
     assert.equal(res, AVERROR_EOF);
   });
 
-  it("seek 2s → clé + audio continu jusqu'au bout", async () => {
+  it("seek 2s → key + audio continuous to the end", async () => {
     const { session, streams } = await openFile(FIX("ts-h264-aac.ts"));
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
     const aIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO).index;
@@ -110,12 +110,12 @@ describe("ts-demux", () => {
     assert.ok(v.length > 0 && v[0].key);
     assert.ok(v[0].pts <= 2100000000 && v[0].pts >= 1900000000, `v0=${v[0].pts}`);
     assert.ok(a.length > 0 && a[0].pts <= 2000000000);
-    assert.equal(a[a.length - 1].pts, full.a[full.a.length - 1].pts); // jusqu'au bout
+    assert.equal(a[a.length - 1].pts, full.a[full.a.length - 1].pts); // to the end
     const before = full.a.filter((p) => p.pts < a[0].pts).length;
-    assert.equal(before + a.length, full.a.length); // continuité exacte
+    assert.equal(before + a.length, full.a.length); // exact continuity
   });
 
-  it("hevc-aac → 75v+142a, hvcC reconstruit, IRAP", async () => {
+  it("hevc-aac → 75v+142a, hvcC rebuilt, IRAP", async () => {
     const { session, streams } = await openFile(FIX("ts-hevc-aac.ts"));
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
     const aIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO).index;
@@ -124,16 +124,16 @@ describe("ts-demux", () => {
     const cp = await ff_copyout_codecpar(v.codecpar);
     assert.equal(cp.width, 640);
     assert.equal(cp.height, 360);
-    assert.ok(cp.extradata.length > 23 && cp.extradata[0] === 1); // hvcC minimal
+    assert.ok(cp.extradata.length > 23 && cp.extradata[0] === 1); // minimal hvcC
     const { v: vv, a: aa } = await readAll(session, vIdx, aIdx);
     assert.equal(vv.length, 75);
     assert.equal(aa.length, 142);
     assert.ok(vv[0].key);
-    // SW decode HEVC (libde265 + hvcC) sur les 1ers paquets.
+    // SW decode HEVC (libde265 + hvcC) on the first packets.
     const [, ctx] = await ff_init_decoder(v.codec_id, v.codecpar);
     try {
       const out = await ff_decode_multi(ctx, {}, {}, vv.slice(0, 3));
-      assert.ok(out.length >= 1, "au moins 1 frame HEVC");
+      assert.ok(out.length >= 1, "at least 1 HEVC frame");
       assert.equal(out[0].width, 640);
       assert.equal(out[0].height, 360);
     } finally {
@@ -141,13 +141,13 @@ describe("ts-demux", () => {
     }
   });
 
-  it("mpeg2-mp2 → 75v+125a, séquence parsée, MP2 via layer", async () => {
+  it("mpeg2-mp2 → 75v+125a, sequence parsed, MP2 via layer", async () => {
     const { session, streams } = await openFile(FIX("ts-mpeg2-mp2.ts"));
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
     const aIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO).index;
     const v = streams[vIdx], a = streams[aIdx];
     assert.equal(avcodec_get_name(v.codec_id), "mpeg2video");
-    // stream_type 0x03 affiné en mp2 par le layer réel (ffmpeg signale ainsi).
+    // stream_type 0x03 refined to mp2 by the real layer (ffmpeg reports it this way).
     assert.equal(avcodec_get_name(a.codec_id), "mp2");
     const cp = await ff_copyout_codecpar(v.codecpar);
     assert.equal(cp.width, 640);
@@ -156,12 +156,12 @@ describe("ts-demux", () => {
     assert.equal(vv.length, 75);
     assert.equal(aa.length, 125);
     assert.deepEqual(vv.map((p) => p.key), vv.map((_, i) => i % 12 === 0)); // GOP 12
-    // SW decode MPEG-2 (libav WASM) sur les 1ers paquets (bit-exact : voir
-    // tests/sw-decode-mpeg2.test.mjs pour les 75 frames).
+    // SW decode MPEG-2 (libav WASM) on the first packets (bit-exact: see
+    // tests/sw-decode-mpeg2.test.mjs for the 75 frames).
     const [, ctx] = await ff_init_decoder(v.codec_id, v.codecpar);
     try {
       const out = await ff_decode_multi(ctx, {}, {}, vv.slice(0, 3));
-      assert.ok(out.length >= 1, "au moins 1 frame MPEG-2");
+      assert.ok(out.length >= 1, "at least 1 MPEG-2 frame");
       assert.equal(out[0].width, 640);
       assert.equal(out[0].height, 360);
       assert.equal(out[0].format, 0);
@@ -170,7 +170,7 @@ describe("ts-demux", () => {
     }
   });
 
-  it("ac3/eac3 → 75v+94a, têtes parsées (stéréo 48k)", async () => {
+  it("ac3/eac3 → 75v+94a, headers parsed (stereo 48k)", async () => {
     for (const f of ["ts-h264-ac3.ts", "ts-h264-eac3.ts"]) {
       const { session, streams } = await openFile(FIX(f));
       const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
@@ -183,11 +183,11 @@ describe("ts-demux", () => {
       const { v, a: ap } = await readAll(session, vIdx, aIdx);
       assert.equal(v.length, 75, f);
       assert.equal(ap.length, 94, f);
-      // SW decode (E)AC-3 sur les 1ers paquets.
+      // SW decode (E)AC-3 on the first packets.
       const [, ctx] = await ff_init_decoder(a.codec_id, a.codecpar);
       try {
         const out = await ff_decode_multi(ctx, {}, {}, ap.slice(0, 2));
-        assert.ok(out.length >= 1, `${f} : au moins 1 frame`);
+        assert.ok(out.length >= 1, `${f} : at least 1 frame`);
         assert.equal(out[0].sample_rate, 48000, f);
       } finally {
         await ff_free_decoder(ctx);
@@ -195,7 +195,7 @@ describe("ts-demux", () => {
     }
   });
 
-  it("m2ts 192o → 75v+142a, AAC 0x06 nu sniffé", async () => {
+  it("m2ts 192B → 75v+142a, raw AAC 0x06 sniffed", async () => {
     const { session, streams } = await openFile(FIX("ts-h264-aac.m2ts"), "test.m2ts");
     assert.equal(session.kind, "ts");
     assert.equal(session.ts.stride, 192);

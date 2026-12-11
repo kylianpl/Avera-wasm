@@ -1,24 +1,24 @@
-// tests/e2e/run.mjs — tests de bout en bout navigateurs réels (Chromium + Firefox).
+// tests/e2e/run.mjs — end-to-end tests on real browsers (Chromium + Firefox).
 //
-// Ce que ça vérifie (au-delà des tests unitaires) :
-//  1. Le média se lit (frames réellement dessinées, pas d'écran noir).
-//  2. Le rythme (fps) et les drops (stats du player + unicité des frames
-//     enregistrées).
-//  3. L'audio : présent, non silencieux, cadencé comme le média (beeps à
-//     1 s / 4 s / 7 s sur la fixture de sync).
-//  4. La synchro A/V : flashs vidéo vs onsets audio DANS le même
-//     enregistrement (MediaRecorder canvas+audio) + dérive interne (avDrift).
-//  5. Le seek : la lecture reprend et les frames continuent.
-//  6. HDR : tone mapping vérifié numériquement (fixture PQ à niveaux connus).
-//  7. Sous-titres : cue affichée à l'instant attendu.
-//  8. Décodage logiciel (HEVC/WASM) : frames visibles (régression passée : noir).
+// What this verifies (beyond unit tests):
+//  1. The media plays (frames actually drawn, no black screen).
+//  2. The rate (fps) and drops (player stats + uniqueness of recorded
+//     frames).
+//  3. Audio: present, non-silent, paced like the media (beeps at
+//     1 s / 4 s / 7 s on the sync fixture).
+//  4. A/V sync: video flashes vs audio onsets IN the same
+//     recording (MediaRecorder canvas+audio) + internal drift (avDrift).
+//  5. Seek: playback resumes and frames continue.
+//  6. HDR: tone mapping verified numerically (PQ fixture at known levels).
+//  7. Subtitles: cue displayed at the expected instant.
+//  8. Software decoding (HEVC/WASM): visible frames (past regression: black).
 //
-// Usage :
+// Usage:
 //   node tests/e2e/run.mjs [--browser=chromium,firefox] [--outdir=/tmp/e2e]
 //                          [--scenario=all|sync|playback|hdr|subs|sw|fallback]
-//   (le serveur doit tourner : node server.mjs --port 8899)
-// Playwright est un outil de test optionnel : chemin surchargeable via
-// PLAYWRIGHT_CORE (fichier index.mjs), sinon résolution npm classique.
+//   (the server must be running: node server.mjs --port 8899)
+// Playwright is an optional test tool: path overridable via
+// PLAYWRIGHT_CORE (index.mjs file), otherwise standard npm resolution.
 const pw = await import(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
 const { chromium, firefox } = pw;
 import { mkdir, writeFile } from "node:fs/promises";
@@ -48,7 +48,7 @@ function check(name, ok, detail) {
   console.log(`  [${mark}] ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
-// Environnement sans sortie audio (headless) : on ne peut pas valider le son.
+// Environment without audio output (headless): the sound cannot be validated.
 function skip(name, why) {
   results.push({ name, skipped: true, detail: why });
   console.log(`  [skip] ${name} — ${why}`);
@@ -60,8 +60,8 @@ async function audioAvailable(page) {
 }
 
 // ---------------------------------------------------------------- init script
-// Injection AVANT les scripts de la page : tap audio + capture des messages
-// des workers (stats du player) + neutralisation des gestes automatiques.
+// Injection BEFORE the page scripts: audio tap + capture of worker
+// messages (player stats) + neutralization of automatic gestures.
 const INIT = `
 (() => {
   window.__messages = [];
@@ -78,8 +78,8 @@ const INIT = `
   };
   window.Worker.prototype = OW.prototype;
 
-  // Tap audio : duplique tout ce qui va vers destination dans un
-  // MediaStreamDestination (pour l'enregistrement E2E).
+  // Audio tap: duplicates everything going to destination into a
+  // MediaStreamDestination (for E2E recording).
   const origConnect = AudioNode.prototype.connect;
   AudioNode.prototype.connect = function (dest, ...rest) {
     const r = origConnect.call(this, dest, ...rest);
@@ -117,8 +117,8 @@ async function openPlayer(page, src, extra = "") {
 }
 
 async function play(page) {
-  // Volume UI par défaut = 1 % : le monter pour que le tap audio soit audible
-  // (sinon toute mesure audio paraît silencieuse).
+  // Default UI volume = 1 %: raise it so the audio tap is audible
+  // (otherwise every audio measurement looks silent).
   await page.evaluate(() => {
     const v = document.getElementById("volumeControl");
     v.value = "1";
@@ -126,14 +126,14 @@ async function play(page) {
   });
   await page.click("#playStopButton");
   await page.waitForFunction(() => document.getElementById("currentTime").textContent !== "Loading...", null, { timeout: 10000 });
-  // Le tap audio n'existe qu'après la connexion gainNode→destination.
+  // The audio tap only exists after the gainNode→destination connection.
   await page.waitForFunction(() => !!window.__tapDest?.stream, null, { timeout: 8000 }).catch(() => {});
 }
 
 async function startRecording(page, seconds, opts = {}) {
   return page.evaluate(async ({ seconds, switchAt }) => {
     const cap = window.__capture;
-    if (!cap) throw new Error("mode capture absent (?capture=1)");
+    if (!cap) throw new Error("capture mode missing (?capture=1)");
     const v = cap.canvas.captureStream(25);
     const tracks = [...v.getVideoTracks()];
     if (window.__tapDest?.stream) tracks.push(...window.__tapDest.stream.getAudioTracks());
@@ -174,10 +174,10 @@ function saveRecording(b64, path) {
   return writeFile(path, Buffer.from(b64, "base64"));
 }
 
-// Analyse vidéo : frames grises 32x18 → moyennes + hash (unicité/drops).
+// Video analysis: 32x18 gray frames → means + hash (uniqueness/drops).
 function analyzeVideo(webm) {
-  // L'enregistrement canvas est VFR : les timestamps viennent de ffprobe
-  // (pas d'index/25, qui fausserait toutes les mesures de temps).
+  // Canvas recording is VFR: timestamps come from ffprobe
+  // (no index/25, which would skew all time measurements).
   let pts = [];
   try {
     const j = JSON.parse(execFileSync("ffprobe", [
@@ -204,7 +204,7 @@ function analyzeVideo(webm) {
   return frames;
 }
 
-// Analyse audio : f32 mono 48 kHz → onsets (fenêtres 20 ms > seuil).
+// Audio analysis: f32 mono 48 kHz → onsets (20 ms windows > threshold).
 function analyzeAudio(webm) {
   let raw;
   try {
@@ -281,7 +281,7 @@ async function seekTo(page, ratio) {
   }, { ratio });
 }
 
-// ---------------------------------------------------------------- scénarios
+// ---------------------------------------------------------------- scenarios
 async function scenarioSync(browser, name) {
   console.log(`\n== [${name}] A/V sync + audio (av-sync-10s.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
@@ -293,31 +293,31 @@ async function scenarioSync(browser, name) {
   await openPlayer(page, FIX("av-sync-10s.mkv"), "&capture=1");
   await play(page);
   const hasAudio = await audioAvailable(page);
-  if (!hasAudio) skip("audio (headless sans périphérique)", "AudioContext suspendu — son non testable ici");
+  if (!hasAudio) skip("audio (headless without device)", "AudioContext suspended — sound not testable here");
   const rec = await startRecording(page, 9);
   const out = join(OUT, `${name}-sync.webm`);
   await saveRecording(rec.b64, out);
   const frames = analyzeVideo(out);
   const audio = analyzeAudio(out);
   const flashes = firstFlashes(frames).filter((t) => t > 0.2);
-  check("enregistrement vidéo non vide", frames.length > 100, `${frames.length} frames`);
-  check("frames non noires", frames.some((f) => f.mean > 100), `max mean=${Math.round(Math.max(...frames.map((f) => f.mean)))}`);
-  check("flashs détectés (1 s / 4 s / 7 s)", flashes.length >= 3, `t=${flashes.map((t) => t.toFixed(2)).join(", ")}`);
+  check("video recording non-empty", frames.length > 100, `${frames.length} frames`);
+  check("frames non-black", frames.some((f) => f.mean > 100), `max mean=${Math.round(Math.max(...frames.map((f) => f.mean)))}`);
+  check("flashes detected (1 s / 4 s / 7 s)", flashes.length >= 3, `t=${flashes.map((t) => t.toFixed(2)).join(", ")}`);
   const gaps = flashes.slice(1).map((t, i) => t - flashes[i]);
-  check("période des flashs ≈ 3 s", gaps.every((g) => Math.abs(g - 3) < 0.2), `écarts=${gaps.map((g) => g.toFixed(2)).join(", ")}`);
+  check("flash period ≈ 3 s", gaps.every((g) => Math.abs(g - 3) < 0.2), `gaps=${gaps.map((g) => g.toFixed(2)).join(", ")}`);
   if (hasAudio) {
-    check("audio présent et non silencieux", !!audio && audio.peak > 0.05, audio ? `pic=${audio.peak.toFixed(3)} durée=${audio.duration.toFixed(1)}s` : "pas de piste audio");
+    check("audio present and non-silent", !!audio && audio.peak > 0.05, audio ? `peak=${audio.peak.toFixed(3)} duration=${audio.duration.toFixed(1)}s` : "no audio track");
   }
   if (hasAudio && audio) {
     const onsets = audio.onsets.filter((_, i) => i < 4);
     const og = onsets.slice(1).map((t, i) => t - onsets[i]);
-    check("beeps détectés (espacement ≈ 3 s)", onsets.length >= 3 && og.every((g) => Math.abs(g - 3) < 0.2),
+    check("beeps detected (spacing ≈ 3 s)", onsets.length >= 3 && og.every((g) => Math.abs(g - 3) < 0.2),
       `onsets=${onsets.map((t) => t.toFixed(2)).join(", ")}`);
     if (flashes.length && onsets.length) {
-      // Le tap audio (MediaStreamDestination) est pris à la sortie du graphe,
-      // SANS la latence de sortie ; le lecteur, lui, cale la vidéo sur le son
-      // ENTENDU (getMediaTime soustrait outputLatency). On compense donc la
-      // latence de sortie avant de juger la synchro.
+      // The audio tap (MediaStreamDestination) is taken at the graph output,
+      // WITHOUT output latency; the player, however, syncs video to the HEARD
+      // sound (getMediaTime subtracts outputLatency). So we compensate the
+      // output latency before judging sync.
       const latMs = await page.evaluate(() => {
         const a = window.__e2e?.audioState?.();
         return a ? ((a.outputLatency ?? 0) + (a.baseLatency ?? 0)) * 1000 : 0;
@@ -328,17 +328,17 @@ async function scenarioSync(browser, name) {
         offsets.push(near - f + latMs / 1000);
       }
       const max = Math.max(...offsets.map(Math.abs));
-      check("synchro A/V dans l'enregistrement (< 120 ms)", max < 0.12,
-        `décalages=${offsets.map((o) => (o * 1000).toFixed(0) + "ms").join(", ")}` +
-        ` (latence sortie ${latMs.toFixed(0)} ms compensée)`);
+      check("A/V sync in the recording (< 120 ms)", max < 0.12,
+        `offsets=${offsets.map((o) => (o * 1000).toFixed(0) + "ms").join(", ")}` +
+        ` (output latency ${latMs.toFixed(0)} ms compensated)`);
     }
   }
   const st = await statsFrom(page);
   if (hasAudio) {
-    check("aucune dérive A/V > 100 ms signalée", st.driftMax < 100,
-      st.driftSamples ? `${st.driftMax.toFixed(0)} ms sur ${st.driftSamples} mesures` : "aucune alerte (seuil 100 ms)");
+    check("no A/V drift > 100 ms reported", st.driftMax < 100,
+      st.driftSamples ? `${st.driftMax.toFixed(0)} ms over ${st.driftSamples} measurements` : "no alert (100 ms threshold)");
   }
-  check("aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return { st, frames: frames.length };
 }
@@ -358,7 +358,7 @@ async function scenarioSwitch(browser, name) {
   await openPlayer(page, FIX("av-sync-2audio.mkv"), "&capture=1");
   await play(page);
   const hasAudio = await audioAvailable(page);
-  if (!hasAudio) skip("audio (headless sans périphérique)", "AudioContext suspendu — sync audio non testable ici");
+  if (!hasAudio) skip("audio (headless without device)", "AudioContext suspended — audio sync not testable here");
   const before = await statsFrom(page);
   const rec = await startRecording(page, 10, { switchAt: 2 });
   const out = join(OUT, `${name}-switch.webm`);
@@ -371,21 +371,21 @@ async function scenarioSwitch(browser, name) {
       options: [...s.options].map((o) => o.textContent),
     };
   });
-  check("switch vers AC-3 effectué", /ac3/i.test(selected.text), `${selected.value}: ${selected.text}`);
+  check("switch to AC-3 performed", /ac3/i.test(selected.text), `${selected.value}: ${selected.text}`);
   check("log [stream] audio → 2", logs.some((l) => /\[stream\] audio → 2/.test(l)), "");
   const frames = analyzeVideo(out);
   const audio = analyzeAudio(out);
   const flashes = firstFlashes(frames).filter((t) => t > 0.2);
-  check("enregistrement vidéo non vide", frames.length > 100, `${frames.length} frames`);
-  check("frames non noires", frames.some((f) => f.mean > 100), `max mean=${Math.round(Math.max(...frames.map((f) => f.mean)))}`);
-  check("flashs 1/4/7 s présents après switch", flashes.length >= 3, `t=${flashes.map((t) => t.toFixed(2)).join(", ")}`);
+  check("video recording non-empty", frames.length > 100, `${frames.length} frames`);
+  check("frames non-black", frames.some((f) => f.mean > 100), `max mean=${Math.round(Math.max(...frames.map((f) => f.mean)))}`);
+  check("flashes 1/4/7 s present after switch", flashes.length >= 3, `t=${flashes.map((t) => t.toFixed(2)).join(", ")}`);
   const afterSwitch = flashes.filter((t) => t > 2.5);
-  check("flashs après le switch", afterSwitch.length >= 2, `t=${afterSwitch.map((t) => t.toFixed(2)).join(", ")}`);
+  check("flashes after the switch", afterSwitch.length >= 2, `t=${afterSwitch.map((t) => t.toFixed(2)).join(", ")}`);
   if (hasAudio && audio) {
     const onsets = audio.onsets.filter((_, i) => i < 5);
-    check("audio présent et non silencieux après switch", audio.peak > 0.05, `pic=${audio.peak.toFixed(3)} durée=${audio.duration.toFixed(1)}s`);
+    check("audio present and non-silent after switch", audio.peak > 0.05, `peak=${audio.peak.toFixed(3)} duration=${audio.duration.toFixed(1)}s`);
     const postOnsets = onsets.filter((t) => t > 2.5);
-    check("beeps après le switch", postOnsets.length >= 2, `onsets=${onsets.map((t) => t.toFixed(2)).join(", ")}`);
+    check("beeps after the switch", postOnsets.length >= 2, `onsets=${onsets.map((t) => t.toFixed(2)).join(", ")}`);
     if (afterSwitch.length && postOnsets.length) {
       const latMs = await page.evaluate(() => {
         const a = window.__e2e?.audioState?.();
@@ -395,27 +395,27 @@ async function scenarioSwitch(browser, name) {
         const near = postOnsets.reduce((b, o) => (Math.abs(o - f) < Math.abs(b - f) ? o : b), postOnsets[0]);
         return near - f + latMs / 1000;
       });
-      check("synchro A/V après switch (< 150 ms)", Math.max(...offsets.map(Math.abs)) < 0.15,
-        `décalages=${offsets.map((o) => (o * 1000).toFixed(0) + "ms").join(", ")}` +
-        ` (latence sortie ${latMs.toFixed(0)} ms compensée)`);
+      check("A/V sync after switch (< 150 ms)", Math.max(...offsets.map(Math.abs)) < 0.15,
+        `offsets=${offsets.map((o) => (o * 1000).toFixed(0) + "ms").join(", ")}` +
+        ` (output latency ${latMs.toFixed(0)} ms compensated)`);
     }
   }
   await page.waitForTimeout(1500);
   const advanced = await page.evaluate(() => document.getElementById("currentTime").textContent);
-  check("lecture toujours active après le switch", advanced !== "Loading..." && advanced !== "00:00", advanced);
+  check("playback still active after the switch", advanced !== "Loading..." && advanced !== "00:00", advanced);
   const after = await statsFrom(page);
-  check("frames postées après le switch", after.posted > before.posted, `${before.posted} → ${after.posted}`);
+  check("frames posted after the switch", after.posted > before.posted, `${before.posted} → ${after.posted}`);
   if (hasAudio) {
-    check("aucune dérive A/V > 100 ms signalée après switch", after.driftMax < 100,
-      after.driftSamples ? `${after.driftMax.toFixed(0)} ms sur ${after.driftSamples} mesures` : "aucune alerte (seuil 100 ms)");
+    check("no A/V drift > 100 ms reported after switch", after.driftMax < 100,
+      after.driftSamples ? `${after.driftMax.toFixed(0)} ms over ${after.driftSamples} measurements` : "no alert (100 ms threshold)");
   }
-  check("aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return { selected, flashes, audio: hasAudio ? { onsets: audio?.onsets ?? [] } : null, advanced };
 }
 
 async function scenarioNoSab(browser, name) {
-  console.log(`\n== [${name}] absence de SharedArrayBuffer → video seul`);
+  console.log(`\n== [${name}] no SharedArrayBuffer → video only`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -441,16 +441,16 @@ async function scenarioNoSab(browser, name) {
       vOut: stats?.vOut ?? 0,
     };
   });
-  check("SAB absent: notice audio affichée", r.notice === "flex", r.notice);
-  check("SAB absent: sélecteur audio désactivé", r.selDisabled === true, String(r.selDisabled));
-  check("SAB absent: vidéo toujours décodée", r.vOut > 0, `${r.vOut} frames, t=${r.time}`);
-  check("SAB absent: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("SAB absent: audio notice displayed", r.notice === "flex", r.notice);
+  check("SAB absent: audio selector disabled", r.selDisabled === true, String(r.selDisabled));
+  check("SAB absent: video still decoded", r.vOut > 0, `${r.vOut} frames, t=${r.time}`);
+  check("SAB absent: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return r;
 }
 
 async function scenarioUi(browser, name) {
-  console.log(`\n== [${name}] UI overlay / réglages`);
+  console.log(`\n== [${name}] UI overlay / settings`);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -475,12 +475,12 @@ async function scenarioUi(browser, name) {
       return !!b && !b.disabled && /Stats for nerds/i.test(b.textContent);
     })(),
   }));
-  check("UI: volume par défaut à 100 %", initial.volume === "1", initial.volume);
-  check("UI: pas de texte Loading", !/Loading/i.test(initial.current + initial.duration),
+  check("UI: default volume at 100 %", initial.volume === "1", initial.volume);
+  check("UI: no Loading text", !/Loading/i.test(initial.current + initial.duration),
     `${initial.current}/${initial.duration}`);
-  check("UI: source hors du lecteur", initial.sourceOutside === true, "");
-  check("UI: pistes dans l'overlay", initial.tracksInside === true, "");
-  check("UI: stats for nerds dans le menu", initial.statsButton === true, "");
+  check("UI: source outside the player", initial.sourceOutside === true, "");
+  check("UI: tracks in the overlay", initial.tracksInside === true, "");
+  check("UI: stats for nerds in the menu", initial.statsButton === true, "");
 
   const stageBox = await page.locator("#playerStage").boundingBox();
   const centerX = stageBox.x + stageBox.width / 2;
@@ -489,7 +489,7 @@ async function scenarioUi(browser, name) {
   await page.waitForTimeout(500);
   const playingAfterClick = await page.evaluate(() =>
     document.querySelector(".player-shell").classList.contains("is-playing"));
-  check("UI: clic simple lecture/pause", playingAfterClick === true, String(playingAfterClick));
+  check("UI: single click play/pause", playingAfterClick === true, String(playingAfterClick));
 
   await page.mouse.move(centerX, centerY);
   await page.waitForTimeout(200);
@@ -499,7 +499,7 @@ async function scenarioUi(browser, name) {
   await page.waitForTimeout(400);
   const stillPlaying = await page.evaluate(() =>
     document.querySelector(".player-shell").classList.contains("is-playing"));
-  check("UI: menu ouvert bloque le clic play/pause", stillPlaying === true, String(stillPlaying));
+  check("UI: open menu blocks play/pause click", stillPlaying === true, String(stillPlaying));
   await page.keyboard.press("Escape");
 
   await page.evaluate(() => {
@@ -511,7 +511,7 @@ async function scenarioUi(browser, name) {
   await page.mouse.wheel(0, -120);
   await page.waitForTimeout(150);
   const wheelVolume = await page.evaluate(() => document.getElementById("volumeControl").value);
-  check("UI: molette sur le volume", wheelVolume === "0.55", wheelVolume);
+  check("UI: wheel on the volume", wheelVolume === "0.55", wheelVolume);
 
   await page.mouse.move(5, 5);
   await page.waitForTimeout(3000);
@@ -519,7 +519,7 @@ async function scenarioUi(browser, name) {
     const o = document.getElementById("playerOverlay");
     return { op: getComputedStyle(o).opacity, vis: getComputedStyle(o).visibility };
   });
-  check("UI: contrôles masqués après inactivité", hidden.op === "0" && hidden.vis === "hidden",
+  check("UI: controls hidden after inactivity", hidden.op === "0" && hidden.vis === "hidden",
     `${hidden.op}/${hidden.vis}`);
 
   // 5 s without mouse movement while still over the stage: controls and
@@ -532,7 +532,7 @@ async function scenarioUi(browser, name) {
     controls: document.querySelector(".player-shell").classList.contains("controls-visible"),
     cursor: document.getElementById("playerStage").classList.contains("hide-cursor"),
   }));
-  check("UI: contrôles + curseur masqués après 5 s", !idle.controls && idle.cursor,
+  check("UI: controls + cursor hidden after 5 s", !idle.controls && idle.cursor,
     `controls=${idle.controls} cursor=${idle.cursor}`);
   await page.mouse.move(centerX + 2, centerY + 2);
   await page.waitForTimeout(200);
@@ -540,7 +540,7 @@ async function scenarioUi(browser, name) {
     controls: document.querySelector(".player-shell").classList.contains("controls-visible"),
     cursor: document.getElementById("playerStage").classList.contains("hide-cursor"),
   }));
-  check("UI: mouvement réaffiche contrôles + curseur", wake.controls && !wake.cursor,
+  check("UI: movement redisplays controls + cursor", wake.controls && !wake.cursor,
     `controls=${wake.controls} cursor=${wake.cursor}`);
 
   // Stats for nerds is a pinned HUD: top-left, survives outside clicks, has
@@ -559,9 +559,9 @@ async function scenarioUi(browser, name) {
       pip: !!document.getElementById("statsPip"),
     };
   });
-  check("UI: stats épinglée en haut à gauche", statsPinned.open && statsPinned.topLeft,
+  check("UI: stats pinned top-left", statsPinned.open && statsPinned.topLeft,
     JSON.stringify(statsPinned));
-  check("UI: stats a fermer + PiP", statsPinned.close && statsPinned.pip,
+  check("UI: stats has close + PiP", statsPinned.close && statsPinned.pip,
     `close=${statsPinned.close} pip=${statsPinned.pip}`);
   await page.waitForTimeout(1200);
   const graphUi = await page.evaluate(() => ({
@@ -572,26 +572,26 @@ async function scenarioUi(browser, name) {
     ),
     lines: document.querySelectorAll("#statsPanel .stats-graph svg polyline").length,
   }));
-  check("UI: stats a 4 graphiques (A/V, RAM, queues, DL)",
+  check("UI: stats has 4 graphs (A/V, RAM, queues, DL)",
     graphUi.graphs === 4 &&
       /A\/V drift/i.test(graphUi.text) &&
       /JS heap/i.test(graphUi.text) &&
       /Packet queues/i.test(graphUi.text) &&
       /Download/i.test(graphUi.text),
     `graphs=${graphUi.graphs}`);
-  check("UI: historique des graphiques alimenté",
+  check("UI: graph history fed",
     (graphUi.hist.av ?? 0) > 1 && (graphUi.hist.bw ?? 0) > 1,
     JSON.stringify(graphUi.hist));
-  check("UI: courbes dessinées", graphUi.lines >= 2, `${graphUi.lines} polylines`);
+  check("UI: curves drawn", graphUi.lines >= 2, `${graphUi.lines} polylines`);
   await page.mouse.click(5, 5);
   await page.waitForTimeout(300);
   const statsStill = await page.evaluate(() =>
     document.getElementById("statsPanel").classList.contains("open"));
-  check("UI: stats reste après clic extérieur", statsStill === true, String(statsStill));
+  check("UI: stats stays after outside click", statsStill === true, String(statsStill));
   await page.keyboard.press("Escape");
   const statsAfterEsc = await page.evaluate(() =>
     document.getElementById("statsPanel").classList.contains("open"));
-  check("UI: Échap ferme les stats", statsAfterEsc === false, String(statsAfterEsc));
+  check("UI: Escape closes the stats", statsAfterEsc === false, String(statsAfterEsc));
 
   // Stats-only Document PiP: the HUD moves to its own window while the
   // player stage stays in the page.
@@ -612,7 +612,7 @@ async function scenarioUi(browser, name) {
         open: !!w?.document.getElementById("statsPanel")?.classList.contains("open"),
       };
     });
-    check("UI: stats PiP = stats uniquement",
+    check("UI: stats PiP = stats only",
       statsPipUi.statsInPip && statsPipUi.stageInMain && statsPipUi.open,
       JSON.stringify(statsPipUi));
     await page.evaluate(() => window.documentPictureInPicture.window?.close());
@@ -624,7 +624,7 @@ async function scenarioUi(browser, name) {
       inMain: !!document.getElementById("statsPanel"),
       open: document.getElementById("statsPanel").classList.contains("open"),
     }));
-    check("UI: stats revient après fermeture du PiP",
+    check("UI: stats returns after closing the PiP",
       statsBack.inMain && statsBack.open, JSON.stringify(statsBack));
     await page.keyboard.press("Escape");
   }
@@ -643,15 +643,15 @@ async function scenarioUi(browser, name) {
     })(),
     markers: document.querySelectorAll(".chapter-marker").length,
   }));
-  check("UI: qualité vidéo simplifiée", /720p/.test(tracks.video) && !/Video Stream/i.test(tracks.video), tracks.video.slice(0, 80));
-  check("UI: audio simplifié + langues", /5\.1 surround/.test(tracks.audio) && /English/.test(tracks.audio) && /French/.test(tracks.audio), tracks.audio.slice(0, 120));
-  check("UI: drapeaux audio en image", tracks.flags.includes("./flags/gb.svg") && tracks.flags.includes("./flags/fr.svg") && tracks.flagWidths.every((w) => w > 0), `${tracks.flags.join(", ")} (${tracks.flagWidths.join(",")})`);
-  check("UI: sous-titre forcé typé", /Forced/.test(tracks.subs), tracks.subs.slice(0, 120));
-  check("UI: infos techniques cachées", tracks.techDisplay === "none", String(tracks.techDisplay));
+  check("UI: simplified video quality", /720p/.test(tracks.video) && !/Video Stream/i.test(tracks.video), tracks.video.slice(0, 80));
+  check("UI: simplified audio + languages", /5\.1 surround/.test(tracks.audio) && /English/.test(tracks.audio) && /French/.test(tracks.audio), tracks.audio.slice(0, 120));
+  check("UI: audio flags as images", tracks.flags.includes("./flags/gb.svg") && tracks.flags.includes("./flags/fr.svg") && tracks.flagWidths.every((w) => w > 0), `${tracks.flags.join(", ")} (${tracks.flagWidths.join(",")})`);
+  check("UI: forced subtitle typed", /Forced/.test(tracks.subs), tracks.subs.slice(0, 120));
+  check("UI: technical info hidden", tracks.techDisplay === "none", String(tracks.techDisplay));
   await page.keyboard.down("Shift");
   const techShift = await page.evaluate(() => getComputedStyle(document.querySelector("#videoTracks .track-tech")).display);
   await page.keyboard.up("Shift");
-  check("UI: Shift affiche les détails", techShift === "block", String(techShift));
+  check("UI: Shift shows the details", techShift === "block", String(techShift));
 
   await openPlayer(page, FIX("av-sync-chapters.mkv"), "&capture=1");
   const barBox = await page.locator("#progressBar").boundingBox();
@@ -662,11 +662,11 @@ async function scenarioUi(browser, name) {
     tip: document.getElementById("timeTooltip")?.textContent ?? "",
     show: document.getElementById("timeTooltip")?.classList.contains("show"),
   }));
-  check("UI: chapitres sur la timeline", chapterUi.markers === 3, `${chapterUi.markers} marqueurs`);
-  check("UI: bulle timestamp + chapitre", chapterUi.show && /Middle/.test(chapterUi.tip), chapterUi.tip);
+  check("UI: chapters on the timeline", chapterUi.markers === 3, `${chapterUi.markers} markers`);
+  check("UI: timestamp tooltip + chapter", chapterUi.show && /Middle/.test(chapterUi.tip), chapterUi.tip);
 
-  // MP4 (chpl Nero) : mêmes marqueurs, et la piste texte `chap` ne doit pas
-  // apparaître comme un sous-titre.
+  // MP4 (Nero chpl): same markers, and the `chap` text track must not
+  // appear as a subtitle.
   await openPlayer(page, FIX("mp4-avc-aac-chapters.mp4"), "&capture=1");
   const mp4bar = await page.locator("#progressBar").boundingBox();
   await page.mouse.move(mp4bar.x + mp4bar.width * 0.55, mp4bar.y + 3);
@@ -677,13 +677,13 @@ async function scenarioUi(browser, name) {
     subs: document.querySelectorAll("#subtitleTracks .track-row").length,
     tracks: document.querySelectorAll("#audioTracks .track-row").length,
   }));
-  check("UI: chapitres MP4 (chpl)", mp4Ui.markers === 3 && /Middle/.test(mp4Ui.tip),
-    `${mp4Ui.markers} marqueurs · ${mp4Ui.tip}`);
-  check("UI: piste chap MP4 masquée", mp4Ui.subs === 1 && mp4Ui.tracks === 1,
+  check("UI: MP4 chapters (chpl)", mp4Ui.markers === 3 && /Middle/.test(mp4Ui.tip),
+    `${mp4Ui.markers} markers · ${mp4Ui.tip}`);
+  check("UI: MP4 chap track hidden", mp4Ui.subs === 1 && mp4Ui.tracks === 1,
     `subs=${mp4Ui.subs} audio=${mp4Ui.tracks}`);
 
-  // Firefox traduit Shift+molette en scroll horizontal ; le panneau doit
-  // quand même défiler verticalement pendant que Shift révèle les détails.
+  // Firefox translates Shift+wheel into horizontal scroll; the panel must
+  // still scroll vertically while Shift reveals the details.
   await page.setViewportSize({ width: 1000, height: 650 });
   await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
   await page.click("#tracksButton");
@@ -698,12 +698,12 @@ async function scenarioUi(browser, name) {
     return { top: p.scrollTop, sh: p.scrollHeight, ch: p.clientHeight };
   });
   await page.keyboard.up("Shift");
-  check("UI: Shift + molette scrolle les pistes",
+  check("UI: Shift + wheel scrolls the tracks",
     shiftScroll.sh > shiftScroll.ch && shiftScroll.top > 0,
     `top=${Math.round(shiftScroll.top)} sh=${shiftScroll.sh} ch=${shiftScroll.ch}`);
 
-  // Seek après EOF : le worker seek bien, mais l'UI ne tourne plus quand la
-  // lecture est arrêtée ; le clic doit refléter la position immédiatement.
+  // Seek after EOF: the worker seeks fine, but the UI no longer runs when
+  // playback is stopped; the click must reflect the position immediately.
   await openPlayer(page, FIX("mp4-avc-aac.mp4"), "&capture=1");
   await page.click("#playStopButton");
   await page.waitForTimeout(3800);
@@ -717,7 +717,7 @@ async function scenarioUi(browser, name) {
     time: document.getElementById("currentTime")?.textContent ?? "",
     playing: document.querySelector(".player-shell").classList.contains("is-playing"),
   }));
-  check("UI: seek après EOF affiche la position", /^00:0[12]$/.test(eofSeek.time),
+  check("UI: seek after EOF shows the position", /^00:0[12]$/.test(eofSeek.time),
     `${eofSeek.time} playing=${eofSeek.playing}`);
   await page.click("#playStopButton");
   await page.waitForTimeout(700);
@@ -725,7 +725,7 @@ async function scenarioUi(browser, name) {
     time: document.getElementById("currentTime")?.textContent ?? "",
     playing: document.querySelector(".player-shell").classList.contains("is-playing"),
   }));
-  check("UI: lecture reprend après seek EOF", eofPlay.playing && eofPlay.time !== "00:00",
+  check("UI: playback resumes after EOF seek", eofPlay.playing && eofPlay.time !== "00:00",
     `${eofPlay.time} playing=${eofPlay.playing}`);
 
   await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
@@ -741,10 +741,10 @@ async function scenarioUi(browser, name) {
     rows: document.querySelectorAll("#statsBody .stats-row").length,
     aria: document.getElementById("statsButton")?.getAttribute("aria-expanded"),
   }));
-  check("UI: stats for nerds ouvre le panneau",
+  check("UI: stats for nerds opens the panel",
     statsUi.open && statsUi.rows >= 12 && statsUi.aria === "true",
-    `${statsUi.rows} lignes aria=${statsUi.aria}`);
-  check("UI: stats for nerds contient les compteurs",
+    `${statsUi.rows} rows aria=${statsUi.aria}`);
+  check("UI: stats for nerds contains the counters",
     /Decoder/.test(statsUi.text) && /webcodecs/i.test(statsUi.text) &&
       /pipeline/i.test(statsUi.text) && /retries/.test(statsUi.text),
     statsUi.text.slice(0, 100));
@@ -774,7 +774,7 @@ async function scenarioUi(browser, name) {
       left: t.style.left,
     };
   });
-  check("UI: storyboard sidecar au survol",
+  check("UI: storyboard sidecar on hover",
     sbUi.show && /-90px/.test(sbUi.pos) && /storyboard\.png/.test(sbUi.img) && sbUi.left === "60%",
     `${sbUi.pos} ${sbUi.left}`);
 
@@ -796,7 +796,7 @@ async function scenarioUi(browser, name) {
       playing: document.querySelector(".player-shell").classList.contains("is-playing"),
     };
   });
-  check("UI: drag timeline seek", dragUi.playing && dragUi.seconds >= 45 && dragUi.seconds <= 55,
+  check("UI: timeline drag seek", dragUi.playing && dragUi.seconds >= 45 && dragUi.seconds <= 55,
     `${dragUi.seconds}s aria=${dragUi.aria}`);
 
   await page.mouse.move(500, 300);
@@ -813,7 +813,7 @@ async function scenarioUi(browser, name) {
       stored: [localStorage.getItem("subtitleSize"), localStorage.getItem("subtitlePosition")],
     };
   });
-  check("UI: taille/position des sous-titres",
+  check("UI: subtitle size/position",
     subPrefs.scale === "1.5" && subPrefs.bottom === "72%" &&
       subPrefs.stored[0] === "1.5" && subPrefs.stored[1] === "top",
     `${subPrefs.scale} ${subPrefs.bottom} ${subPrefs.stored.join(",")}`);
@@ -827,7 +827,7 @@ async function scenarioUi(browser, name) {
     label: document.getElementById("avOffsetValue").textContent,
     stored: localStorage.getItem("avOffsetMs"),
   }));
-  check("UI: réglage A/V sync",
+  check("UI: A/V sync setting",
     avOffsetUi.value === "-20" && avOffsetUi.label === "-20 ms" && avOffsetUi.stored === "-20",
     JSON.stringify(avOffsetUi));
   await page.evaluate(() => {
@@ -841,7 +841,7 @@ async function scenarioUi(browser, name) {
     supported: typeof window.documentPictureInPicture?.requestWindow === "function",
     hidden: document.getElementById("pipButton").hidden,
   }));
-  check("UI: bouton Picture-in-Picture cohérent",
+  check("UI: Picture-in-Picture button consistent",
     pipUi.supported ? pipUi.hidden === false : pipUi.hidden === true,
     `supported=${pipUi.supported} hidden=${pipUi.hidden}`);
   if (pipUi.supported) {
@@ -853,7 +853,7 @@ async function scenarioUi(browser, name) {
       const w = window.documentPictureInPicture.window;
       return !!w && !!w.document.getElementById("playerStage");
     });
-    check("UI: Picture-in-Picture actif (Document PiP)", pipOn, String(pipOn));
+    check("UI: Picture-in-Picture active (Document PiP)", pipOn, String(pipOn));
     await page.evaluate(() => window.documentPictureInPicture.window?.close());
     await page.waitForFunction(
       () => !window.documentPictureInPicture.window &&
@@ -873,7 +873,7 @@ async function scenarioUi(browser, name) {
     duration: document.getElementById("duration").textContent,
     meta: document.getElementById("sourceMeta").textContent,
   }));
-  check("UI: fichier local via picker",
+  check("UI: local file via picker",
     fileSource.value.startsWith("blob:") && fileSource.duration === "00:10" &&
       /av-sync-10s\.mkv/.test(fileSource.meta),
     `${fileSource.duration} ${fileSource.meta}`);
@@ -885,7 +885,7 @@ async function scenarioUi(browser, name) {
     hidden: document.getElementById("sourceWarning").hidden,
     text: document.getElementById("sourceWarning").innerText,
   }));
-  check("UI: warning CORS + NoCORS",
+  check("UI: CORS + NoCORS warning",
     !corsUi.hidden && /CORS/.test(corsUi.text) && /NoCORS/i.test(corsUi.text),
     corsUi.text.slice(0, 90));
 
@@ -905,7 +905,7 @@ async function scenarioUi(browser, name) {
     document.getElementById("video").value.startsWith("blob:") &&
     /drop-test/.test(document.getElementById("sourceMeta").textContent), null, { timeout: 30000 });
   const dropUi = await page.evaluate(() => document.getElementById("sourceMeta").textContent);
-  check("UI: drag & drop fichier local", /drop-test\.mkv/.test(dropUi), dropUi);
+  check("UI: drag & drop local file", /drop-test\.mkv/.test(dropUi), dropUi);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
@@ -919,17 +919,17 @@ async function scenarioUi(browser, name) {
       stageBottom: Math.round(stage.bottom),
     };
   });
-  check("UI: mobile sans débordement",
+  check("UI: mobile without overflow",
     mobile.scroll <= mobile.width && mobile.rowBottom <= mobile.stageBottom + 1,
     `scroll=${mobile.scroll}/${mobile.width} controls=${mobile.rowBottom}/${mobile.stageBottom}`);
 
-  check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("UI: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return initial;
 }
 
 async function scenarioTroubleshoot(browser, name) {
-  console.log(`\n== [${name}] page de dépannage navigateur`);
+  console.log(`\n== [${name}] browser troubleshooting page`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 720 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -953,18 +953,18 @@ async function scenarioTroubleshoot(browser, name) {
 
   await open("browser=chromium&distro=fedora&version=90");
   let v = await verdict();
-  check("dépannage: Chromium 90 bloqué", v.badge === "Blocked" && /too old/i.test(v.title), `${v.badge} ${v.title}`);
-  check("dépannage: guide Fedora/RPM Fusion", /rpmfusion|chromium-freeworld/i.test(v.text), v.text.slice(0, 120));
-  check("dépannage: H.264 détecté", /H\.264/.test(v.features) && /supported/i.test(v.features), v.features.slice(0, 100));
+  check("troubleshoot: Chromium 90 blocked", v.badge === "Blocked" && /too old/i.test(v.title), `${v.badge} ${v.title}`);
+  check("troubleshoot: Fedora/RPM Fusion guide", /rpmfusion|chromium-freeworld/i.test(v.text), v.text.slice(0, 120));
+  check("troubleshoot: H.264 detected", /H\.264/.test(v.features) && /supported/i.test(v.features), v.features.slice(0, 100));
 
   await open("browser=ladybird&distro=arch");
   v = await verdict();
-  check("dépannage: Ladybird HEVC software only", v.badge === "Warning" && /Ladybird/i.test(v.title) && /HEVC/i.test(v.text), `${v.badge} ${v.title}`);
-  check("dépannage: liens upstream Ladybird", v.links.some((h) => /issues\/16/.test(h)), v.links.join(", "));
+  check("troubleshoot: Ladybird HEVC software only", v.badge === "Warning" && /Ladybird/i.test(v.title) && /HEVC/i.test(v.text), `${v.badge} ${v.title}`);
+  check("troubleshoot: Ladybird upstream links", v.links.some((h) => /issues\/16/.test(h)), v.links.join(", "));
 
   await open("browser=firefox&distro=arch&version=153");
   v = await verdict();
-  check("dépannage: Firefox HEVC -> préf", v.badge === "Warning" && /dom\.media\.webcodecs\.h265\.enabled/.test(v.text), `${v.badge} ${v.title}`);
+  check("troubleshoot: Firefox HEVC -> pref", v.badge === "Warning" && /dom\.media\.webcodecs\.h265\.enabled/.test(v.text), `${v.badge} ${v.title}`);
 
   await open("browser=chromium&distro=arch&gpu=amd&session=wayland");
   const guide = await page.evaluate(() => ({
@@ -974,7 +974,7 @@ async function scenarioTroubleshoot(browser, name) {
     text: document.getElementById("guideSteps").innerText,
     anim: document.getElementById("guideAnimation").classList.contains("hidden"),
   }));
-  check("dépannage: guide Chromium HEVC interactif",
+  check("troubleshoot: interactive Chromium HEVC guide",
     !guide.hidden && /Chromium HEVC/i.test(guide.title) && guide.steps >= 6 &&
       /VaapiVideoDecodeLinuxGL/.test(guide.text) && guide.anim === true,
     `${guide.title} steps=${guide.steps}`);
@@ -985,23 +985,23 @@ async function scenarioTroubleshoot(browser, name) {
     img: document.getElementById("guideImage").naturalWidth,
     text: document.getElementById("guideSteps").innerText,
   }));
-  check("dépannage: guide Firefox + WebP animé",
+  check("troubleshoot: Firefox guide + animated WebP",
     !fguide.hidden && fguide.anim === false && fguide.img > 0 &&
       /dom\.media\.webcodecs\.h265\.enabled/.test(fguide.text),
     `anim=${fguide.anim} img=${fguide.img}`);
 
   await page.goto(`${BASE}/app/webkitgtk-sab.html`, { waitUntil: "load", timeout: 30000 });
   const tutorial = await page.evaluate(() => document.body.innerText);
-  check("tuto WebKitGTK SAB: commande JSC", tutorial.includes("JSC_useSharedArrayBuffer=true") && /epiphany/i.test(tutorial), "");
-  check("tuto WebKitGTK SAB: lien upstream", tutorial.includes("269208"), "");
+  check("WebKitGTK SAB tutorial: JSC command", tutorial.includes("JSC_useSharedArrayBuffer=true") && /epiphany/i.test(tutorial), "");
+  check("WebKitGTK SAB tutorial: upstream link", tutorial.includes("269208"), "");
 
-  check("dépannage: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("troubleshoot: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return { last: v };
 }
 
 async function scenarioPlayback(browser, name) {
-  console.log(`\n== [${name}] lecture + seek + rythme (beta-60s.mkv)`);
+  console.log(`\n== [${name}] playback + seek + rate (beta-60s.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -1014,7 +1014,7 @@ async function scenarioPlayback(browser, name) {
   await saveRecording(rec.b64, join(OUT, `${name}-playback.webm`));
   const before = await statsFrom(page);
   await seekTo(page, 0.7);
-  // Le seek peut prendre > 1 s (préroll) : attendre que l'horloge saute.
+  // Seek can take > 1 s (preroll): wait for the clock to jump.
   await page.waitForFunction(() => {
     const t = document.getElementById("currentTime").textContent;
     const [m, s] = t.split(":").map(Number);
@@ -1024,11 +1024,11 @@ async function scenarioPlayback(browser, name) {
   const after = await statsFrom(page);
   const noticeHidden = await page.evaluate(() =>
     getComputedStyle(document.getElementById("codecNotice")).display === "none");
-  check("notice logicielle masquée en WebCodecs", noticeHidden && after.vDec === "webcodecs",
+  check("software notice hidden under WebCodecs", noticeHidden && after.vDec === "webcodecs",
     `vDec=${after.vDec}`);
   const fixHidden = await page.evaluate(() =>
     getComputedStyle(document.getElementById("codecFixButton")).display === "none");
-  check("bouton How to fix masqué hors HEVC", fixHidden, "");
+  check("How to fix button hidden outside HEVC", fixHidden, "");
   const frames = analyzeVideo(join(OUT, `${name}-playback.webm`));
   const unique = new Set(frames.map((f) => f.hash)).size;
   const freezes = [];
@@ -1041,25 +1041,25 @@ async function scenarioPlayback(browser, name) {
       i = j;
     }
   }
-  check("frames enregistrées", frames.length > 100, `${frames.length} frames`);
-  check("contenu réel (frames distinctes)", unique / frames.length > 0.5, `${unique}/${frames.length} uniques`);
-  check("pas de freeze > 500 ms", freezes.length === 0, freezes.map((f) => `@${f.at.toFixed(1)}s ${f.dur.toFixed(1)}s`).join(", "));
-  check("rendu non noir", Math.max(...frames.map((f) => f.mean)) > 20, `max=${Math.max(...frames.map((f) => f.mean)).toFixed(0)}`);
-  check("frames postées au render", before.posted > 50, `${before.posted} postées, ${before.drawn} dessinées`);
-  // Ce qui compte visuellement : les frames décodées finissent-elles à
-  // l'écran ? (staleDropped compte les sauts de rattrapage quand le décode
-  // est légèrement en retard : ce n'est pas une perte de frame.)
-  check("frames décodées réellement affichées (≥ 85 %)", before.vOut === 0 || before.posted / before.vOut >= 0.85,
-    `${before.posted} affichées / ${before.vOut} décodées (${before.staleDropped} rattrapages)`);
+  check("frames recorded", frames.length > 100, `${frames.length} frames`);
+  check("real content (distinct frames)", unique / frames.length > 0.5, `${unique}/${frames.length} unique`);
+  check("no freeze > 500 ms", freezes.length === 0, freezes.map((f) => `@${f.at.toFixed(1)}s ${f.dur.toFixed(1)}s`).join(", "));
+  check("render not black", Math.max(...frames.map((f) => f.mean)) > 20, `max=${Math.max(...frames.map((f) => f.mean)).toFixed(0)}`);
+  check("frames posted to render", before.posted > 50, `${before.posted} posted, ${before.drawn} drawn`);
+  // What matters visually: do decoded frames reach
+  // the screen? (staleDropped counts catch-up skips when the decoder
+  // is slightly behind: this is not a frame loss.)
+  check("decoded frames actually displayed (≥ 85 %)", before.vOut === 0 || before.posted / before.vOut >= 0.85,
+    `${before.posted} displayed / ${before.vOut} decoded (${before.staleDropped} catch-ups)`);
   if (await audioAvailable(page)) {
-    check("dérive < 100 ms", before.driftMax < 100, `${before.driftMax.toFixed(0)} ms`);
+    check("drift < 100 ms", before.driftMax < 100, `${before.driftMax.toFixed(0)} ms`);
   } else {
-    skip("dérive A/V", "audio indisponible (headless)");
+    skip("A/V drift", "audio unavailable (headless)");
   }
   const seeked = await page.evaluate(() => document.getElementById("currentTime").textContent);
-  check("seek effectif (~42 s)", /:4[0-9]|:3[5-9]/.test(seeked), `t=${seeked}`);
-  check("reprise après seek (nouvelles frames)", after.posted > before.posted, `${before.posted} → ${after.posted}`);
-  check("aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("effective seek (~42 s)", /:4[0-9]|:3[5-9]/.test(seeked), `t=${seeked}`);
+  check("resume after seek (new frames)", after.posted > before.posted, `${before.posted} → ${after.posted}`);
+  check("no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return { before, after };
 }
@@ -1089,24 +1089,24 @@ async function scenarioHdr(browser, name) {
     };
     return { left: avg(2, 26), right: avg(38, 62) };
   });
-  check("tone mapping actif (log [hdr])", logs.some((l) => l.includes("[hdr] stream pq")),
+  check("tone mapping active (log [hdr])", logs.some((l) => l.includes("[hdr] stream pq")),
     logs.find((l) => l.includes("[hdr] stream pq")) ?? "absent");
-  // 100 nits PQ → ~204 (sRGB), 1000 nits → ~253 ; sans mapping : 130/192.
-  check("100 nits mappés (~180-230)", px.left > 180 && px.left < 235, `gauche=${px.left.toFixed(0)}`);
-  check("1000 nits mappés (~235-255)", px.right > 235, `droite=${px.right.toFixed(0)}`);
-  check("mapping effectif (pas 130/192 bruts)", px.left > 160 && px.right > 200, `${px.left.toFixed(0)}/${px.right.toFixed(0)}`);
+  // 100 nits PQ → ~204 (sRGB), 1000 nits → ~253; without mapping: 130/192.
+  check("100 nits mapped (~180-230)", px.left > 180 && px.left < 235, `left=${px.left.toFixed(0)}`);
+  check("1000 nits mapped (~235-255)", px.right > 235, `right=${px.right.toFixed(0)}`);
+  check("effective mapping (not raw 130/192)", px.left > 160 && px.right > 200, `${px.left.toFixed(0)}/${px.right.toFixed(0)}`);
   await ctx.close();
   return px;
 }
 
 async function scenarioSubs(browser, name) {
-  console.log(`\n== [${name}] sous-titres (mkv-sub-srt-ass.mkv)`);
+  console.log(`\n== [${name}] subtitles (mkv-sub-srt-ass.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   const page = await ctx.newPage();
   await page.addInitScript(INIT);
   await openPlayer(page, FIX("mkv-sub-srt-ass.mkv"));
   const opts = await page.$$eval("#subtitleStream option", (os) => os.map((o) => o.textContent));
-  check("pistes sous-titres listées", opts.length >= 3, opts.join(" | "));
+  check("subtitle tracks listed", opts.length >= 3, opts.join(" | "));
   await page.selectOption("#subtitleStream", "2").catch(async () => {
     await page.evaluate(() => {
       const s = document.getElementById("subtitleStream");
@@ -1118,7 +1118,7 @@ async function scenarioSubs(browser, name) {
   await seekTo(page, 0.25);
   await page.waitForTimeout(300);
   const txt = await page.evaluate(() => document.getElementById("subtitleOverlay").innerText);
-  check("cue SRT affichée après seek", txt.includes("Hello world"), JSON.stringify(txt));
+  check("SRT cue displayed after seek", txt.includes("Hello world"), JSON.stringify(txt));
   await page.evaluate(() => {
     const s = document.getElementById("subtitleStream");
     s.value = "3"; s.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1132,15 +1132,15 @@ async function scenarioSubs(browser, name) {
     ink: window.__advancedSubtitleInk ?? 0,
     mode: window.__advancedSubtitleInkMode ?? null,
   }));
-  check("ASS: renderer libass actif", assUi.canvas && assUi.mode === "ass",
+  check("ASS: libass renderer active", assUi.canvas && assUi.mode === "ass",
     `ink=${assUi.ink} mode=${assUi.mode}`);
-  check("ASS: overlay texte masqué", assUi.text === "none", assUi.text);
+  check("ASS: text overlay hidden", assUi.text === "none", assUi.text);
   await ctx.close();
   return { txt, assUi };
 }
 
 async function scenarioAdvancedSubs(browser, name) {
-  console.log(`\n== [${name}] sous-titres ASS (libass) + PGS bitmap`);
+  console.log(`\n== [${name}] ASS subtitles (libass) + PGS bitmap`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -1171,14 +1171,14 @@ async function scenarioAdvancedSubs(browser, name) {
     ink: window.__advancedSubtitleInk,
     mode: window.__advancedSubtitleInkMode,
   }));
-  check("ASS: libass rend une frame", assIdx >= 0 && assUi.canvas && assUi.ink > 0 && assUi.mode === "ass",
+  check("ASS: libass renders a frame", assIdx >= 0 && assUi.canvas && assUi.ink > 0 && assUi.mode === "ass",
     `idx=${assIdx} ink=${assUi.ink} mode=${assUi.mode}`);
   const r0 = await page.evaluate(() => window.__advancedSubtitleRenders ?? 0);
   await page.waitForTimeout(1000);
   const r1 = await page.evaluate(() => window.__advancedSubtitleRenders ?? 0);
-  check("ASS: rendu ~60 fps (rAF, pas 10 fps)", r1 - r0 >= 40,
+  check("ASS: ~60 fps rendering (rAF, not 10 fps)", r1 - r0 >= 40,
     `${r1 - r0} frames/s`);
-  check("ASS: overlay texte masqué", assUi.text === "none", assUi.text);
+  check("ASS: text overlay hidden", assUi.text === "none", assUi.text);
 
   await openPlayer(page, FIX("mkv-pgs.mkv"), "&capture=1");
   const pgsIdx = await pickSubtitle();
@@ -1190,7 +1190,7 @@ async function scenarioAdvancedSubs(browser, name) {
     ink: window.__advancedSubtitleInk,
     mode: window.__advancedSubtitleInkMode,
   }));
-  check("PGS: bitmap rendu", pgsIdx >= 0 && pgsUi.canvas && pgsUi.ink > 0 && pgsUi.mode === "bitmap",
+  check("PGS: bitmap rendered", pgsIdx >= 0 && pgsUi.canvas && pgsUi.ink > 0 && pgsUi.mode === "bitmap",
     `idx=${pgsIdx} ink=${pgsUi.ink} mode=${pgsUi.mode}`);
 
   await openPlayer(page, FIX("mkv-vobsub.mkv"), "&capture=1");
@@ -1202,7 +1202,7 @@ async function scenarioAdvancedSubs(browser, name) {
     ink: window.__advancedSubtitleInk,
     mode: window.__advancedSubtitleInkMode,
   }));
-  check("VobSub: bitmap rendu", vobIdx >= 0 && vobUi.ink > 0 && vobUi.mode === "bitmap",
+  check("VobSub: bitmap rendered", vobIdx >= 0 && vobUi.ink > 0 && vobUi.mode === "bitmap",
     `idx=${vobIdx} ink=${vobUi.ink}`);
 
   // Japanese ASS with a font embedded in Matroska attachments: libass must
@@ -1225,16 +1225,16 @@ async function scenarioAdvancedSubs(browser, name) {
     ink: window.__advancedSubtitleInk,
     fonts: window.__assFontCount ?? 0,
   }));
-  check("ASS japonais: police embarquée chargée", jpIdx >= 0 && jpUi.fonts >= 3 && jpUi.ink > 0,
+  check("Japanese ASS: embedded font loaded", jpIdx >= 0 && jpUi.fonts >= 3 && jpUi.ink > 0,
     `idx=${jpIdx} fonts=${jpUi.fonts} ink=${jpUi.ink}`);
 
-  check("sous-titres avancés: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("advanced subtitles: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return { assUi, pgsUi };
 }
 
 async function scenarioFallback(browser, name) {
-  console.log(`\n== [${name}] fallbacks logiciels AAC/Opus + H.264`);
+  console.log(`\n== [${name}] software fallbacks AAC/Opus + H.264`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -1246,27 +1246,27 @@ async function scenarioFallback(browser, name) {
   await play(page);
   await page.waitForTimeout(1600);
   const h264 = await statsFrom(page);
-  check("fallback H.264 WASM: frames", h264.vDec === "wasm" && h264.vOut >= 10,
+  check("H.264 WASM fallback: frames", h264.vDec === "wasm" && h264.vOut >= 10,
     `vDec=${h264.vDec} out=${h264.vOut} fed=${h264.vFed}`);
-  check("fallback AAC WASM: audio", h264.aOut >= 10,
+  check("AAC WASM fallback: audio", h264.aOut >= 10,
     `aOut=${h264.aOut} aFed=${h264.aFed}`);
 
   await openPlayer(page, FIX("mkv-vp9-opus.mkv"), "&fallback=1&capture=1");
   await play(page);
   await page.waitForTimeout(1600);
   const opus = await statsFrom(page);
-  check("fallback Opus WASM: audio", opus.aOut >= 10,
+  check("Opus WASM fallback: audio", opus.aOut >= 10,
     `aOut=${opus.aOut} aFed=${opus.aFed}`);
-  check("fallback: VP9 reste WebCodecs", opus.vDec === "webcodecs",
+  check("fallback: VP9 stays WebCodecs", opus.vDec === "webcodecs",
     `vDec=${opus.vDec}`);
 
-  check("fallback: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  check("fallback: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return { h264, opus };
 }
 
 async function scenarioSw(browser, name) {
-  console.log(`\n== [${name}] décodage logiciel HEVC (hevc-sample.mkv)`);
+  console.log(`\n== [${name}] software HEVC decoding (hevc-sample.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
   const page = await ctx.newPage();
   const logs = [];
@@ -1294,13 +1294,13 @@ async function scenarioSw(browser, name) {
     }
     return { mean: s / n, std: Math.sqrt(s2 / n - (s / n) ** 2) };
   });
-  check("libde265 utilisé", logs.some((l) => l.includes("libde265")), "");
-  check("image SW visible (non noire, contrastée)", px.mean > 10 && px.std > 8,
-    `moyenne=${px.mean.toFixed(0)} écart-type=${px.std.toFixed(0)}`);
-  check("notice décodage logiciel affichée", notice.visible, notice.text.slice(0, 90));
-  check("notice explique HEVC/WASM", /HEVC/i.test(notice.text) && /software/i.test(notice.text), notice.text.slice(0, 120));
+  check("libde265 used", logs.some((l) => l.includes("libde265")), "");
+  check("visible SW image (non-black, contrasted)", px.mean > 10 && px.std > 8,
+    `mean=${px.mean.toFixed(0)} std=${px.std.toFixed(0)}`);
+  check("software decoding notice displayed", notice.visible, notice.text.slice(0, 90));
+  check("notice explains HEVC/WASM", /HEVC/i.test(notice.text) && /software/i.test(notice.text), notice.text.slice(0, 120));
   const st = await statsFrom(page);
-  check("stats: décodeur WASM annoncé", st.vDec === "wasm", String(st.vDec));
+  check("stats: WASM decoder announced", st.vDec === "wasm", String(st.vDec));
   await page.click("#codecFixButton");
   const dialog = await page.evaluate(() => {
     const d = document.getElementById("codecFixDialog");
@@ -1309,15 +1309,15 @@ async function scenarioSw(browser, name) {
       text: d?.innerText ?? "",
     };
   });
-  check("bouton How to fix ouvre l'aide", dialog.open, "");
-  check("aide Firefox: pref h265", dialog.text.includes("dom.media.webcodecs.h265.enabled"), "");
-  check("aide LibreWolf: RFP + WebCodecs", dialog.text.includes("privacy.resistFingerprinting.exemptedDomains") && dialog.text.includes("-WebCodecs"), "");
+  check("How to fix button opens the help", dialog.open, "");
+  check("Firefox help: h265 pref", dialog.text.includes("dom.media.webcodecs.h265.enabled"), "");
+  check("LibreWolf help: RFP + WebCodecs", dialog.text.includes("privacy.resistFingerprinting.exemptedDomains") && dialog.text.includes("-WebCodecs"), "");
   await page.click("#codecFixClose");
   const dialogClosed = await page.evaluate(() => !document.getElementById("codecFixDialog").open);
-  check("aide refermable", dialogClosed, "");
+  check("help closable", dialogClosed, "");
   await page.click("#codecNoticeClose");
   const dismissed = await page.evaluate(() => getComputedStyle(document.getElementById("codecNotice")).display === "none");
-  check("notice refermable", dismissed, "");
+  check("notice closable", dismissed, "");
 
   // Raw RGBA path (?raw=1): the renderer fallback used when WebCodecs
   // VideoFrame is unavailable (Ladybird, raw buffers).
@@ -1338,8 +1338,8 @@ async function scenarioSw(browser, name) {
   });
   const rawStats = await statsFrom(page);
   check("raw RGBA: image visible", rawPx.mean > 10 && rawPx.std > 8,
-    `moyenne=${rawPx.mean.toFixed(0)} écart-type=${rawPx.std.toFixed(0)}`);
-  check("raw RGBA: décodeur WASM", rawStats.vDec === "wasm", String(rawStats.vDec));
+    `mean=${rawPx.mean.toFixed(0)} std=${rawPx.std.toFixed(0)}`);
+  check("raw RGBA: WASM decoder", rawStats.vDec === "wasm", String(rawStats.vDec));
   await ctx.close();
   return px;
 }
@@ -1353,7 +1353,7 @@ for (const name of BROWSERS) {
   try {
     browser = await launch(name);
   } catch (e) {
-    check(`lancement ${name}`, false, e.message.split("\n")[0]);
+    check(`launch ${name}`, false, e.message.split("\n")[0]);
     continue;
   }
   const entry = {};
@@ -1370,7 +1370,7 @@ for (const name of BROWSERS) {
     if (SCENARIO === "all" || SCENARIO === "fallback") entry.fallback = await scenarioFallback(browser, name);
     if (SCENARIO === "all" || SCENARIO === "advanced") entry.advanced = await scenarioAdvancedSubs(browser, name);
   } catch (e) {
-    check(`scénario ${name}`, false, e.message.split("\n")[0]);
+    check(`scenario ${name}`, false, e.message.split("\n")[0]);
   } finally {
     await browser.close().catch(() => {});
   }
@@ -1381,9 +1381,9 @@ await writeFile(join(OUT, "report.json"), JSON.stringify({ results, report }, nu
 const total = results.length;
 const skipped = results.filter((r) => r.skipped).length;
 const ok = results.filter((r) => r.ok).length;
-console.log(`\n===== ${ok}/${total - skipped} vérifications OK, ${skipped} ignorées (${OUT}/report.json) =====`);
+console.log(`\n===== ${ok}/${total - skipped} checks OK, ${skipped} skipped (${OUT}/report.json) =====`);
 if (failures) {
-  console.log("ÉCHECS :");
+  console.log("FAILURES :");
   for (const r of results.filter((x) => x.ok === false)) console.log(` - [${r.name}] ${r.detail ?? ""}`);
 }
 process.exit(failures ? 1 : 0);

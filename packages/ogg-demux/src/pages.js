@@ -1,23 +1,23 @@
-// packages/ogg-demux/src/pages.js — pages Ogg (RFC 3533/7845 §3).
-// En-tête 27o + table de segments + corps (≤ 255×255o). Pas de vérif
-// CRC (coûteuse) : validation structurelle (capture, version, tailles).
-// Les paquets sont réassemblés par l'appelant (fragments inter-pages).
+// packages/ogg-demux/src/pages.js — Ogg pages (RFC 3533/7845 §3).
+// 27-byte header + segment table + body (≤ 255×255 bytes). No
+// CRC check (expensive): structural validation (capture, version, sizes).
+// Packets are reassembled by the caller (inter-page fragments).
 
 export function sniffOgg(head) {
   return !!head && head.length >= 4 &&
     head[0] === 0x4f && head[1] === 0x67 && head[2] === 0x67 && head[3] === 0x53; // 'OggS'
 }
 
-/** Parse l'en-tête + table à `off` (27o + n). Retourne null si invalide.
- * { off, serial, seq, continued, bos, eos, granule (-1n si inconnue),
- *   hdrLen, bodyLen, totalLen }. granule = i64 LE signé. */
+/** Parse the header + table at `off` (27 bytes + n). Returns null if invalid.
+ * { off, serial, seq, continued, bos, eos, granule (-1n if unknown),
+ *   hdrLen, bodyLen, totalLen }. granule = signed LE i64. */
 export function parsePageHeader(buf, off) {
   if (off + 27 > buf.length) return null;
   if (buf[off] !== 0x4f || buf[off + 1] !== 0x67 ||
       buf[off + 2] !== 0x67 || buf[off + 3] !== 0x53) return null;
   if (buf[off + 4] !== 0) return null; // version
   const flags = buf[off + 5];
-  // granulepos i64 LE signé (0xFF… = -1 = inconnue).
+  // signed LE i64 granulepos (0xFF… = -1 = unknown).
   let g = 0n;
   for (let i = 0; i < 8; i++) g |= BigInt(buf[off + 6 + i]) << BigInt(i * 8);
   if (g >= 0x8000000000000000n) g -= 0x10000000000000000n;
@@ -39,10 +39,10 @@ export function parsePageHeader(buf, off) {
   };
 }
 
-/** Découpe le corps en paquets COMPLETS + reste : les segments < 255
- * terminent un paquet. Retourne { done: [Uint8Array…], rest: Uint8Array }
- * où rest = fragment final (paquet à cheval, à préfixer à la page suivie).
- * Les copies sont neuves (contrat transfert inter-workers). */
+/** Split the body into COMPLETE packets + remainder: segments < 255
+ * terminate a packet. Returns { done: [Uint8Array…], rest: Uint8Array }
+ * where rest = final fragment (straddling packet, to prepend to the next page).
+ * The copies are fresh (inter-worker transfer contract). */
 export function splitPagePackets(body, segTable, pending) {
   const done = [];
   let cur = pending && pending.length ? [pending] : [];
@@ -54,7 +54,7 @@ export function splitPagePackets(body, segTable, pending) {
     p += n;
     if (n > 0) { cur.push(part); curLen += n; }
     if (n < 255) {
-      // Paquet terminé : concatène (copie neuve).
+      // Packet complete: concatenate (fresh copy).
       const pkt = new Uint8Array(curLen);
       let o = 0;
       for (const c of cur) { pkt.set(c, o); o += c.length; }
@@ -71,9 +71,9 @@ export function splitPagePackets(body, segTable, pending) {
   return { done, rest };
 }
 
-/** Cherche la prochaine page valide depuis `from` (scan borné).
- * Retourne l'offset ou -1n. Valide : capture + version + table tenue
- * dans une fenêtre de 27+255o (le corps peut dépasser, relu ensuite). */
+/** Find the next valid page from `from` (bounded scan).
+ * Returns the offset or -1n. Valid: capture + version + table held
+ * in a 27+255-byte window (the body may exceed it, re-read afterwards). */
 export async function findPage(source, from, end, maxScan = 1048576) {
   let off = BigInt(from);
   const stop = BigInt(end);
@@ -97,7 +97,7 @@ export async function findPage(source, from, end, maxScan = 1048576) {
         }
       }
     }
-    // Avance en gardant un chevauchement (capture à cheval).
+    // Advance keeping an overlap (straddling capture).
     const adv = BigInt(win.length) - 30n;
     if (adv <= 0n) return -1n;
     off += adv;
@@ -106,8 +106,8 @@ export async function findPage(source, from, end, maxScan = 1048576) {
   return -1n;
 }
 
-/** Lit une page complète à `off` (en-tête + corps). Retourne
- * { head, body } ou null. */
+/** Read a complete page at `off` (header + body). Returns
+ * { head, body } or null. */
 export async function readPage(source, off) {
   let hb;
   try {
@@ -120,7 +120,7 @@ export async function readPage(source, off) {
   if (!head) return null;
   let body = hb.subarray(head.hdrLen, head.hdrLen + head.bodyLen);
   if (body.length < head.bodyLen) {
-    // Corps tronqué dans la fenêtre : complète.
+    // Body truncated in the window: complete it.
     try {
       const rest = await source.read(BigInt(off) + BigInt(head.hdrLen) + BigInt(body.length),
         head.bodyLen - body.length);

@@ -1,10 +1,10 @@
-// packages/color-meta/src/index.js — métadonnées de couleur/HDR, sans I/O.
-// Sources, par ordre de priorité : conteneur (MKV Colour, MP4 colr/mdcv/
-// clli), puis VUI du bitstream (SPS H.264/HEVC — le seul endroit où certains
-// muxers écrivent les primaires/transfert). Sortie normalisée pour
-// VideoDecoderConfig.colorSpace (chaînes WebCodecs) + tone mapping.
+// packages/color-meta/src/index.js — color/HDR metadata, without I/O.
+// Sources, in priority order: container (MKV Colour, MP4 colr/mdcv/
+// clli), then bitstream VUI (H.264/HEVC SPS — the only place where some
+// muxers write primaries/transfer). Normalized output for
+// VideoDecoderConfig.colorSpace (WebCodecs strings) + tone mapping.
 //
-// Codes CICP (H.273) → chaînes WebCodecs.
+// CICP codes (H.273) → WebCodecs strings.
 
 const PRIMARIES = {
   1: "bt709", 4: "bt470m", 5: "bt470bg", 6: "smpte170m", 7: "smpte240m",
@@ -23,9 +23,9 @@ const MATRIX = {
   13: "chroma-derived-cl", 14: "ictcp",
 };
 
-/** Normalise {primaries, transfer, matrix, fullRange, maxCLL, maxFALL,
- *  mastering} (codes CICP en entrée) → chaînes WebCodecs + booléens.
- *  Retourne null si rien d'exploitable. */
+/** Normalize {primaries, transfer, matrix, fullRange, maxCLL, maxFALL,
+ *  mastering} (CICP codes as input) → WebCodecs strings + booleans.
+ *  Returns null if nothing is usable. */
 export function normalizeColor(src) {
   if (!src) return null;
   const out = {};
@@ -42,13 +42,13 @@ export function normalizeColor(src) {
   return Object.keys(out).length ? out : null;
 }
 
-/** HDR = transfert PQ ou HLG (ou primaires BT.2020 + PQ/HLG). */
+/** HDR = PQ or HLG transfer (or BT.2020 primaries + PQ/HLG). */
 export function isHdr(color) {
   const t = color?.transfer;
   return t === "pq" || t === "hlg";
 }
 
-/** HDR10 (PQ statique) vs HLG. */
+/** HDR10 (static PQ) vs HLG. */
 export function hdrMode(color) {
   if (!color) return "sdr";
   if (color.transfer === "pq") return "pq";
@@ -56,7 +56,7 @@ export function hdrMode(color) {
   return "sdr";
 }
 
-/** colorSpace pour VideoDecoderConfig (sans clés inconnues). */
+/** colorSpace for VideoDecoderConfig (without unknown keys). */
 export function toWebCodecsColorSpace(color) {
   if (!color) return null;
   const cs = {};
@@ -67,12 +67,12 @@ export function toWebCodecsColorSpace(color) {
   return Object.keys(cs).length >= 2 ? cs : null;
 }
 
-/** Fusionne conteneur (prioritaire) et VUI (repli), champ par champ.
- *  Les codes CICP 0 (non spécifié) sont ignorés ; les booléens comptent. */
+/** Merge container (priority) and VUI (fallback), field by field.
+ *  CICP codes 0 (unspecified) are ignored; booleans count. */
 export function mergeColor(container, vui) {
   if (!container && !vui) return null;
-  // CICP 2 = "unspecified" (et 0 pour primaires/transfert) : ne doit pas
-  // écraser une valeur exploitable venue de l'autre source.
+  // CICP 2 = "unspecified" (and 0 for primaries/transfer): must not
+  // overwrite a usable value coming from the other source.
   const unspecified = (k, v) => v === 2 || (v === 0 && k !== "matrix");
   const out = {};
   for (const src of [vui ?? {}, container ?? {}]) {
@@ -86,7 +86,7 @@ export function mergeColor(container, vui) {
   return normalizeColor(out);
 }
 
-// ---- Lecteur de bits MSB-first (RBSP) ----
+// ---- MSB-first bit reader (RBSP) ----
 export function MSBR(buf, off = 0) {
   let byte = off, bits = 0, nbits = 0;
   return {
@@ -94,7 +94,7 @@ export function MSBR(buf, off = 0) {
       let v = 0;
       while (n > 0) {
         if (nbits === 0) {
-          if (byte >= buf.length) throw new RangeError("bits épuisés");
+          if (byte >= buf.length) throw new RangeError("bits exhausted");
           bits = buf[byte++];
           nbits = 8;
         }
@@ -109,7 +109,7 @@ export function MSBR(buf, off = 0) {
       let z = 0;
       while (this.u(1) === 0) {
         z++;
-        if (z > 31) throw new RangeError("ue démesuré");
+        if (z > 31) throw new RangeError("ue oversized");
       }
       return ((1 << z) - 1) + (z ? this.u(z) : 0);
     },
@@ -121,7 +121,7 @@ export function MSBR(buf, off = 0) {
   };
 }
 
-/** Retire les octets d'anti-émulation 0x000003 → RBSP. */
+/** Remove 0x000003 emulation-prevention bytes → RBSP. */
 export function ebspToRbsp(nal) {
   const out = new Uint8Array(nal.length);
   let o = 0;
@@ -134,7 +134,7 @@ export function ebspToRbsp(nal) {
   return out.subarray(0, o);
 }
 
-/** VUI H.265 : video_signal_type → { fullRange, primaries, transfer, matrix }. */
+/** H.265 VUI: video_signal_type → { fullRange, primaries, transfer, matrix }. */
 function hevcVui(r) {
   if (!r.u(1)) return null; // aspect_ratio_info_present
   const ar = r.u(8);
@@ -152,7 +152,7 @@ function hevcVui(r) {
   return out;
 }
 
-/** VUI H.264 : idem. */
+/** H.264 VUI: same. */
 function avcVui(r) {
   if (!r.u(1)) return null;
   const ar = r.u(8);
@@ -204,7 +204,7 @@ function hevcStRps(r, idx, numSets, deltaPocs) {
   deltaPocs[idx] = neg + pos;
 }
 
-/** VUI d'un SPS HEVC (NAL brute avec header 2o) → couleur ou null. */
+/** VUI of an HEVC SPS (raw NAL with 2-byte header) → color or null. */
 export function parseHevcSpsColor(nal) {
   try {
     const r = MSBR(ebspToRbsp(nal), 2);
@@ -274,7 +274,7 @@ function avcSkipScalingList(r, size) {
   }
 }
 
-/** VUI d'un SPS H.264 (NAL brute avec header 1o) → couleur ou null. */
+/** VUI of an H.264 SPS (raw NAL with 1-byte header) → color or null. */
 export function parseAvcSpsColor(nal) {
   try {
     const r = MSBR(ebspToRbsp(nal), 1);
@@ -314,7 +314,7 @@ export function parseAvcSpsColor(nal) {
   }
 }
 
-/** Extrait SPS d'un hvcC (record nu) → Uint8Array ou null. */
+/** Extract SPS from an hvcC (bare record) → Uint8Array or null. */
 export function spsFromHvcC(priv) {
   if (!priv || priv.length < 24) return null;
   let r = priv;
@@ -337,7 +337,7 @@ export function spsFromHvcC(priv) {
   return null;
 }
 
-/** Extrait SPS d'un avcC. */
+/** Extract SPS from an avcC. */
 export function spsFromAvcC(priv) {
   if (!priv || priv.length < 8 || priv[0] !== 1) return null;
   const n = priv[5] & 0x1f;
@@ -354,7 +354,7 @@ export function spsFromAvcC(priv) {
   return null;
 }
 
-/** Couleur depuis extradata de piste (hvcC/avcC) — repli VUI. */
+/** Color from track extradata (hvcC/avcC) — VUI fallback. */
 export function colorFromExtradata(family, priv) {
   if (!priv || !priv.length) return null;
   if (family === "hevc") {
@@ -368,8 +368,8 @@ export function colorFromExtradata(family, priv) {
   return null;
 }
 
-/** colr 'nclx' MP4 (contenu 4+ octets après le type) → couleur.
- * b = bytes après "colr" : type(4) + primaries(2) + transfer(2) +
+/** MP4 'nclx' colr (4+ bytes of content after the type) → color.
+ * b = bytes after "colr": type(4) + primaries(2) + transfer(2) +
  * matrix(2) + full_range(1, bit 7). */
 export function parseColrBox(b) {
   if (!b || b.length < 11) return null;

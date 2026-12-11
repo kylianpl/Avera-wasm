@@ -1,20 +1,20 @@
-# vendor/mpeg2 — décodeur logiciel MPEG-1/2 vidéo (fallback vidéo Phase 4)
+# vendor/mpeg2 — software MPEG-1/2 video decoder (Phase 4 video fallback)
 
-`mpeg2.mjs` (généré, versionné comme `eac3`/`mp4v`) = build WebAssembly
-**decode-only** du décodeur natif `mpeg2video` de FFmpeg (`libavcodec` +
-`libavutil`, **LGPL-2.1-or-later** — source :
-https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, non modifiée). Même
-recette que `vendor/mp4v/BUILD.md` ; aucun code tiers repris, pont C
-`bridge.c` original (adapté de mp4v : YUV planaire 8 bits → I420 dense).
+`mpeg2.mjs` (generated, versioned like `eac3`/`mp4v`) = WebAssembly build
+**decode-only** of FFmpeg's native `mpeg2video` decoder (`libavcodec` +
+`libavutil`, **LGPL-2.1-or-later** — source:
+https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, unmodified). Same
+recipe as `vendor/mp4v/BUILD.md`; no third-party code reused, C bridge
+`bridge.c` original (adapted from mp4v: planar 8-bit YUV → dense I420).
 
-Usage : MPEG-2 vidéo (DVD, TV, TS broadcast — ni WebCodecs ni libde265).
-L'entrelacé n'est pas désentrelacé (champs recopiés tels quels, v1) ;
-pas de réordonnancement B-frames côté session (fixtures `-bf 0`, même
-limite documentée que mp4v/AVI).
+Usage: MPEG-2 video (DVD, TV, TS broadcast — neither WebCodecs nor libde265).
+Interlacing is not deinterlaced (fields copied as-is, v1);
+no B-frame reordering on the session side (fixtures `-bf 0`, same
+limitation documented as mp4v/AVI).
 
-## Reproduire le build
+## Reproducing the build
 
-Prérequis : `emcc` (paquet Arch `emscripten`), `make`, `xz`.
+Prerequisites: `emcc` (Arch package `emscripten`), `make`, `xz`.
 
 ```sh
 mkdir -p /tmp/opencode/mpeg2build && cd /tmp/opencode/mpeg2build
@@ -70,12 +70,12 @@ emcc /workspace/avera-wasm/packages/sw-decode/vendor/mpeg2/bridge.c \
     -o /workspace/avera-wasm/packages/sw-decode/vendor/mpeg2/mpeg2.mjs
 ```
 
-Choix : pas d'encodeurs, pas de `-msimd128` (compatibilité maximale),
-`ENVIRONMENT=node,worker` (decode worker + tests Node), `.mjs` ES module,
-`SINGLE_FILE` (pas de fetch wasm → marche en worker ET en `file:`).
+Choices: no encoders, no `-msimd128` (maximum compatibility),
+`ENVIRONMENT=node,worker` (decode worker + Node tests), `.mjs` ES module,
+`SINGLE_FILE` (no wasm fetch → works in worker AND in `file:`).
 
-## Vérification
+## Verification
 
-`node --test tests/sw-decode-mpeg2.test.mjs` : paquets MPEG-2 (TS 640x360,
-progressif, `-bf 0`) → I420 comparé contre
-`ffmpeg -threads 1 -c:v mpeg2video -f rawvideo` (même FFmpeg natif).
+`node --test tests/sw-decode-mpeg2.test.mjs`: MPEG-2 packets (TS 640x360,
+progressive, `-bf 0`) → I420 compared against
+`ffmpeg -threads 1 -c:v mpeg2video -f rawvideo` (same native FFmpeg).

@@ -1,11 +1,11 @@
-// tests/mp4-demux.test.mjs — démuxeur MP4 maison (progressif + fMP4).
-// Fixtures figées (ffmpeg : testsrc2 640x360@25 + sinus 48kHz, 3s) :
+// tests/mp4-demux.test.mjs — in-house MP4 demuxer (progressive + fMP4).
+// Frozen fixtures (ffmpeg : testsrc2 640x360@25 + 48kHz sine, 3s) :
 //   mp4-avc-aac.mp4   : h264+aac, moov-first (faststart)
-//   mp4-moov-tail.mp4 : idem, moov-at-end
-//   mp4-frag.mp4      : h264+aac fragmenté (empty_moov, 3 moofs)
-//   mp4-hevc-eac3.mp4 : hevc+eac3 (fallback SW audio via MP4)
-//   mp4-avc-aac-chapters.mp4 : idem + chpl Nero (3 chapitres) et piste `chap`
-// Comptes ffprobe : 75v + 142a (aac) / 75v + 94a (eac3).
+//   mp4-moov-tail.mp4 : same, moov-at-end
+//   mp4-frag.mp4      : fragmented h264+aac (empty_moov, 3 moofs)
+//   mp4-hevc-eac3.mp4 : hevc+eac3 (audio SW fallback via MP4)
+//   mp4-avc-aac-chapters.mp4 : same + Nero chpl (3 chapters) and `chap` track
+// ffprobe counts: 75v + 142a (aac) / 75v + 94a (eac3).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -48,7 +48,7 @@ async function readAll(session, vIdx, aIdx) {
 describe("mp4-demux", () => {
   it("chpl → chapitres Nero (100 ns, titres UTF-8)", () => {
     const titles = ["Intro", "Milieu", "Fin"];
-    const starts = [0n, 10_000_000n, 25_000_000n]; // 0 s, 1 s, 2,5 s
+    const starts = [0n, 10_000_000n, 25_000_000n]; // 0 s, 1 s, 2.5 s
     const enc = titles.map((t) => Buffer.from(t, "utf8"));
     const size = 4 + 1 + 4 + starts.reduce((n, _, i) => n + 8 + 1 + enc[i].length, 0);
     const buf = Buffer.alloc(size);
@@ -67,7 +67,7 @@ describe("mp4-demux", () => {
     assert.ok(ch.every((c) => c.endNs === -1n));
   });
 
-  it("mp4 chpl → 3 chapitres, piste chap masquée", async () => {
+  it("mp4 chpl → 3 chapters, chap track hidden", async () => {
     const { session, streams } = await openFile(FIX("mp4-avc-aac-chapters.mp4"));
     assert.equal(session.kind, "mp4");
     assert.equal(streams.length, 2);
@@ -78,7 +78,7 @@ describe("mp4-demux", () => {
     );
   });
 
-  it("open progressif → streams, codecpar, durée", async () => {
+  it("open progressive → streams, codecpar, duration", async () => {
     const { session, streams } = await openFile(FIX("mp4-avc-aac.mp4"));
     assert.equal(session.kind, "mp4");
     const v = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO);
@@ -97,49 +97,49 @@ describe("mp4-demux", () => {
     assert.ok(ca.extradata.length >= 2 && ca.extradata[0] === 0x11); // ASC LC
     assert.equal(ca.audioProfile, 1);
     const dur = await AVFormatContext_duration(session);
-    assert.ok(Math.abs(dur / AV_TIME_BASE - 3.0) < 0.2, `durée=${dur / AV_TIME_BASE}`);
+    assert.ok(Math.abs(dur / AV_TIME_BASE - 3.0) < 0.2, `duration=${dur / AV_TIME_BASE}`);
   });
 
-  it("read → 75v+142a, B-frames (dts croissants, pts non monotones), clés", async () => {
+  it("read → 75v+142a, B-frames (increasing dts, non-monotonic pts), keys", async () => {
     const { session, streams } = await openFile(FIX("mp4-avc-aac.mp4"));
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
     const aIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO).index;
     const { v, a } = await readAll(session, vIdx, aIdx);
     assert.equal(v.length, 75);
     assert.equal(a.length, 142);
-    // Parité ffprobe : délai d'édition (elst media_time=1024 @12800Hz = 80ms).
+    // ffprobe parity: edit delay (elst media_time=1024 @12800Hz = 80ms).
     assert.equal(v[0].dts, -80000000);
     assert.equal(v[0].pts, 0);
     assert.ok(v[0].key);
-    for (let i = 1; i < v.length; i++) assert.ok(v[i].dts >= v[i - 1].dts, "dts vidéo croissants");
-    assert.ok(v.some((p) => !p.key), "B-frames présentes");
-    assert.ok(!v.slice(1, 10).every((p, i, arr) => i === 0 || p.pts >= arr[i - 1].pts), "pts non monotones (réordonnancement)");
+    for (let i = 1; i < v.length; i++) assert.ok(v[i].dts >= v[i - 1].dts, "increasing video dts");
+    assert.ok(v.some((p) => !p.key), "B-frames present");
+    assert.ok(!v.slice(1, 10).every((p, i, arr) => i === 0 || p.pts >= arr[i - 1].pts), "non-monotonic pts (reordering)");
     const keys = v.filter((p) => p.key);
     assert.equal(keys.length, 3); // GOP 25 : k=0,25,50
     for (const p of [...v, ...a]) {
       assert.ok(p.data.length > 0 && p.size === p.data.length);
       assert.equal(p.time_base_den, 1000000000);
     }
-    // EOF propre après épuisement.
+    // Clean EOF after exhaustion.
     const [res] = await ff_read_frame_multi(session, {}, { limit: 262144 });
     assert.equal(res, AVERROR_EOF);
   });
 
-  it("seek 1.5s → keyframe 0.92s, reprise jusqu'à EOF (50v+71a)", async () => {
+  it("seek 1.5s → keyframe 0.92s, resume to EOF (50v+71a)", async () => {
     const { session, streams } = await openFile(FIX("mp4-avc-aac.mp4"));
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
     const aIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO).index;
     assert.equal(await av_seek_frame(session, vIdx, 1500000000n, 0, 0), 0);
     const { v, a } = await readAll(session, vIdx, aIdx);
-    assert.ok(v.length > 0 && v[0].key, "reprise sur keyframe");
+    assert.ok(v.length > 0 && v[0].key, "resume on keyframe");
     assert.equal(v[0].dts, 920000000); // k=25 : (25*512-1024)/12800
     assert.ok(v[0].dts <= 1500000000);
     assert.equal(v.length, 50);
     assert.equal(a.length, 71);
-    assert.equal(a[0].dts, 1493333333); // m=71 : (71*1024-1024)/48000, tronqué ns
+    assert.equal(a[0].dts, 1493333333); // m=71: (71*1024-1024)/48000, truncated ns
   });
 
-  it("moov-at-end → mêmes comptes", async () => {
+  it("moov-at-end → same counts", async () => {
     const { session, streams } = await openFile(FIX("mp4-moov-tail.mp4"));
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
     const aIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO).index;
@@ -149,7 +149,7 @@ describe("mp4-demux", () => {
     assert.ok(v[0].key && v[0].dts === -80000000);
   });
 
-  it("fMP4 → 75v+142a, clés par moof, seek inter-fragments", async () => {
+  it("fMP4 → 75v+142a, keys per moof, inter-fragment seek", async () => {
     const { session, streams } = await openFile(FIX("mp4-frag.mp4"));
     assert.equal(session.kind, "mp4");
     const vIdx = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO).index;
@@ -160,14 +160,14 @@ describe("mp4-demux", () => {
     assert.ok(v[0].key && v[0].dts === 0);
     assert.equal(v.filter((p) => p.key).length, 3);
     for (let i = 1; i < v.length; i++) assert.ok(v[i].dts >= v[i - 1].dts);
-    // Seek au milieu du 2e fragment (~1.2s) → keyframe ≤ cible, reprise.
+    // Seek in the middle of the 2nd fragment (~1.2s) → keyframe ≤ target, resume.
     assert.equal(await av_seek_frame(session, vIdx, 1200000000n, 0, 0), 0);
     const r2 = await readAll(session, vIdx, aIdx);
     assert.ok(r2.v.length > 0 && r2.v[0].key && r2.v[0].dts <= 1200000000);
     assert.ok(r2.v.length + (75 - r2.v.length) === 75);
   });
 
-  it("mp4 hevc+eac3 → streams SW + 94 frames PCM via ff_decode_multi", async () => {
+  it("mp4 hevc+eac3 → SW streams + 94 PCM frames via ff_decode_multi", async () => {
     const { session, streams } = await openFile(FIX("mp4-hevc-eac3.mp4"));
     const v = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO);
     const a = streams.find((s) => s.codec_type === AVMEDIA_TYPE_AUDIO);

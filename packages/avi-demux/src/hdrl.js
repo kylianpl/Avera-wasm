@@ -1,6 +1,6 @@
-// packages/avi-demux/src/hdrl.js — parse hdrl : avih + strl (strh/strf/strd/strn).
-// Sortie : { avih, streams: [{ fccType, handler, scale, rate, start, length,
-//   bufSize, sampleSize, strf, strd, name }] } avec strf décodé (video/audio).
+// packages/avi-demux/src/hdrl.js — parse hdrl: avih + strl (strh/strf/strd/strn).
+// Output: { avih, streams: [{ fccType, handler, scale, rate, start, length,
+//   bufSize, sampleSize, strf, strd, name }] } with strf decoded (video/audio).
 
 import { LR, chunkHeader, chunkEnd } from "./riff.js";
 
@@ -82,7 +82,7 @@ function parseAudioStrf(raw) {
   return o;
 }
 
-/** Parse un strl (payload). Retourne le descripteur de stream. */
+/** Parse a strl (payload). Returns the stream descriptor. */
 export function parseStrl(buf, start, end) {
   const s = {
     fccType: "", handler: "", scale: 0, rate: 0, start: 0, length: 0,

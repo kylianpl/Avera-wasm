@@ -58,12 +58,12 @@ function formatTime(seconds) {
   );
 }
 
-let lastWorkletGen = null; // E2E : génération du worklet courant
+let lastWorkletGen = null; // E2E: generation of the current worklet
 
-// Un AudioContext peut rester suspendu (headless, autoplay bloqué, pas de
-// périphérique) : resume()/suspend() restent alors PENDING pour toujours.
-// On ne bloque jamais la boucle de lecture dessus (sinon plus d'horloge UI
-// ni de messages updateMediaTime : lecteur figé, vu sous Firefox headless).
+// An AudioContext can stay suspended (headless, autoplay blocked, no
+// device): resume()/suspend() then remain PENDING forever.
+// We never block the playback loop on it (otherwise no UI clock
+// and no updateMediaTime messages: player frozen, seen under headless Firefox).
 function settleAudio(promise, ms = 400) {
   return Promise.race([
     Promise.resolve(promise).catch(() => {}),
@@ -204,13 +204,13 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   const worker = new Worker("worker.js", { type: "module" });
   window.__avWorker = worker; // debug beta (stats…)
-  // Slice 2 Phase 3 : démux worker séparé. Canaux :
-  // avChannel : decode → render (frames) ; demuxChannel : decode ↔ demux (RPC).
+  // Slice 2 Phase 3: separate demux worker. Channels:
+  // avChannel: decode → render (frames); demuxChannel: decode ↔ demux (RPC).
   const renderWorker = new Worker("render-worker.js", { type: "module" });
   window.__avRenderWorker = renderWorker; // debug beta
   const demuxWorker = new Worker("demux-worker.js", { type: "module" });
   window.__avDemuxWorker = demuxWorker; // debug beta
-  // Les erreurs workers ne remontent pas sinon (silence total au boot).
+  // Worker errors do not propagate otherwise (total silence at boot).
   for (const [w, n] of [[worker, "decode"], [renderWorker, "render"], [demuxWorker, "demux"]]) {
     w.onerror = (e) => console.error(`[${n}-worker]`, e.message ?? e);
     w.onmessageerror = (e) => console.error(`[${n}-worker] messageerror`, e);
@@ -239,7 +239,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         );
       }
     } else if (e.data && e.data.type === "captureFrame") {
-      // Mode test E2E : recopie dans un canvas visible/enregistrable.
+      // E2E test mode: copy into a visible/recordable canvas.
       const cap = window.__capture;
       if (!cap) { e.data.bitmap.close?.(); return; }
       const ctx = cap.ctx;
@@ -252,7 +252,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       cap.frames = (cap.frames ?? 0) + 1;
     }
   };
-  // Mode capture (E2E) : activé par ?capture=1.
+  // Capture mode (E2E): enabled by ?capture=1.
   if (new URLSearchParams(location.search).get("capture") === "1") {
     const capCanvas = document.createElement("canvas");
     capCanvas.width = 640;
@@ -261,7 +261,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     document.body.appendChild(capCanvas);
     window.__capture = { canvas: capCanvas, ctx: capCanvas.getContext("2d"), frames: 0 };
     renderWorker.postMessage({ type: "capture", enabled: true });
-    // Accès E2E (lecture seule) : stats worker + niveau audio au gainNode.
+    // E2E access (read-only): worker stats + audio level at gainNode.
     window.__e2e = {
       worker,
       uiState() { return { isPlaying, totalTime, time: getMediaTime(), clockStart: mediaClockStartSeconds, offset: lastOffsetMediaTime }; },
@@ -299,9 +299,9 @@ document.addEventListener("DOMContentLoaded", async function () {
     };
     console.log("[capture] E2E mode enabled");
   }
-  // --- Diagnostic console (toujours disponible) ---------------------------
-  // `?debug=1` : un relevé [stats] toutes les 5 s pendant la lecture.
-  // Sans flag : `await __averaDebug.stats()` pour un relevé à la demande.
+  // --- Diagnostic console (always available) -----------------------------
+  // `?debug=1`: a [stats] readout every 5 s during playback.
+  // Without the flag: `await __averaDebug.stats()` for an on-demand readout.
   let DEBUG_STATS = new URLSearchParams(location.search).get("debug") === "1";
   let statsTimerId = null;
 
@@ -317,12 +317,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     console.info(
       `[stats] t=${formatTime(getMediaTime())} ` +
         `| io ${mo(d.ioBytes)}/${mo(d.sizeBytes)} Mio (${mbps} Mb/s, ${d.ioRequests ?? "?"} req)` +
-        ` | demux @${mo(d.pos)} Mio · lu @${mo(d.seqNext)} Mio${d.eof ? " EOF" : ""}` +
+        ` | demux @${mo(d.pos)} MiB · read @${mo(d.seqNext)} MiB${d.eof ? " EOF" : ""}` +
         ` · retries ${d.ioRetries ?? 0}` +
         ` | ring ${ring}s (min ${ringMin}) refill ${st.aRefillMs ?? "?"}ms` +
         ` | vBuf ${st.vBuf}/${st.frameMax ?? "?"} dec ${st.decQ ?? "?"}` +
-        ` | aQ ${st.aQ} | drops ${st.staleDropped} + tardives ${st.lateDropped ?? 0}` +
-        ` | fed ${st.vFed} out ${st.vOut} | horloge périmée ${st.staleClock ?? 0}`,
+        ` | aQ ${st.aQ} | drops ${st.staleDropped} + late ${st.lateDropped ?? 0}` +
+        ` | fed ${st.vFed} out ${st.vOut} | stale clock ${st.staleClock ?? 0}`,
     );
   }
 
@@ -339,7 +339,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 
   window.__averaDebug = {
-    /** Relevé à la demande (résout au prochain statsReport). */
+    /** On-demand readout (resolves on the next statsReport). */
     stats() {
       return new Promise((resolve) => {
         window.__statsResolve = resolve;
@@ -384,8 +384,8 @@ document.addEventListener("DOMContentLoaded", async function () {
   let mediaClockStartTime = performance.now() + performance.timeOrigin;
   let mediaClockStartSeconds = 0;
   let availableStreams = null;
-  // Sous-titres : cues absolues (ns) fournies par le worker à la sélection.
-  // Le seek n'a rien à refaire (temps absolus) ; l'overlay suit getMediaTime().
+  // Subtitles: absolute cues (ns) provided by the worker on selection.
+  // Seek has nothing to redo (absolute times); the overlay follows getMediaTime().
   let subtitleCues = [];
   let chapters = [];
   let advancedSubtitleWorker = null;
@@ -610,12 +610,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
     if (ov.style.display !== "block") ov.style.display = "block";
   }
-  // Changement de source : l'horloge audio doit repartir de 0 sur le
-  // (potentiellement nouveau) AudioContext. Sans ça, si initializeAudio
-  // recrée le contexte (sampleRate différent : iceage 48kHz → kaguya 44.1kHz),
-  // lastOffsetMediaTime garde -l'ancienCurrentTime (négatif large) et
-  // getMediaTime() reste clampé à 0 : son OK, temps 00:00, vidéo figée sur la
-  // 1re frame (horloge worker écrasée à 0 toutes les 200ms) puis stall 10s.
+  // Source change: the audio clock must restart from 0 on the
+  // (potentially new) AudioContext. Without this, if initializeAudio
+  // recreates the context (different sampleRate: iceage 48kHz → kaguya 44.1kHz),
+  // lastOffsetMediaTime keeps -theOldCurrentTime (large negative) and
+  // getMediaTime() stays clamped to 0: audio OK, time 00:00, video frozen on the
+  // 1st frame (worker clock overwritten to 0 every 200ms) then a 10s stall.
   let pendingSourceReset = false;
   function rebaseAudioClockToZero() {
     if (audioContext) {
@@ -631,7 +631,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   // Wait for samples to load before proceeding
   await waitForSamplesToLoad();
 
-  // Beta : ?src=<url> ajoute/sélectionne une source locale
+  // Beta: ?src=<url> adds/selects a local source
   try {
     const src = new URLSearchParams(location.search).get("src");
     if (src) {
@@ -835,7 +835,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   let storyboardToken = 0;
   const localSourceFiles = new Map();
   byId("video").addEventListener("change", async (event) => {
-    // Les blob: URLs ne survivent pas au rechargement ; ne pas les persister.
+    // blob: URLs do not survive a reload; do not persist them.
     if (/^blob:/.test(event.target.value)) localStorage.removeItem("video");
     else localStorage.setItem("video", event.target.value);
     isPlaying = false;
@@ -864,8 +864,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     totalTime = 0;
     mediaClockStartSeconds = 0;
     mediaClockStartTime = performance.now() + performance.timeOrigin;
-    pendingSourceReset = true; // rebase horloge à l'arrivée (cf. initFinished/audioConfig)
-    // Reinit (changement de source) : le render oublie son image.
+    pendingSourceReset = true; // rebase clock on arrival (cf. initFinished/audioConfig)
+    // Reinit (source change): the renderer forgets its image.
   worker.postMessage({
       type: "reinit",
       video: event.target.value || null,
@@ -1157,8 +1157,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (!u) return "—";
     try {
       const x = new URL(u, location.href);
-      // Même origine : chemin complet utile. Origine distante : ne pas
-      // exposer un éventuel chemin/token privé dans une capture de bug.
+      // Same origin: full path is useful. Remote origin: do not
+      // expose a possible private path/token in a bug capture.
       if (x.origin === location.origin) return `${x.origin}${x.pathname}`;
       const base = x.pathname.split("/").filter(Boolean).pop() ?? "";
       return `${x.origin}/…/${base}`;
@@ -2223,14 +2223,14 @@ document.addEventListener("DOMContentLoaded", async function () {
     .getElementById("videoCanvas")
     .transferControlToOffscreen();
 
-  // Transfert : le canvas part au RENDER worker (pixels) ; le decode worker
-  // reçoit le port vers lui (frames transférables + clear).
+  // Transfer: the canvas goes to the RENDER worker (pixels); the decode worker
+  // receives the port to it (transferable frames + clear).
   const wantWasm = new URLSearchParams(location.search).get("nowasm") !== "1";
-  // Choix du moteur de rendu (diagnostic/contournement) : ?render=webgl|canvas2d|webgpu
+  // Renderer choice (diagnostic/workaround): ?render=webgl|canvas2d|webgpu
   const renderPref = new URLSearchParams(location.search).get("render") ?? "";
-  // Contournement bug Firefox #2054811 (étirement VA-API sur H264 paddé,
-  // fix branche 157) : forcer le décodage software. Priorité : ?sw=1/0, puis
-  // choix utilisateur persisté, puis auto-détection (Firefox Linux <157).
+  // Firefox bug #2054811 workaround (VA-API stretching on padded H264,
+  // fixed in branch 157): force software decoding. Priority: ?sw=1/0, then
+  // persisted user choice, then auto-detect (Firefox Linux <157).
   const qs = new URLSearchParams(location.search);
   const detectOldFirefoxSW = () => {
     try {
@@ -2255,7 +2255,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     swBox.checked = forceSW;
     swBox.addEventListener("change", () => {
       localStorage.setItem("forceSW", swBox.checked ? "1" : "0");
-      location.reload(); // appliqué à l'ouverture des décodeurs
+      location.reload(); // applied when the decoders are opened
     });
   }
   if (forceSW) {
@@ -2270,12 +2270,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     },
     [offscreenCanvas, avChannel.port2],
   );
-  // Surface de rendu = taille affichée (CSS × DPR), pas la résolution source :
-  // une 4K dans une fenêtre 1080p ne doit pas peindre 9 Mpx par frame.
+  // Render surface = displayed size (CSS × DPR), not the source resolution:
+  // a 4K source in a 1080p window must not paint 9 Mpx per frame.
   function sendDisplaySize() {
-    // Le conteneur est un flex-item en colonne (shrink-to-fit) : sa largeur
-    // suit le canvas, donc la borner par lui-même est circulaire. On borne
-    // par la largeur utile du viewport.
+    // The container is a column flex item (shrink-to-fit): its width
+    // follows the canvas, so bounding it by itself is circular. We bound
+    // by the usable viewport width.
     const canvasEl = byId("videoCanvas");
     const cssW =
       canvasEl?.clientWidth || document.documentElement.clientWidth || window.innerWidth || 0;
@@ -2375,15 +2375,15 @@ document.addEventListener("DOMContentLoaded", async function () {
         e.data.sampleRate,
         e.data.sharedArrayBuffer,
       );
-      // Nouvelle source (contexte éventuellement recréé ci-dessus) : repartir
-      // de 0 sur CE contexte. Switch de piste en pause : ne pas toucher
-      // (pas de pendingSourceReset, l'offsetMediaTime du worker recale).
+      // New source (context potentially recreated above): restart
+      // from 0 on THIS context. Track switch while paused: do not touch
+      // (no pendingSourceReset, the worker's offsetMediaTime re-anchors).
       if (pendingSourceReset && !isPlaying) {
         rebaseAudioClockToZero();
         pendingSourceReset = false;
       }
-      // Changement de piste en cours de lecture : le nouveau nœud doit être
-      // branché/démarré (le chemin normal passe par videoStatus, absent ici).
+      // Track change during playback: the new node must be
+      // connected/started (the normal path goes through videoStatus, absent here).
       if (isPlaying) await startAudio();
     } else if (e.data.type === "initFinished") {
       byId("buffering").style.display = "none";
@@ -2394,8 +2394,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       chapters = e.data.chapters ?? [];
       mediaClockStartSeconds = 0;
       mediaClockStartTime = performance.now() + performance.timeOrigin;
-      // Source sans piste audio : aucun audioConfig à venir, on rebase ici.
-      // Avec audio : le rebase attend audioConfig (contexte final).
+      // Source without an audio track: no audioConfig will come, rebase here.
+      // With audio: rebase waits for audioConfig (final context).
       if (pendingSourceReset && !isPlaying && e.data.availableStreams.audio.length === 0) {
         rebaseAudioClockToZero();
         pendingSourceReset = false;
@@ -2527,9 +2527,9 @@ document.addEventListener("DOMContentLoaded", async function () {
       timelinePreviewUntil = 0;
       if (isPlaying) await startAudio();
     } else if (e.data.type === "avDrift") {
-      // Diagnostic seul : on NE recale plus l'horloge sur la dérive (la boucle
-      // "+" embalait le temps : retard vidéo → saut avant → plus de retard).
-      // Le retard se purge par drops (présentation), jamais par saut d'horloge.
+      // Diagnostic only: we NO LONGER re-anchor the clock on drift (the
+      // "+" loop ran time hot: video lag → jump forward → more lag).
+      // Lag is purged by drops (presentation), never by a clock jump.
       if (Math.abs(e.data.driftMs) > 500) {
         console.warn(`[av] sustained drift ${Math.round(e.data.driftMs)}ms (recovered by dropping frames)`);
       }
@@ -2640,9 +2640,9 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 
   function getMediaTime() {
-    // Horloge audio seulement si le contexte tourne RÉELLEMENT : sans sortie
-    // audio (headless), autoplay bloqué ou contexte suspendu, currentTime
-    // reste figé à 0 et gèlerait tout le lecteur. Repli : horloge murale.
+    // Audio clock only if the context is REALLY running: without audio
+    // output (headless), autoplay blocked or context suspended, currentTime
+    // stays frozen at 0 and would freeze the whole player. Fallback: wall clock.
     if (!audioContext || audioContext.state !== "running") {
       if (!isPlaying) return mediaClockStartSeconds;
       return mediaClockStartSeconds +
@@ -2696,13 +2696,13 @@ document.addEventListener("DOMContentLoaded", async function () {
         worker.postMessage({
           type: "updateMediaTime",
           pausedVideoTime: getMediaTime(),
-          // Date.now() : même horloge epoch dans la page et le worker
-          // (performance.now() n'est PAS comparable entre les deux globales).
+          // Date.now(): same epoch clock in the page and the worker
+          // (performance.now() is NOT comparable between the two globals).
           videoTimeStart: Date.now(),
         });
-        // Met aussi à jour l'UI depuis l'intervalle : la rAF est
-        // throttle/suspendue quand la fenêtre est en arrière-plan, et
-        // l'heure affichée restait figée alors que la lecture continuait.
+        // Also update the UI from the interval: rAF is
+        // throttled/suspended when the window is in the background, and
+        // the displayed time stayed frozen while playback continued.
         renderUi();
       }, UPDATE_INTERVAL);
 
@@ -2725,7 +2725,7 @@ function waitForSamplesToLoad() {
       const options = videoSelect.querySelectorAll("option");
 
       // Check if samples are loaded (more than just the loading option).
-      // Timeout de sécurité : la page ne doit jamais rester bloquée (?src=…).
+      // Safety timeout: the page must never stay stuck (?src=…).
       if (
         options.length > 1 ||
         (options.length === 1 && !options[0].disabled) ||

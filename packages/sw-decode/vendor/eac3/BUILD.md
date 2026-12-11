@@ -1,19 +1,19 @@
-# vendor/eac3 — décodeur logiciel AC-3/E-AC-3 (fallback audio Phase 4)
+# vendor/eac3 — software AC-3/E-AC-3 decoder (Phase 4 audio fallback)
 
-`eac3.mjs` (généré, versionné comme `libde265`) = build WebAssembly
-**decode-only** des décodeurs natifs `ac3` + `eac3` de FFmpeg
-(`libavcodec` + `libavutil`, **LGPL-2.1-or-later** — même famille que
-`vendor/libde265`, voir NOTICE.md). Pont C : `bridge.c` (original, ISC).
+`eac3.mjs` (generated, versioned like `libde265`) = WebAssembly build
+**decode-only** of FFmpeg's native `ac3` + `eac3` decoders
+(`libavcodec` + `libavutil`, **LGPL-2.1-or-later** — same family as
+`vendor/libde265`). The C bridge is `bridge.c` (original, ISC).
 
-Référence de la recette : mediabunny `@mediabunny/ac3` (build FFmpeg
-`--disable-everything` + `--enable-decoder=ac3/eac3`, mêmes flags
-`emconfigure`), dont on ne reprend que la *recette de compilation*
-(documentée dans leur README), pas le code (leur glue + framework sont
-MPL-2.0 et couplés à mediabunny — refusés ici).
+Recipe reference: mediabunny `@mediabunny/ac3` (FFmpeg build with
+`--disable-everything` + `--enable-decoder=ac3/eac3`, same `emconfigure`
+flags); only the *build recipe* is reused from it
+(documented in their README), not the code (their glue + framework are
+MPL-2.0 and coupled to mediabunny — rejected here).
 
-## Reproduire le build
+## Reproducing the build
 
-Prérequis : `emcc` (paquet Arch `emscripten`, testé 6.0.9), `make`, `xz`.
+Prerequisites: `emcc` (Arch package `emscripten`, tested 6.0.9), `make`, `xz`.
 
 ```sh
 cd /tmp/opencode/eac3build
@@ -70,17 +70,17 @@ emcc /workspace/avera-wasm/packages/sw-decode/vendor/eac3/bridge.c \
     -o /workspace/avera-wasm/packages/sw-decode/vendor/eac3/eac3.mjs
 ```
 
-Choix vs la recette mediabunny : pas d'encodeurs, pas de `-msimd128`
-(compatibilité maximale ; le décodage (E)AC-3 reste très largement
-temps-réel sans SIMD), `ENVIRONMENT=node,worker` (decode worker +
-tests Node), sortie `.mjs` ES module (le repo n'a pas de
-`package.json`, `.js` serait ambigu CJS/ESM sous Node), `SINGLE_FILE`
-(pas de fetch wasm → marche en worker ET en `file:` pour les tests).
+Choices vs the mediabunny recipe: no encoders, no `-msimd128`
+(maximum compatibility; (E)AC-3 decoding remains very comfortably
+real-time without SIMD), `ENVIRONMENT=node,worker` (decode worker +
+Node tests), `.mjs` ES module output (the repo has no
+`package.json`, `.js` would be ambiguous CJS/ESM under Node), `SINGLE_FILE`
+(no wasm fetch → works in worker AND in `file:` for the tests).
 
-## Vérification
+## Verification
 
-`node --test tests/sw-decode-eac3.test.mjs` : paquets (E)AC-3 → PCM
-float comparé bit-à-bit (tolérance 1e-6) contre `ffmpeg -drc_scale 0
--c:a {ac3,eac3} -ac 2 -ar 48000 -f f32le` (référence native du même
-FFmpeg — `-drc_scale 0` des deux côtés car le pont désactive la DRC :
-sortie plein niveau et bit-exacte après flush+reprise).
+`node --test tests/sw-decode-eac3.test.mjs`: (E)AC-3 packets → PCM
+float compared bit-for-bit (tolerance 1e-6) against `ffmpeg -drc_scale 0
+-c:a {ac3,eac3} -ac 2 -ar 48000 -f f32le` (native reference from the same
+FFmpeg — `-drc_scale 0` on both sides because the bridge disables DRC:
+full-level and bit-exact output after flush+resume).

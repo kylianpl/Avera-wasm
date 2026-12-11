@@ -34,25 +34,20 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 See [STREAMING.md](./STREAMING.md) for the direct-Range vs proxy decision,
 [BROWSERS.md](./BROWSERS.md) for WebCodecs/HEVC support, LibreWolf
 fingerprinting protections, the exact `about:config` settings, and the
-tested browser matrix, and [DEMO.md](./DEMO.md) for the tag-driven demo
-deployment (self-hosted Forgejo runner, atomic `releases/current` symlink,
-Caddy + COOP/COEP).
+tested browser matrix.
 
 ## Getting Started
 
 ```bash
 git clone --recurse-submodules https://github.com/kylianpl/AVera-Player.git
 cd AVera-Player
-python server.py
+node server.mjs --port 8899
 ```
 
-Open `http://localhost:8888`.
+Open `http://localhost:8899`.
 
 ## Contributing
 
 Contributions welcome! Open issues and pull requests for features, bug fixes, or improvements.
 Particularly welcome: seeking accuracy, more media format support, and splitting the monolithic
 Worker into separate demuxer/decoder/renderer threads.
-
-UI redesign design brief (tokens, components, accessibility, slices):
-[UI-REDESIGN.md](./UI-REDESIGN.md).

@@ -1,27 +1,27 @@
-// packages/sw-decode/src/pcm.js — PCM brut → flottant (fallback audio logiciel).
-// Pour les conteneurs qui stockent du PCM sans codec (AVI/WAVE : tag 0x0001
-// entier signé LE, 0x0003 flottant LE ; MKV A_PCM/INT/LIT|BIG et
-// A_PCM/FLOAT/IEEE = flottant LE) : WebCodecs ne décode pas le PCM brut,
-// cette session triviale (sans état, sans WASM) le convertit en frames FLT
-// consommables par bufferAudioSamples. 8/16/24/32 bits + float32/64,
-// little- et big-endian (isBigEndian : pont seul, jamais WebCodecs).
+// packages/sw-decode/src/pcm.js — raw PCM → float (software audio fallback).
+// For containers that store PCM without a codec (AVI/WAVE: tag 0x0001
+// signed LE integer, 0x0003 LE float; MKV A_PCM/INT/LIT|BIG and
+// A_PCM/FLOAT/IEEE = LE float): WebCodecs does not decode raw PCM,
+// this trivial session (stateless, no WASM) converts it to FLT frames
+// consumable by bufferAudioSamples. 8/16/24/32-bit + float32/64,
+// little- and big-endian (isBigEndian: bridge only, never WebCodecs).
 
-/** Crée une session PCM. bits : 8|16|24|32 (entier) ou 32|64 (flottant). */
+/** Create a PCM session. bits: 8|16|24|32 (integer) or 32|64 (float). */
 export function createPCMSession({ channels, sampleRate, bits, isFloat, isBigEndian }) {
   channels = Number(channels);
   sampleRate = Number(sampleRate);
   bits = Number(bits);
   const be = !!isBigEndian;
-  if (!channels || channels > 8) throw new Error(`[sw-dec] pcm: voies invalides (${channels})`);
-  if (!sampleRate || sampleRate > 192000) throw new Error(`[sw-dec] pcm: taux invalide (${sampleRate})`);
+  if (!channels || channels > 8) throw new Error(`[sw-dec] pcm: invalid channels (${channels})`);
+  if (!sampleRate || sampleRate > 192000) throw new Error(`[sw-dec] pcm: invalid rate (${sampleRate})`);
   if (isFloat && bits !== 32 && bits !== 64) {
-    throw new Error(`[sw-dec] pcm: flottant ${bits} bits non supporté`);
+    throw new Error(`[sw-dec] pcm: ${bits}-bit float unsupported`);
   }
   if (!isFloat && ![8, 16, 24, 32].includes(bits)) {
-    throw new Error(`[sw-dec] pcm: profondeur inconnue (${bits} — conteneur sans strf ?)`);
+    throw new Error(`[sw-dec] pcm: unknown depth (${bits} — container without strf?)`);
   }
   const bps = bits / 8;
-  const le = !be; // DataView : littleEndian flag
+  const le = !be; // DataView: littleEndian flag
   console.log(`[sw-dec] software PCM bridge: ${channels}ch ${sampleRate}Hz ${isFloat ? "f" : "s"}${bits}${be ? "be" : "le"}`);
   return {
     decode(packetBytes, ptsUs) {
@@ -55,7 +55,7 @@ export function createPCMSession({ channels, sampleRate, bits, isFloat, isBigEnd
         const dv = new DataView(packetBytes.buffer, packetBytes.byteOffset);
         for (let i = 0; i < n * channels; i++) data[i] = dv.getInt32(i * 4, false) / 2147483648;
       } else {
-        // 24 bits : DataView (pas d'Int24 natif).
+        // 24-bit: DataView (no native Int24).
         const dv = new DataView(packetBytes.buffer, packetBytes.byteOffset);
         let o = 0;
         for (let i = 0; i < n * channels; i++, o += 3) {
@@ -70,7 +70,7 @@ export function createPCMSession({ channels, sampleRate, bits, isFloat, isBigEnd
         }
       }
       return [{
-        format: 3, // FLT (cf. fmtNames dans worker.js)
+        format: 3, // FLT (cf. fmtNames in worker.js)
         sample_rate: sampleRate,
         channels,
         ch_layout_nb_channels: channels,
@@ -81,7 +81,7 @@ export function createPCMSession({ channels, sampleRate, bits, isFloat, isBigEnd
         time_base_den: 1000000,
       }];
     },
-    reset() {}, // sans état
-    destroy() {}, // sans ressource native
+    reset() {}, // stateless
+    destroy() {}, // no native resource
   };
 }

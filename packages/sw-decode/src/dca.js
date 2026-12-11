@@ -1,31 +1,31 @@
-// packages/sw-decode/src/dca.js — décodage logiciel DTS core (fallback audio).
-// Backend : vendor/dca/dca.mjs (build decode-only FFmpeg dca, LGPL-2.1+,
-// voir vendor/dca/BUILD.md). Les navigateurs n'exposent DTS ni en
-// WebCodecs ni en MSE géré : quand isConfigSupported échoue, worker.js
-// bascule sur setupFallbackAudioDecoder → ff_init_decoder(dts).
+// packages/sw-decode/src/dca.js — DTS core software decoding (audio fallback).
+// Backend: vendor/dca/dca.mjs (decode-only FFmpeg dca build, LGPL-2.1+,
+// see vendor/dca/BUILD.md). Browsers expose DTS neither in
+// WebCodecs nor in managed MSE: when isConfigSupported fails, worker.js
+// switches to setupFallbackAudioDecoder → ff_init_decoder(dts).
 //
-// Contrat (même que le chemin libav historique) :
+// Contract (same as the historical libav path):
 //   - createDCASession(codecpar) -> session
-//     (codecpar = piste enrichie : { family:'dts', channels,
-//     sampleRate|sample_rate, extradata? } — le DTS core n'a pas
-//     d'extradata, les frames sont auto-délimitées)
-//   - session.decode(packetBytes, ptsUs) -> frames[] (0 ou 1 frame)
+//     (codecpar = enriched track: { family:'dts', channels,
+//     sampleRate|sample_rate, extradata? } — DTS core has no
+//     extradata, frames are self-delimiting)
+//   - session.decode(packetBytes, ptsUs) -> frames[] (0 or 1 frame)
 //     frame = { format:3 (FLT), sample_rate, channels, nb_samples,
-//       data:Float32Array ENTRELACÉ, pts (µs, Number), time_base_num:1,
-//       time_base_den:1000000 } — consommé tel quel par bufferAudioSamples
-//     (branche "LibAV frame / interleaved data").
-//   - session.reset()   -> flush post-seek (état overlap-add réinitialisé)
-//   - session.destroy() -> libération slot + tampons
+//       data:Float32Array INTERLEAVED, pts (µs, Number), time_base_num:1,
+//       time_base_den:1000000 } — consumed as-is by bufferAudioSamples
+//     ("LibAV frame / interleaved data" branch).
+//   - session.reset()   -> post-seek flush (overlap-add state reset)
+//   - session.destroy() -> release slot + buffers
 //
-// Le contexte natif accumule l'état inter-frames : décoder les paquets en
-// continu donne un PCM exact (vérifié bit-à-bit ±1e-6 contre le même
-// FFmpeg natif, cf. vendor/dca/BUILD.md).
+// The native context accumulates inter-frame state: decoding packets
+// continuously yields exact PCM (verified bit-for-bit ±1e-6 against the same
+// native FFmpeg, cf. vendor/dca/BUILD.md).
 import createDcaModule from "../vendor/dca/dca.mjs";
 
-const FRAME_SAMPLES = 2048; // max échantillons/voie par frame DTS (nblks ≤ 63)
+const FRAME_SAMPLES = 2048; // max samples/channel per DTS frame (nblks ≤ 63)
 const MAX_FRAMES_PER_PACKET = 8; // borne tampon (paquets TS ≈ 1 frame)
 const MAX_CHANNELS = 8;
-const IN_CAP = 65536; // une frame DTS core fait au plus 16 Ko
+const IN_CAP = 65536; // a DTS core frame is at most 16KB
 
 let modulePromise = null;
 async function loadModule() {
@@ -46,9 +46,9 @@ async function loadModule() {
 }
 
 const DCA_ERRORS = {
-  "-1": "slot invalide", "-2": "tampon invalide", "-3": "paquet rejeté",
-  "-4": "erreur interne du décodeur", "-5": "format de sortie inattendu",
-  "-6": "paquet trop gros / layout changeant",
+  "-1": "invalid slot", "-2": "invalid buffer", "-3": "rejected packet",
+  "-4": "internal decoder error", "-5": "unexpected output format",
+  "-6": "packet too large / changing layout",
 };
 
 export class DCASession {
@@ -73,23 +73,23 @@ export class DCASession {
     const { api } = this;
     if (!packetBytes?.length) return [];
     if (packetBytes.length > IN_CAP) {
-      throw new Error(`[sw-dec] paquet ${this.codec} trop gros (${packetBytes.length} o)`);
+      throw new Error(`[sw-dec] ${this.codec} packet too large (${packetBytes.length} bytes)`);
     }
     api.mod.HEAPU8.set(packetBytes, this._inPtr);
     const n = api.decode(this.slot, this._inPtr, packetBytes.length,
       this._outPtr, this._outCap, this._pSr, this._pCh, this._pNb);
     if (n < 0) {
-      throw new Error(`[sw-dec] ${this.codec}: ${DCA_ERRORS[String(n)] ?? `erreur ${n}`}`);
+      throw new Error(`[sw-dec] ${this.codec}: ${DCA_ERRORS[String(n)] ?? `error ${n}`}`);
     }
     if (n === 0) return [];
     const H32 = api.mod.HEAP32;
     const sr = H32[this._pSr / 4];
     let ch = H32[this._pCh / 4];
     if (sr !== this.sampleRate) {
-      throw new Error(`[sw-dec] ${this.codec}: sr négocié ${sr} ≠ déclaré ${this.sampleRate}`);
+      throw new Error(`[sw-dec] ${this.codec}: negotiated sr ${sr} ≠ declared ${this.sampleRate}`);
     }
-    // Le ringbuffer audio est dimensionné sur les voies déclarées (codecpar).
-    // En pratique elles correspondent ; sinon on remappe sans casser le flux.
+    // The audio ring buffer is sized on the declared channels (codecpar).
+    // In practice they match; otherwise we remap without breaking the flow.
     let data;
     if (ch === this.channels) {
       data = new Float32Array(api.mod.HEAPF32.buffer, this._outPtr, n * ch).slice();
@@ -107,7 +107,7 @@ export class DCASession {
       ch = this.channels;
     }
     return [{
-      format: 3, // FLT (cf. fmtNames dans worker.js)
+      format: 3, // FLT (cf. fmtNames in worker.js)
       sample_rate: this.sampleRate,
       channels: ch,
       ch_layout_nb_channels: ch,
@@ -143,18 +143,18 @@ export class DCASession {
   }
 }
 
-/** Crée une session DTS depuis le codecpar (famille + voies + taux). */
+/** Create a DTS session from codecpar (family + channels + rate). */
 export async function createDCASession(codecpar) {
   const family = codecpar?.family;
   const codecId = 86056;
   const channels = Number(codecpar?.channels ?? codecpar?.channelCount ?? 0);
   const sampleRate = Number(codecpar?.sample_rate ?? codecpar?.sampleRate ?? 0);
   if (!channels || !sampleRate) {
-    throw new Error(`[sw-dec] ${family ?? "dts?"}: codecpar incomplet (ch=${channels} sr=${sampleRate})`);
+    throw new Error(`[sw-dec] ${family ?? "dts?"}: incomplete codecpar (ch=${channels} sr=${sampleRate})`);
   }
   const api = await loadModule();
   const slot = api.create(codecId);
-  if (slot < 0) throw new Error(`[sw-dec] dca_create a échoué (${slot})`);
+  if (slot < 0) throw new Error(`[sw-dec] dca_create failed (${slot})`);
   console.log(`[sw-dec] software decoder ${family} enabled (WASM FFmpeg): ${channels}ch ${sampleRate}Hz`);
   return new DCASession(api, slot, { codec: family, channels, sampleRate });
 }

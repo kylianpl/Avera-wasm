@@ -1,7 +1,7 @@
-// tests/sw-decode-mpeg2.test.mjs — décodeur logiciel MPEG-1/2 vidéo.
-// Bridge FFmpeg decode-only (vendor/mpeg2) : mpeg2video. Référence native
-// bit-exacte (MD5, 75 frames — pas de B-frames, fixtures `-bf 0` : l'ordre
-// de décodage == présentation, pas de doublon natif ici).
+// tests/sw-decode-mpeg2.test.mjs — software MPEG-1/2 video decoder.
+// FFmpeg decode-only bridge (vendor/mpeg2): mpeg2video. Bit-exact native
+// reference (MD5, 75 frames — no B-frames, `-bf 0` fixtures: decode order
+// == presentation, no native duplicate here).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ const FIX = (n) => new URL(`./fixtures/${n}`, import.meta.url);
 const md5 = (b) => createHash("md5").update(b).digest("hex");
 
 // MD5 natifs (ffmpeg -threads 1 -c:v mpeg2video -f rawvideo -pix_fmt yuv420p),
-// 75 frames 640x360 du TS binaire (testsrc2 + sinus, 3s, -bf 0 -g 12).
+// 75 frames 640x360 from the binary TS (testsrc2 + sine, 3s, -bf 0 -g 12).
 const REF_MPEG2 = [
 "a48efe4d3c1acf5054b326a6725789e3","c9e680ad9fd6143b4f9b5e4cebe44d5d","9ec9af4e7f4a2871c9e797d0b98d9661",
 "8cdc7482cb8455b6c185d27b79db2443","37c0a43946919c09940d4c589a3eadfd","a34346e654ea4262701f8437ee79071a",
@@ -84,7 +84,7 @@ async function decodeAll(codecpar, codec, pkts) {
 }
 
 describe("sw-decode-mpeg2", () => {
-  it("mpeg2video → 75 frames 640x360 bit-exactes vs natif", async () => {
+  it("mpeg2video → 75 frames 640x360 bit-exact vs native", async () => {
     const { v, pkts } = await openTsPackets(FIX("ts-mpeg2-mp2.ts"));
     assert.equal(pkts.length, 75);
     const frames = await decodeAll(v.codecpar, "mpeg2video", pkts);
@@ -98,12 +98,12 @@ describe("sw-decode-mpeg2", () => {
     frames.forEach((f, i) => assert.equal(md5(f.data), REF_MPEG2[i], `frame ${i}`));
   });
 
-  it("reset() → reprise déterministe bit-exacte (depuis une clé)", async () => {
+  it("reset() → deterministic bit-exact resume (from a keyframe)", async () => {
     const { v, pkts } = await openTsPackets(FIX("ts-mpeg2-mp2.ts"));
     const ref = await decodeAll(v.codecpar, "mpeg2video", pkts);
-    // Reprise post-seek = depuis une keyframe (comme le demux : recul clé).
+    // Post-seek resume = from a keyframe (like the demux: key rollback).
     const at = pkts.findIndex((p, i) => i >= 20 && p.key);
-    assert.ok(at > 0, "clé trouvée");
+    assert.ok(at > 0, "keyframe found");
     const s = await createMPEG2Session(v.codecpar, "mpeg2video");
     try {
       let t = 0;
@@ -116,13 +116,13 @@ describe("sw-decode-mpeg2", () => {
       }
       for (const f of s.drain()) tail.push(f);
       assert.equal(tail.length, ref.length - at);
-      tail.forEach((f, i) => assert.equal(md5(f.data), md5(ref[at + i].data), `reprise ${i}`));
+      tail.forEach((f, i) => assert.equal(md5(f.data), md5(ref[at + i].data), `resume ${i}`));
     } finally {
       s.destroy();
     }
   });
 
-  it("wiring compat : ff_init_decoder mpeg2video", async () => {
+  it("compat wiring : ff_init_decoder mpeg2video", async () => {
     const { v } = await openTsPackets(FIX("ts-mpeg2-mp2.ts"));
     const [, ctx] = await ff_init_decoder(2, v.codecpar);
     try {

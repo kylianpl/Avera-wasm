@@ -1,24 +1,24 @@
-// packages/sw-decode/vendor/dca/bridge.c — pont minimal decode-only DTS.
-// Compilé avec libavcodec + libavutil FFmpeg (LGPL-2.1-or-later, voir
-// BUILD.md). API pensée pour cwrap : uniquement int/pointeurs, aucune
-// struct exposée.
+// packages/sw-decode/vendor/dca/bridge.c — minimal decode-only DTS bridge.
+// Built with FFmpeg libavcodec + libavutil (LGPL-2.1-or-later, see
+// BUILD.md). API designed for cwrap: ints/pointers only, no
+// struct exposed.
 //
-// Protocole :
-//   slot = dca_create(86056)   // 86056=dts → 0..3, <0 si échec
+// Protocol:
+//   slot = dca_create(86056)   // 86056=dts → 0..3, <0 on failure
 //   n = dca_decode(slot, in, len, out, cap, &sr, &ch, &nb)
-//       // Envoie UN paquet (une ou plusieurs frames DTS core contiguës).
-//       // Écrit l'entrelacé float32 : n échantillons/voie, sr/ch/nb renseignés.
-//       // Retourne n (≥0) ; <0 si erreur (voir codes ci-dessous).
-//   dca_flush(slot)                  // reset post-seek (avcodec_flush_buffers)
+//       // Sends ONE packet (one or more contiguous DTS core frames).
+//       // Writes interleaved float32: n samples/channel, sr/ch/nb filled in.
+//       // Returns n (≥0); <0 on error (see codes below).
+//   dca_flush(slot)                  // post-seek reset (avcodec_flush_buffers)
 //   dca_free(slot)
 //
-// Notes :
-// - Le décodeur DTS natif FFmpeg sort du float planaire (FLTP) ;
-//   on entrelace ici pour coller au chemin audio existant (Float32Array
-//   entrelacé, cf. bufferAudioSamples dans app/worker.js).
-// - L'état overlap-add MDCT vit dans le contexte : décoder les paquets en
-//   continu sur le même slot donne un PCM exact ; après flush, la première
-//   frame repart sur un état zéro (comportement libav standard).
+// Notes:
+// - FFmpeg's native DTS decoder outputs planar float (FLTP);
+//   we interleave here to match the existing audio path (interleaved
+//   Float32Array, cf. bufferAudioSamples in app/worker.js).
+// - The MDCT overlap-add state lives in the context: decoding packets
+//   continuously on the same slot yields exact PCM; after a flush, the first
+//   frame restarts from a zero state (standard libav behavior).
 #include <stdint.h>
 #include <string.h>
 
@@ -52,8 +52,8 @@ int dca_create(int codec_id) {
   AVCodecContext *ctx = avcodec_alloc_context3(dec);
   if (!ctx) return -3;
   ctx->request_sample_fmt = AV_SAMPLE_FMT_FLTP;
-  // (pas d'option DRC ici : le décodeur DTS core est déterministe tel quel ;
-  // la comparaison bit-exacte native est assertée en test, cf. BUILD.md).
+  // (no DRC option here: the DTS core decoder is deterministic as-is;
+  // the native bit-exact comparison is asserted in the test, cf. BUILD.md).
   const int oret = avcodec_open2(ctx, dec, NULL);
   if (oret < 0) {
     avcodec_free_context(&ctx);
@@ -79,7 +79,7 @@ int dca_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
   pkt->data = (uint8_t *)in;
   pkt->size = in_len;
   int ret = avcodec_send_packet(ctx, pkt);
-  av_packet_unref(pkt); // send a copié/référencé ce qu'il lui faut
+  av_packet_unref(pkt); // send copied/referenced what it needs
   if (ret < 0) return -3;
   int total = 0;
   int ch0 = -1;
@@ -87,7 +87,7 @@ int dca_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
     ret = avcodec_receive_frame(ctx, frm);
     if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
     if (ret < 0) return -4;
-    // Core seul → FLTP ; avec extensions HD → S32P (24 bits utiles).
+    // Core only → FLTP; with HD extensions → S32P (24 significant bits).
     const int is_f32 = frm->format == AV_SAMPLE_FMT_FLTP;
     const int is_s32 = frm->format == AV_SAMPLE_FMT_S32P;
     if (!is_f32 && !is_s32) {
@@ -99,7 +99,7 @@ int dca_decode(int slot, const uint8_t *in, int in_len, float *out, int cap,
     if (ch0 < 0) ch0 = ch;
     if (ch != ch0 || total + nb > cap) {
       av_frame_unref(frm);
-      return -6; // changement de layout mid-paquet ou tampon JS trop petit
+      return -6; // layout change mid-packet or JS buffer too small
     }
     for (int c = 0; c < ch; c++) {
       if (is_f32) {

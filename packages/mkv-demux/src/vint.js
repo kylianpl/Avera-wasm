@@ -1,5 +1,5 @@
 // packages/mkv-demux/src/vint.js — EBML varint ID + vint length.
-// Miroir JS du Rust crates/mkv-demux-rs. BigInt pour les valeurs > 2^53.
+// JS mirror of the Rust crates/mkv-demux-rs. BigInt for values > 2^53.
 export class NeedMoreData extends Error {}
 export class EbmlError extends Error {}
 
@@ -15,7 +15,7 @@ function widthOf(first) {
   throw new EbmlError("bad vint leading byte 0x00");
 }
 
-/** Lit un ID EBML (valeur brute, marker bit conservé). Retourne {id:number,width}. */
+/** Read an EBML ID (raw value, marker bit preserved). Returns {id:number,width}. */
 export function readId(buf, off) {
   if (off >= buf.length) throw new NeedMoreData("eof id");
   const w = widthOf(buf[off]);
@@ -26,8 +26,8 @@ export function readId(buf, off) {
 }
 
 /**
- * Lit une taille vint. Retourne {size:bigint|null,width} — null = unknown-size
- * (tous les bits data à 1). Jamais de Number pour la taille.
+ * Read a vint size. Returns {size:bigint|null,width} — null = unknown-size
+ * (all data bits set to 1). Never a Number for the size.
  */
 export function readVint(buf, off) {
   if (off >= buf.length) throw new NeedMoreData("eof vint");
@@ -41,7 +41,7 @@ export function readVint(buf, off) {
   return { size: v, width: w };
 }
 
-/** Lit un uint big-endian n octets en bigint (n ≤ 8). */
+/** Read a big-endian n-byte uint as bigint (n ≤ 8). */
 export function readUint(buf, off, n) {
   if (off + n > buf.length) throw new NeedMoreData("trunc uint");
   let v = 0n;
@@ -49,11 +49,11 @@ export function readUint(buf, off, n) {
   return v;
 }
 
-/** Encode une taille vint (pour tests/bench). size=null → unknown-size. Throw si > capacité. */
+/** Encode a vint size (for tests/bench). size=null → unknown-size. Throw if > capacity. */
 export function encodeVint(size, width) {
   if (size === null) {
     const w = width ?? 8;
-    // unknown-size = tous les bits DATA à 1, marker préservé :
+    // unknown-size = all DATA bits set to 1, marker preserved:
     // width 1 → 0xFF, width 2 → 0x7F 0xFF, ..., width 8 → 0x01 0xFF×7.
     const out = new Uint8Array(w).fill(0xff);
     out[0] = (1 << (8 - w)) | ((1 << (8 - w)) - 1);

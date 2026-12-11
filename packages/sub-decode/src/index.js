@@ -1,33 +1,33 @@
-// packages/sub-decode/src/index.js — parsers de sous-titres texte maison.
-// SRT (MKV : texte verbatim), ASS (MKV : `ReadOrder,Layer,Style,…` sans
-// préfixe "Dialogue:", timing du Block), tx3g/mov_text (MP4 : u16 longueur
-// + texte + boîtes optionnelles ; échantillon vide = effacement).
-// Sortie : texte brut (\n) — l'échappement HTML et la mise en page sont du
-// ressort de l'UI (jamais de HTML ici). Styles/couleurs/positions ASS :
-// ignorés v1 (texte seul, documenté).
+// packages/sub-decode/src/index.js — home-grown text subtitle parsers.
+// SRT (MKV: verbatim text), ASS (MKV: `ReadOrder,Layer,Style,…` without
+// the "Dialogue:" prefix, Block timing), tx3g/mov_text (MP4: u16 length
+// + text + optional boxes; empty sample = clear).
+// Output: plain text (\n) — HTML escaping and layout are the
+// UI's job (never HTML here). ASS styles/colors/positions:
+// ignored in v1 (text only, documented).
 
 const td = new TextDecoder("utf-8", { fatal: false });
 
-/** Octets → texte (BOM éventuel retiré, fins de ligne normalisées, rogné). */
+/** Bytes → text (possible BOM stripped, line endings normalized, trimmed). */
 export function bytesToText(data) {
   let s = td.decode(data ?? new Uint8Array(0));
   if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
   return s.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
 }
 
-/** Retire les balises SRT (<i>, <b>, <u>, <font…>) et accolades SSA. */
+/** Strip SRT tags (<i>, <b>, <u>, <font…>) and SSA braces. */
 export function stripSrtTags(text) {
   return String(text ?? "")
     .replace(/<[^<>]*>/g, "")
     .replace(/\{[^}]*\}/g, "");
 }
 
-/** Paquet SRT (MKV) → texte brut. */
+/** SRT packet (MKV) → plain text. */
 export function parseSrtPacket(data) {
   return stripSrtTags(bytesToText(data));
 }
 
-/** Retire les overrides ASS ({\\b1}…) et convertit \N en \n. */
+/** Strip ASS overrides ({\\b1}…) and convert \N to \n. */
 export function stripAssOverrides(text) {
   return String(text ?? "")
     .replace(/\{[^}]*\}/g, "")
@@ -36,11 +36,11 @@ export function stripAssOverrides(text) {
     .replace(/\\h/g, " ");
 }
 
-/** Paquet ASS (MKV : 8 virgules d'en-tête puis texte) → texte brut.
- * Un vrai paquet ASS/SSA a toujours 8 champs avant le texte. Les paquets
- * sans en-tête sont ignorés : certains fichiers « polyglotte » (ASS + audio
- * base64, scripts shell, etc.) stockent des lignes arbitraires dans la piste
- * et les afficher produisait du binaire illisible. */
+/** ASS packet (MKV: 8 header commas then text) → plain text.
+ * A real ASS/SSA packet always has 8 fields before the text. Packets
+ * without a header are ignored: some "polyglot" files (ASS + base64 audio,
+ * shell scripts, etc.) store arbitrary lines in the track
+ * and displaying them produced unreadable binary. */
 export function parseAssPacket(data) {
   const raw = bytesToText(data);
   let commas = 0, cut = -1;
@@ -52,18 +52,18 @@ export function parseAssPacket(data) {
   }
   if (cut < 0) return "";
   const text = raw.slice(cut);
-  // Refuse les charges binaires/contrôles qui ne sont pas du texte ASS.
+  // Reject binary/control payloads that are not ASS text.
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]/.test(text)) return "";
-  // Mode dessin ASS ({\p1}...) : ce sont des commandes vectorielles, pas du
-  // texte. Sans moteur libass complet, les afficher donnerait « m 240.9
-  // 151.7 b ... ». On les ignore (le rendu vectoriel reste dans #24).
+  // ASS drawing mode ({\p1}...): these are vector commands, not
+  // text. Without a full libass engine, displaying them would give "m 240.9
+  // 151.7 b ...". We ignore them (vector rendering remains in #24).
   if (/^\s*\{[^}]*\\p[1-9]/.test(text)) return "";
   return stripAssOverrides(text);
 }
 
-/** Variante ASS qui conserve les styles simples (couleur, gras, italique,
- * souligné) par segment de texte. Les positions/vectoriel restent hors
- * périmètre. */
+/** ASS variant that keeps simple styles (color, bold, italic,
+ * underline) per text segment. Positions/vector rendering remain out of
+ * scope. */
 export function parseAssStyledPacket(data) {
   const raw = bytesToText(data);
   let commas = 0, cut = -1;
@@ -123,18 +123,18 @@ export function parseAssStyledPacket(data) {
   return { text, style: runs[0]?.style ?? {}, runs };
 }
 
-/** Échantillon tx3g (MP4) → texte brut, ou null si vide/effacement.
- * Layout : u16BE longueur + texte UTF-8 + boîtes (styl, …) ignorées. */
+/** tx3g sample (MP4) → plain text, or null if empty/clear.
+ * Layout: u16BE length + UTF-8 text + boxes (styl, …) ignored. */
 export function parseTx3gSample(data) {
   if (!data || data.length < 2) return null;
   const len = (data[0] << 8) | data[1];
-  if (len === 0) return null; // échantillon vide : efface l'affichage
-  if (2 + len > data.length) return null; // tronqué : ignoré (pas d'boom)
+  if (len === 0) return null; // empty sample: clears the display
+  if (2 + len > data.length) return null; // truncated: ignored (no boom)
   return stripSrtTags(bytesToText(data.subarray(2, 2 + len)));
 }
 
-/** Fabrique un cue { startNs, endNs, text } depuis un paquet démuxé
- * (pts/duration en ns) + texte parsé. null si texte vide/blanc. */
+/** Build a cue { startNs, endNs, text } from a demuxed packet
+ * (pts/duration in ns) + parsed text. null if the text is empty/blank. */
 export function packetToCue(pkt, parsed) {
   const text = typeof parsed === "object" && parsed !== null ? parsed.text : parsed;
   const t = String(text ?? "").trim();

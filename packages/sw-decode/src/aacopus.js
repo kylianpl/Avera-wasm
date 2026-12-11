@@ -54,20 +54,20 @@ export class AACOpusSession {
     const { api } = this;
     if (!packetBytes?.length) return [];
     if (packetBytes.length > IN_CAP) {
-      throw new Error(`[sw-dec] paquet ${this.codec} trop gros (${packetBytes.length} o)`);
+      throw new Error(`[sw-dec] ${this.codec} packet too large (${packetBytes.length} bytes)`);
     }
     api.mod.HEAPU8.set(packetBytes, this._inPtr);
     const n = api.decode(this.slot, this._inPtr, packetBytes.length,
       this._outPtr, this._outCap, this._pSr, this._pCh, this._pNb);
     if (n < 0) {
-      throw new Error(`[sw-dec] ${this.codec}: erreur décodeur ${n}`);
+      throw new Error(`[sw-dec] ${this.codec}: decoder error ${n}`);
     }
     if (n === 0) return [];
     const H32 = api.mod.HEAP32;
     const sr = H32[this._pSr / 4];
     let ch = H32[this._pCh / 4];
     if (sr !== this.sampleRate) {
-      throw new Error(`[sw-dec] ${this.codec}: sr négocié ${sr} ≠ déclaré ${this.sampleRate}`);
+      throw new Error(`[sw-dec] ${this.codec}: negotiated sr ${sr} ≠ declared ${this.sampleRate}`);
     }
     let data;
     if (ch === this.channels) {
@@ -129,7 +129,7 @@ async function createSession(codec, codecpar) {
       Number(codecpar?.channels ?? codecpar?.channelCount ?? 0),
       Number(codecpar?.sample_rate ?? codecpar?.sampleRate ?? 0),
     );
-    if (slot < 0) throw new Error(`[sw-dec] ${codec}: init échouée (${slot})`);
+    if (slot < 0) throw new Error(`[sw-dec] ${codec}: init failed (${slot})`);
     return new AACOpusSession(api, slot, {
       codec,
       channels: Number(codecpar?.channels ?? codecpar?.channelCount ?? 0),

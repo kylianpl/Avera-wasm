@@ -1,12 +1,12 @@
-// packages/ts-demux/src/index.js — démuxeur MPEG-TS maison (188/192o).
-// PAT/PMT (CRC32) → streams ; PES réassemblés par PID ; PTS/DTS 90kHz.
-// Vidéo H264/HEVC Annex B → avcc + avcC/hvcC in-band (SPS parsés : dims,
-// profil/niveau), clés IDR/IRAP ; MPEG-2 (séquence→clé) et DTS (frames)
-// en passthrough (SW decode : étape 6). Audio AAC-ADTS→RAW, AC3/EAC3/MP3
-// découpés, pts cumulés intra-PES. Durée par PCR (repli -1). Seek : estimé
-// bitrate + resync + avance à la clé (approximatif documenté, sans index).
-// Limites v1 : LATM, LPCM-BD, VC-1, télétexte/sous-titres, multi-programmes
-// (1er avec A/V), brouillé (paquets sautés), sections longues >64Ko.
+// packages/ts-demux/src/index.js — home-grown MPEG-TS demuxer (188/192 bytes).
+// PAT/PMT (CRC32) → streams; PES reassembled by PID; PTS/DTS 90kHz.
+// H264/HEVC Annex B video → avcc + in-band avcC/hvcC (SPS parsed: dims,
+// profile/level), IDR/IRAP keys; MPEG-2 (sequence→key) and DTS (frames)
+// passthrough (SW decode: step 6). Audio AAC-ADTS→RAW, AC3/EAC3/MP3
+// split, cumulative pts intra-PES. Duration by PCR (fallback -1). Seek: estimated
+// bitrate + resync + advance to the key (documented approximate, no index).
+// v1 limits: LATM, LPCM-BD, VC-1, teletext/subtitles, multi-program
+// (1st with A/V), scrambled (packets skipped), long sections >64KB.
 
 import { sniffTs, detectStride, parseTsHeader, resyncTs, TS_LEN, M2TS_LEN } from "./ts.js";
 import { feedSection, parsePat, parsePmt } from "./psi.js";
@@ -26,7 +26,7 @@ const MAX_PACKETS_PER_READ = 400;
 const WINDOW = 1048576;
 const MAX_PSI_SCAN = 4 * 1048576;
 
-/** Lecteur de bits MSB-first (SPS/HVC/MPEG2/DTS). */
+/** MSB-first bit reader (SPS/HVC/MPEG2/DTS). */
 function MSBR(buf, off = 0) {
   let byte = off, bits = 0, nbits = 0;
   return {
@@ -34,7 +34,7 @@ function MSBR(buf, off = 0) {
       let v = 0;
       while (n > 0) {
         if (nbits === 0) {
-          if (byte >= buf.length) throw new RangeError("bits épuisés");
+          if (byte >= buf.length) throw new RangeError("bits exhausted");
           bits = buf[byte++];
           nbits = 8;
         }
@@ -49,7 +49,7 @@ function MSBR(buf, off = 0) {
       let z = 0;
       while (this.u(1) === 0) {
         z++;
-        if (z > 31) throw new RangeError("ue démesuré");
+        if (z > 31) throw new RangeError("ue oversized");
       }
       return ((1 << z) - 1) + (z ? this.u(z) : 0);
     },
@@ -60,7 +60,7 @@ function MSBR(buf, off = 0) {
   };
 }
 
-/** Retire l'emulation prevention (0x000003) → RBSP. */
+/** Remove emulation prevention (0x000003) → RBSP. */
 function ebspToRbsp(nal) {
   const out = [];
   for (let i = 0; i < nal.length; i++) {
@@ -83,11 +83,11 @@ function skipScalingList(r, size) {
   }
 }
 
-/** SPS H264 (NAL brute sans header) → { width, height } ou null. */
+/** H264 SPS (raw NAL without header) → { width, height } or null. */
 function parseSpsAvc(nal) {
   try {
     if (!nal || nal.length < 2) return null;
-    const r = MSBR(ebspToRbsp(nal), 1); // saute le header NAL (0x67)
+    const r = MSBR(ebspToRbsp(nal), 1); // skip the NAL header (0x67)
     const profile = r.u(8);
     r.u(8); r.u(8); // constraints + level
     r.ue(); // sps_id
@@ -121,7 +121,7 @@ function parseSpsAvc(nal) {
     }
     const subW = chroma === 1 || chroma === 2 ? 2 : 1;
     const subH = chroma === 1 ? 2 : 1;
-    // Fixtures progressives (frame_mbs_only=1) : crop direct.
+    // Progressive fixtures (frame_mbs_only=1): direct crop.
     const hh = frameOnly ? h : h * 2;
     return {
       width: w - subW * (cropl + cropr),
@@ -132,11 +132,11 @@ function parseSpsAvc(nal) {
   }
 }
 
-/** SPS HEVC (NAL brute avec header 2o) → { width, height, profile, level }. */
+/** HEVC SPS (raw NAL with 2-byte header) → { width, height, profile, level }. */
 function parseSpsHevc(nal) {
   try {
     if (!nal || nal.length < 3) return null;
-    const r = MSBR(ebspToRbsp(nal), 2); // saute le header NAL 2o
+    const r = MSBR(ebspToRbsp(nal), 2); // skip the 2-byte NAL header
     r.u(4); // vps_id
     const maxSub = r.u(3);
     r.u(1); // temporal_nesting
@@ -177,7 +177,7 @@ function parseSpsHevc(nal) {
   }
 }
 
-/** hvcC minimal depuis VPS/SPS/PPS (pour HEVCSession + bridge). */
+/** Minimal hvcC from VPS/SPS/PPS (for HEVCSession + bridge). */
 function buildHvcC(vps, sps, pps, profile, level) {
   const arrays = [];
   const push = (tag, nals) => {
@@ -194,14 +194,14 @@ function buildHvcC(vps, sps, pps, profile, level) {
   const rec = [
     1, // version
     prof & 0x1f, // profile_space(0)+tier(0)+profile_idc
-    prof <= 3 ? 0x60 : 0x00, // compatibilité (Main/Main10/MainSP)
-    0, 0, 0, // compatibilité (suite)
-    0, 0, 0, 0, 0, 0, // contraintes
-    level || 120, // level_idc (défaut 4.0)
+    prof <= 3 ? 0x60 : 0x00, // compatibility (Main/Main10/MainSP)
+    0, 0, 0, // compatibility (continuation)
+    0, 0, 0, 0, 0, 0, // constraints
+    level || 120, // level_idc (default 4.0)
     0xf0, 0x00, // min_spatial_segmentation + reserved
     0xfc, // parallelismType
-    0xfc, // chroma 4:2:0, 8 bits (défauts ; le SW lit les NALs)
-    0xf8, 0x00, 0x00, 0x00, // bitrate/volume pic (inconnus)
+    0xfc, // chroma 4:2:0, 8-bit (defaults; the SW reads the NALs)
+    0xf8, 0x00, 0x00, 0x00, // peak bitrate/volume (unknown)
     arrays.length,
   ];
   return Uint8Array.from([...rec, ...arrays.flat()]);
@@ -209,7 +209,7 @@ function buildHvcC(vps, sps, pps, profile, level) {
 
 const MPEG2_FPS = [0, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
 
-/** Séquence MPEG-2 (après 0x000001B3) → { width, height, fps } ou null. */
+/** MPEG-2 sequence (after 0x000001B3) → { width, height, fps } or null. */
 function parseMpeg2SeqHead(b) {
   if (b.length < 7) return null;
   const w = (b[0] << 4) | (b[1] >> 4);
@@ -219,8 +219,8 @@ function parseMpeg2SeqHead(b) {
   return { width: w, height: h, fps: MPEG2_FPS[fr] || 25 };
 }
 
-/** Header AC-3 (sync 0x0B77) → { rate, channels } ou null.
- * Parse bit-exact jusqu'à lfeon (cmix/surmix/dsurmod conditionnels). */
+/** AC-3 header (sync 0x0B77) → { rate, channels } or null.
+ * Bit-exact parse up to lfeon (conditional cmix/surmix/dsurmod). */
 function parseAc3Head(b) {
   if (b.length < 7 || b[0] !== 0x0b || b[1] !== 0x77) return null;
   try {
@@ -228,7 +228,7 @@ function parseAc3Head(b) {
     const u = (n) => {
       let v = 0;
       while (n > 0) {
-        if (byte >= b.length) throw new RangeError("ac3 court");
+        if (byte >= b.length) throw new RangeError("short ac3");
         const avail = 8 - bit;
         const take = Math.min(n, avail);
         v = (v << take) | ((b[byte] >> (avail - take)) & ((1 << take) - 1));
@@ -254,7 +254,7 @@ function parseAc3Head(b) {
   }
 }
 
-/** Header E-AC-3 (≥5o) → { rate, channels } ou null (chanmap exotique : défaut). */
+/** E-AC-3 header (≥5 bytes) → { rate, channels } or null (exotic chanmap: default). */
 function parseEac3Head(b) {
   if (b.length < 5 || b[0] !== 0x0b || b[1] !== 0x77) return null;
   const strmtyp = (b[2] >> 6) & 0x03;
@@ -269,7 +269,7 @@ function parseEac3Head(b) {
   return { rate: [48000, 44100, 32000][fscod], channels: 2 };
 }
 
-/** ASC 2o depuis un header ADTS (profil LC forcé comme avi-demux). */
+/** 2-byte ASC from an ADTS header (LC profile forced like avi-demux). */
 function ascFromAdtsHeader(b) {
   if (b.length < 4) return null;
   const freqIdx = (b[2] >> 2) & 0x0f;
@@ -280,14 +280,14 @@ function ascFromAdtsHeader(b) {
 
 const ADTS_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
 
-/** Frame DTS core (sync BE) → { len, samples, rate, channels } ou null. */
+/** DTS core frame (BE sync) → { len, samples, rate, channels } or null. */
 function parseDtsCore(b) {
   if (b.length < 10) return null;
   const be = b[0] === 0x7f && b[1] === 0xfe && b[2] === 0x80 && b[3] === 0x01;
   const le14 = b[0] === 0xff && b[1] === 0x1f && b[2] === 0x00 && b[3] === 0xe8;
   const le16 = b[0] === 0xfe && b[1] === 0x7f && b[2] === 0x01 && b[3] === 0x80;
   if (!be && !le14 && !le16) return null;
-  if (!be) return null; // LE/14 bits : refusé v1 (documenté)
+  if (!be) return null; // LE/14-bit: rejected v1 (documented)
   const nblks = ((b[4] & 0x01) << 6) | ((b[5] >> 2) & 0x3f);
   const fsize = (((b[5] & 0x03) << 12) | (b[6] << 4) | (b[7] >> 4)) + 1;
   const amode = ((b[7] & 0x0f) << 2) | ((b[8] >> 6) & 0x03);
@@ -300,7 +300,7 @@ function parseDtsCore(b) {
   return { len: fsize, samples: (nblks + 1) * 32, rate, channels };
 }
 
-/** Découpe DTS (sync BE) en frames [{off,len,samples}]. */
+/** Split DTS (BE sync) into frames [{off,len,samples}]. */
 function splitDtsFrames(data) {
   const out = [];
   let i = 0;
@@ -317,8 +317,8 @@ function splitDtsFrames(data) {
   return out;
 }
 
-/** Scan borné (début) : collecte PAT puis PMT. Retourne les streams mappés.
- * source = adaptée (baseOff appliquée par l'appelant). */
+/** Bounded scan (start): collect PAT then PMT. Returns the mapped streams.
+ * source = adapted (baseOff applied by the caller). */
 async function scanPsi(source, size, stride, skip) {
   const patState = { buf: null };
   let pat = [];
@@ -329,21 +329,21 @@ async function scanPsi(source, size, stride, skip) {
   try {
     win = await source.read(0n, Number(want));
   } catch {
-    throw new Error("TS illisible (PSI)");
+    throw new Error("unreadable TS (PSI)");
   }
   const pktLen = stride;
   let resyncs = 0;
   for (let o = 0; o + pktLen <= win.length; o += pktLen) {
     let h = parseTsHeader(win, o, skip);
     if (!h) {
-      // Désync : resync borné (max 8), puis reprend sur la grille.
+      // Desync: bounded resync (max 8), then resume on the grid.
       if (++resyncs > 8) break;
       let found = -1;
       for (let k = o + 1; k + pktLen <= win.length && k < o + 2048; k++) {
         if (win[k + skip] === 0x47 && win[k + skip + pktLen] === 0x47) { found = k; break; }
       }
       if (found < 0) break;
-      o = found - pktLen; // le o += pktLen de boucle atterrit sur found
+      o = found - pktLen; // the loop's o += pktLen lands on found
       continue;
     }
     const end = Math.min(win.length, o + pktLen);
@@ -368,8 +368,8 @@ async function scanPsi(source, size, stride, skip) {
   return { pat, pmts };
 }
 
-/** Sniff des PIDs privés 0x06 nus : 1er PES (borné 1Mo/6000 paquets).
- * Retourne Map pid -> famille audio ("aac"/"mp3"/"ac3"/"eac3") ou null. */
+/** Sniff bare 0x06 private PIDs: 1st PES (bounded 1MB/6000 packets).
+ * Returns Map pid -> audio family ("aac"/"mp3"/"ac3"/"eac3") or null. */
 async function sniffPrivatePids(source, baseOff, size, stride, skip, pids) {
   const out = new Map();
   const asm = new Map(); // pid -> { parts }
@@ -401,7 +401,7 @@ async function sniffPrivatePids(source, baseOff, size, stride, skip, pids) {
       out.set(h.pid, fam);
       asm.delete(h.pid);
     } else if (len >= 4096) {
-      out.set(h.pid, null); // assez vu : non-audio
+      out.set(h.pid, null); // seen enough: not audio
       asm.delete(h.pid);
     }
   });
@@ -427,15 +427,15 @@ function buildTrack(m, index) {  const isVideo = m.family === "h264" || m.family
     defaultDurationNs: 0n,
     _pid: m.pid,
     _streamType: m.streamType,
-    _pes: null, // assembleur PES courant { buf[], pts, dts, gotHeader }
-    _lastEnd: 0n, // fin (ticks) du dernier paquet émis (repli sans PTS)
-    _prevV: null, // paquet vidéo précédent (backfill durée)
+    _pes: null, // current PES assembler { buf[], pts, dts, gotHeader }
+    _lastEnd: 0n, // end (ticks) of the last emitted packet (fallback without PTS)
+    _prevV: null, // previous video packet (duration backfill)
     _fps: 0, // mpeg2video
   };
 }
 
-/** Lit des paquets TS séquentiels depuis `pos` (stride), appelle `cb(h, payload).
- * Retourne la nouvelle pos. S'arrête à `end` ou après `maxPkts`. */
+/** Read sequential TS packets from `pos` (stride), call `cb(h, payload).
+ * Returns the new pos. Stops at `end` or after `maxPkts`. */
 async function walkTs(source, pos, end, stride, skip, maxPkts, cb) {
   let p = BigInt(pos);
   const stop = BigInt(end);
@@ -461,7 +461,7 @@ async function walkTs(source, pos, end, stride, skip, maxPkts, cb) {
     }
     const rel = Number(p - boff);
     const h = parseTsHeader(buf, rel, skip);
-    if (!h) { p += 1n; continue; } // désync : avance à l'octet (resync externe si besoin)
+    if (!h) { p += 1n; continue; } // desync: advance by one byte (external resync if needed)
     if (!h.tei && !h.scrambled && h.payloadOff >= 0) {
       const pend = boff + BigInt(buf.length);
       const pktEnd = p + BigInt(stride);
@@ -477,23 +477,23 @@ async function walkTs(source, pos, end, stride, skip, maxPkts, cb) {
 
 export async function openTs(source) {
   const size = BigInt(await source.getSize());
-  if (size < 188n) throw new Error("fichier trop petit pour TS");
+  if (size < 188n) throw new Error("file too small for TS");
   const head = await source.read(0n, 512);
   let det = detectStride(head);
   let pos = 0n;
   if (!det) {
-    // Resync au premier alignement plausible (grille 188 puis m2ts 192+4).
+    // Resync to the first plausible alignment (188 grid then m2ts 192+4).
     let at = await resyncTs(source, 0n, size < 1048576n ? size : 1048576n, TS_LEN, 0);
     if (at < 0n) at = await resyncTs(source, 0n, size < 1048576n ? size : 1048576n, M2TS_LEN, 4);
-    if (at < 0n) throw new Error("sync TS introuvable");
+    if (at < 0n) throw new Error("TS sync not found");
     pos = at;
     const h2 = await source.read(pos, 512);
     det = detectStride(h2) ?? { stride: 188, skip: 0 };
   }
   const { stride, skip } = det;
   const { pat, pmts } = await scanPsi({ read: (o, l) => source.read(BigInt(pos) + BigInt(o), l) }, size - pos, stride, skip);
-  if (!pat.length) throw new Error("PAT introuvable");
-  // 1er programme avec au moins une vidéo ou un audio décodable.
+  if (!pat.length) throw new Error("PAT not found");
+  // 1st program with at least one decodable video or audio stream.
   let mapped = [];
   for (const [, streams] of pmts) {
     if (streams.some((s) => s.family === "h264" || s.family === "hevc" || s.family === "mpeg2video") ||
@@ -504,13 +504,13 @@ export async function openTs(source) {
     }
   }
   if (!mapped.length) {
-    // Repli : tous les streams mappés du 1er PMT (même sans vidéo connue).
+    // Fallback: all mapped streams of the 1st PMT (even without known video).
     const first = [...pmts.values()][0];
-    if (!first?.length) throw new Error("aucun stream A/V décodable (PMT vide/inconnue)");
+    if (!first?.length) throw new Error("no decodable A/V stream (empty/unknown PMT)");
     mapped = first;
   }
-  // Privés 0x06 nus (sans descripteurs, ex. AAC en m2ts ffmpeg) : sniff
-  // du 1er PES (borné 1Mo). Non-audio → piste écartée (sous-titres…).
+  // Bare 0x06 private PIDs (no descriptors, e.g. AAC in ffmpeg m2ts): sniff
+  // the 1st PES (bounded 1MB). Non-audio → track discarded (subtitles…).
   if (mapped.some((m) => m.family === "unknown")) {
     const sniffed = await sniffPrivatePids(source, pos, size, stride, skip,
       mapped.filter((m) => m.family === "unknown").map((m) => m.pid));
@@ -522,7 +522,7 @@ export async function openTs(source) {
       m.id = AUDIO_IDS[fam];
       return true;
     });
-    if (!mapped.length) throw new Error("aucun stream A/V décodable (privés non-audio)");
+    if (!mapped.length) throw new Error("no decodable A/V stream (non-audio private PIDs)");
   }
   const tracks = mapped.map((m, i) => buildTrack(m, i));
   const session = {
@@ -533,18 +533,18 @@ export async function openTs(source) {
     fileSize: size,
     ts: { stride, skip, baseOff: pos, t0: 0n, pcrRate: 0 },
   };
-  // Init codecs (SPS/ASC/headers sur les 1ers PES) + PCR/durée.
+  // Codec init (SPS/ASC/headers on the first PES) + PCR/duration.
   await initCodecs(source, session);
   await initDuration(source, session);
   return session;
 }
 
-/** Assemble un PES complet pour `track` à partir des paquets (état t._pes).
- * Retourne le PES { payload, pts, dts, rai } ou null (en cours). Le flag
- * random_access_indicator est accumulé sur tous les paquets du PES. */
+/** Assemble a complete PES for `track` from the packets (t._pes state).
+ * Returns the PES { payload, pts, dts, rai } or null (in progress). The
+ * random_access_indicator flag is accumulated over all packets of the PES. */
 function feedPes(t, h, payload) {
   if (h.pusi) {
-    // Nouveau PES : termine le précédent s'il a du contenu.
+    // New PES: finish the previous one if it has content.
     const prev = t._pes && t._pes.parts.length ? finishPes(t) : null;
     const ph = parsePesHeader(payload);
     if (!ph) {
@@ -554,7 +554,7 @@ function feedPes(t, h, payload) {
     t._pes = { parts: [payload.subarray(ph.hdrLen)], pts: ph.pts, dts: ph.dts, rai: h.rai };
     return prev;
   }
-  if (!t._pes) return null; // suite sans début : ignore
+  if (!t._pes) return null; // continuation without a start: ignore
   t._pes.parts.push(payload);
   t._pes.rai = t._pes.rai || h.rai;
   return null;
@@ -572,7 +572,7 @@ function finishPes(t) {
   return { payload, pts: p.pts, dts: p.dts, rai: !!p.rai };
 }
 
-/** Init codecs : scanne les 1ers PES (≤2Mo) pour SPS/ASC/headers. */
+/** Codec init: scan the first PES (≤2MB) for SPS/ASC/headers. */
 async function initCodecs(source, session) {
   const { stride, skip, baseOff } = session.ts;
   const size = session.fileSize;
@@ -584,23 +584,23 @@ async function initCodecs(source, session) {
     const prev = feedPes(t, h, payload);
     const cands = [];
     if (prev) cands.push(prev);
-    // (le PES en cours sera finalisé au prochain PUSI ; pour l'init on
-    // force la finalisation à la fin du scan — voir ci-dessous)
+    // (the current PES will be finalized at the next PUSI; for init we
+    // force finalization at the end of the scan — see below)
     for (const pes of cands) initFromPes(session, t, pes);
   });
-  // Finalise les PES en cours (1er PES vidéo/audio suffit).
+  // Finalize the PES in progress (1st video/audio PES is enough).
   for (const t of session.tracks) {
     const pes = finishPes(t);
     if (pes) initFromPes(session, t, pes);
     t._pes = null;
   }
-  // t0 = min des 1ers PTS (normalisation, parité "démarre à 0").
+  // t0 = min of the first PTS values (normalization, "starts at 0" parity).
   let t0 = null;
   for (const t of session.tracks) {
     if (t._firstPts != null && (t0 == null || t._firstPts < t0)) t0 = t._firstPts;
   }
   session.ts.t0 = t0 ?? 0n;
-  // readPos = 1er paquet média (re-scan rapide : on repart du début).
+  // readPos = 1st media packet (fast re-scan: restart from the beginning).
   session.tsreadPos = baseOff;
   session.readPos = baseOff;
 }
@@ -659,7 +659,7 @@ function initFromPes(session, t, pes) {
     const h0 = parseFrameHeader(p, 0);
     if (h0) {
       t.sampleRate = h0.sampleRate; t.channels = h0.channels;
-      // ffmpeg signale MP1/MP2 en stream_type 0x03 : tranche sur le layer réel.
+      // ffmpeg signals MP1/MP2 as stream_type 0x03: decide on the real layer.
       const fam = h0.layer === 3 ? "mp3" : "mp2";
       t.family = fam; t.codecId = fam;
       t.ffCodecId = fam === "mp3" ? 86017 : 86016;
@@ -697,7 +697,7 @@ function aacRate(p, off) {
   return ADTS_RATES[(p[off + 2] >> 2) & 0x0f] ?? 0;
 }
 
-/** Cherche un start code MPEG (0x000001 + id). */
+/** Find an MPEG start code (0x000001 + id). */
 function findStartCode(b, id) {
   for (let i = 0; i + 3 < b.length; i++) {
     if (b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1 && b[i + 3] === id) return i;
@@ -705,7 +705,7 @@ function findStartCode(b, id) {
   return -1;
 }
 
-/** Durée par PCR (tête + queue, borné). Repli -1 (inconnue). */
+/** Duration by PCR (head + tail, bounded). Fallback -1 (unknown). */
 async function initDuration(source, session) {
   const { stride, skip, baseOff } = session.ts;
   const size = session.fileSize;
@@ -726,7 +726,7 @@ async function findPcr(source, from, end, stride, skip) {
   });
   return found;
 }
-/** Dernier PCR dans [from, end) (grille exacte baseOff + k*stride). */
+/** Last PCR in [from, end) (exact grid baseOff + k*stride). */
 async function findLastPcr(source, from, end, baseOff, stride, skip) {
   const stop = BigInt(from);
   let off = BigInt(end);
@@ -739,7 +739,7 @@ async function findLastPcr(source, from, end, baseOff, stride, skip) {
       return null;
     }
     if (!win.length) return null;
-    // Premier offset aligné dans la fenêtre.
+    // First aligned offset in the window.
     let rel = Number((fromW - BigInt(baseOff)) % BigInt(stride));
     if (rel < 0) rel += stride;
     if (rel !== 0) rel = stride - rel;
@@ -748,16 +748,16 @@ async function findLastPcr(source, from, end, baseOff, stride, skip) {
       const h = parseTsHeader(win, rel, skip);
       if (h && !h.tei && !h.scrambled && h.hasPcr) last = h.pcr27;
     }
-    if (last != null) return last; // le plus proche de `end`
+    if (last != null) return last; // closest to `end`
     if (fromW === stop) return null;
     off = fromW + BigInt(stride);
   }
   return null;
 }
 
-/** Découpe un payload vidéo Annex B en AUs (sur AUD si ≥2, sinon entier).
- * family sépare les types AUD (H264: type 9 sur 1o ; HEVC: type 35 sur 2o) :
- * un test croisé coupe les SEI H264 (0x46>>1&0x3f==35) en deux. */
+/** Split an Annex B video payload into AUs (on AUD if ≥2, otherwise whole).
+ * family separates AUD types (H264: type 9 on 1 byte; HEVC: type 35 on 2 bytes):
+ * a cross test splits H264 SEI (0x46>>1&0x3f==35) in two. */
 function splitAus(payload, family) {
   const cuts = [0];
   for (let i = 0; i + 3 < payload.length; i++) {
@@ -774,7 +774,7 @@ function splitAus(payload, family) {
     } else {
       if ((payload[o] & 0x1f) === 9) cuts.push(i);
     }
-    if (sc4) i++; // chevauchement : le motif 3o en i+1 n'est pas un vrai code
+    if (sc4) i++; // overlap: the 3-byte pattern at i+1 is not a real code
   }
   if (cuts.length < 2) return [payload];
   const out = [];
@@ -784,7 +784,7 @@ function splitAus(payload, family) {
   return out;
 }
 
-/** Émet les paquets d'un PES terminé. Retourne le nombre émis. */
+/** Emit the packets of a finished PES. Returns the number emitted. */
 function emitPes(t, pes, t0, byIdx) {
   const p = pes.payload;
   if (!p.length) return 0;
@@ -801,7 +801,7 @@ function emitPes(t, pes, t0, byIdx) {
     };
     (byIdx[t.index] = byIdx[t.index] ?? []).push(pkt);
     if (t.ffCodecType === 0) {
-      // Backfill durée vidéo (dts monotones en ordre de décodage).
+      // Video duration backfill (monotonic dts in decode order).
       if (t._prevV) t._prevV.pkt.duration = Math.max(0, dts - t._prevV.dts);
       t._prevV = { pkt, dts };
     } else {
@@ -830,16 +830,16 @@ function emitPes(t, pes, t0, byIdx) {
       push(start90, pes.dts != null ? pes.dts - t0 : start90, 0n, Uint8Array.from(au), key);
     });
   } else if (t.family === "mpeg2video") {
-    // 1 paquet/image (start codes 0x00000100), clé = séquence présente.
-    // Le 1er morceau part de 0 (pas du 1er 0x100) : il embarque les têtes
-    // (séquence/GOP) qui précèdent — sans le sequence header le décodeur
-    // SW rejette le paquet ("Invalid frame dimensions", vu en test).
+    // 1 packet/picture (0x00000100 start codes), key = sequence present.
+    // The 1st piece starts at 0 (not at the 1st 0x100): it carries the
+    // preceding headers (sequence/GOP) — without the sequence header the
+    // SW decoder rejects the packet ("Invalid frame dimensions", seen in test).
     let pics = [];
     for (let i = 0; i + 3 < p.length; i++) {
       if (p[i] === 0 && p[i + 1] === 0 && p[i + 2] === 1 && p[i + 3] === 0x00) pics.push(i);
     }
     if (!pics.length) pics = [0];
-    else if (pics[0] !== 0) pics[0] = 0; // têtes (séquence/GOP) absorbées
+    else if (pics[0] !== 0) pics[0] = 0; // absorbed headers (sequence/GOP)
     const dur90 = t._fps > 0 ? BigInt(Math.round(90000 / t._fps)) : 3600n;
     pics.forEach((st0, i) => {
       const end = i + 1 < pics.length ? pics[i + 1] : p.length;
@@ -869,9 +869,9 @@ function emitPes(t, pes, t0, byIdx) {
       const n = ac3FrameSamples(f) || (t.family === "ac3" ? 1536 : 0);
       if (!n) continue;
       const d = (BigInt(n) * 90000n) / BigInt(t.sampleRate || 48000);
-      // Copie : chaque paquet doit POSSEDER son buffer (transfert
-      // inter-workers : un buffer partagé duplique la transfer list et
-      // postMessage jette le batch — même bug qu'en AVI, cf. tests).
+      // Copy: each packet must OWN its buffer (inter-worker
+      // transfer: a shared buffer duplicates the transfer list and
+      // postMessage throws away the batch — same bug as AVI, cf. tests).
       push(start90 + acc, start90 + acc, d, Uint8Array.from(f), true);
       acc += d;
     }
@@ -900,7 +900,7 @@ function emitPes(t, pes, t0, byIdx) {
   return n;
 }
 
-/** Lecture bornée → { res:0|-11, eof, byIdx }. */
+/** Bounded read → { res:0|-11, eof, byIdx }. */
 export async function readTs(session, lib, name, opts = {}) {
   const source = { read: (o, l) => lib.read(name, o, l) };
   const limit = BigInt(opts.limit ?? 524288);
@@ -925,7 +925,7 @@ export async function readTs(session, lib, name, opts = {}) {
     while (rel + stride <= win.length) {
       const h = parseTsHeader(win, rel, skip);
       if (!h) {
-        // Désync locale : resync borné puis reprend.
+        // Local desync: bounded resync then resume.
         const at = await resyncTs(source, pos + BigInt(rel), size, stride, skip).catch(() => -1n);
         if (at < 0n) { pos = size; break; }
         pos = at;
@@ -949,11 +949,11 @@ export async function readTs(session, lib, name, opts = {}) {
         return { res: 0, eof: false, byIdx };
       }
     }
-    // Fenêtre épuisée : pos déjà avancée par la boucle.
+    // Window exhausted: pos already advanced by the loop.
     setPos(pos);
     if (pos + BigInt(stride) > size || win.length < want) break;
   }
-  // Fin de fichier : vide les PES en cours puis EOF.
+  // End of file: flush the PES in progress then EOF.
   for (const t of session.tracks) {
     const done = finishPes(t);
     if (done) emitPes(t, done, session.ts.t0, byIdx);
@@ -963,8 +963,8 @@ export async function readTs(session, lib, name, opts = {}) {
   return { res: 0, eof: true, byIdx };
 }
 
-/** Seek : fraction → resync → avance à la clé vidéo (approximatif, sans index).
- * Durée inconnue → reprise à 0 (documenté). */
+/** Seek: fraction → resync → advance to the video key (approximate, no index).
+ * Unknown duration → restart at 0 (documented). */
 export async function seekTs(session, lib, name, targetNs) {
   const source = { read: (o, l) => lib.read(name, o, l) };
   const { stride, skip, baseOff, t0 } = session.ts;
@@ -984,14 +984,14 @@ export async function seekTs(session, lib, name, targetNs) {
   if (!Number.isFinite(frac) || frac < 0) frac = 0;
   if (frac > 1) frac = 1;
   const est = baseOff + BigInt(Math.floor(Number(size - baseOff) * frac));
-  // Backtrack 2Mo : l'estimation peut tomber DANS le PES clé cible (le
-  // walk ne teste un PES qu'à l'arrivée du PUSI suivant — un départ
-  // intra-PES le raterait, jusqu'à EOF si c'était la dernière clé).
+  // Backtrack 2MB: the estimate may land INSIDE the target key PES (the
+  // walk only tests a PES when the next PUSI arrives — starting
+  // intra-PES would miss it, until EOF if it was the last key).
   const BACKTRACK = 2n * 1048576n;
   const estFrom = est - BACKTRACK > baseOff ? est - BACKTRACK : baseOff;
   const at = await resyncTs(source, estFrom, size, stride, skip).catch(() => -1n);
   let pos = at >= 0n ? at : baseOff;
-  // Avance (≤8Mo) à la 1re clé vidéo avec PTS ≥ cible (audio suit).
+  // Advance (≤8MB) to the 1st video key with PTS ≥ target (audio follows).
   const tgt90 = (BigInt(targetNs < 0n ? 0n : targetNs) * 90000n) / 1000000000n + t0;
   const vt = session.tracks.find((t) => t.ffCodecType === 0);
   const pidMap = new Map(session.tracks.map((t) => [t._pid, t]));
@@ -1014,8 +1014,8 @@ export async function seekTs(session, lib, name, targetNs) {
     while (rel + stride <= win.length) {
       const h = parseTsHeader(win, rel, skip);
       if (!h) {
-        // Paquet illisible : resync borné (anti boucle infinie : rel=0
-        // ne ferait pas avancer pos).
+        // Unreadable packet: bounded resync (anti infinite loop: rel=0
+        // would not advance pos).
         const rat = await resyncTs(source, pos + BigInt(rel) + 1n, end, stride, skip).catch(() => -1n);
         if (rat < 0n) break;
         rel = Number(rat - pos);
@@ -1034,7 +1034,7 @@ export async function seekTs(session, lib, name, targetNs) {
       const payload = win.subarray(from, to);
       let cur = asm.get(h.pid);
       if (h.pusi) {
-        // Termine le précédent.
+        // Finish the previous one.
         if (cur && cur.parts.length && t.ffCodecType === 0 && vt && t === vt) {
           const pes = assemble(cur);
           if (pes && pes.pts != null && pes.pts >= tgt90 && pesHasKey(t, pes)) {
@@ -1055,9 +1055,9 @@ export async function seekTs(session, lib, name, targetNs) {
     }
     pos += BigInt(rel);
     if (foundAt >= 0n) break;
-    if (rel === 0) break; // aucun paquet consommé : anti boucle infinie
+    if (rel === 0) break; // no packet consumed: anti infinite loop
   }
-  // Positionne : vidéo à la clé (ou estimation), audio au 1er PES ≥ clé.
+  // Position: video at the key (or estimate), audio at the 1st PES ≥ key.
   setPos(foundAt >= 0n ? foundAt : pos);
   void firstAudioAt;
   for (const t of session.tracks) {
@@ -1077,7 +1077,7 @@ function assemble(cur) {
   return { payload, pts: cur.pts, dts: cur.dts, rai: cur.rai };
 }
 
-/** Le PES vidéo contient-il une clé (IDR/IRAP/séquence) ? */
+/** Does the video PES contain a key (IDR/IRAP/sequence)? */
 function pesHasKey(t, pes) {
   const p = pes.payload;
   if (!p.length) return false;

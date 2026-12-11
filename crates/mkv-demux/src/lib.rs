@@ -1,7 +1,7 @@
-//! mpv-web-demux — coeur WASM (source de vérité).
-//! Miroir Rust de packages/mkv-demux (JS). Build: wasm-pack build --target web.
-//! Règles: u64/i64 partout pour offsets/temps, jamais f64 sauf sample_rate.
-//! Temps en ns i64 + timecode_scale u64. Unknown-size EBML supporté.
+//! mpv-web-demux — WASM core (source of truth).
+//! Rust mirror of packages/mkv-demux (JS). Build: wasm-pack build --target web.
+//! Rules: u64/i64 everywhere for offsets/times, never f64 except sample_rate.
+//! Times in ns as i64 + timecode_scale u64. Unknown-size EBML supported.
 
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::prelude::*;
@@ -416,15 +416,15 @@ pub fn ticks_to_ns_js(t: i64, s: u64) -> i64 {
     ticks_to_ns(t, s)
 }
 
-// ---- Phase 1B : lecture paquets (clusters/blocs) ----
+// ---- Phase 1B: packet reading (clusters/blocks) ----
 
-/// Largeur EBML signée (lacing) : retourne (valeur non signée brute, largeur).
+/// Signed EBML width (lacing): returns (raw unsigned value, width).
 fn lace_width(first: u8) -> Result<usize, String> {
     R::width(first)
 }
 
-/// Découpe les frames d'un Block. Retourne (off, len) relatifs au payload.
-/// Miroir exact de packages/mkv-demux/src/lacing.js (splitLacing).
+/// Splits the frames of a Block. Returns (off, len) relative to the payload.
+/// Exact mirror of packages/mkv-demux/src/lacing.js (splitLacing).
 fn split_lacing(payload: &[u8], lace_type: u8, frame_count: usize, header_len: usize) -> Result<Vec<(usize, usize)>, String> {
     if frame_count == 0 {
         return Err("frameCount must be > 0".into());
@@ -447,7 +447,7 @@ fn split_lacing(payload: &[u8], lace_type: u8, frame_count: usize, header_len: u
         return Ok((0..frame_count).map(|i| (header_len + i * s, s)).collect());
     }
     if lace_type == 1 {
-        // Xiph : n-1 tailles en octets 255-chaînés.
+        // Xiph: n-1 sizes as 255-chained bytes.
         let mut sizes = vec![];
         let mut p = header_len;
         for _ in 0..frame_count - 1 {
@@ -477,7 +477,7 @@ fn split_lacing(payload: &[u8], lace_type: u8, frame_count: usize, header_len: u
         }
         return Ok(frames);
     }
-    // EBML : 1ère taille unsigned, suivantes signées avec biais.
+    // EBML: first size unsigned, subsequent ones signed with bias.
     let mut sizes: Vec<i64> = vec![];
     let mut p = header_len;
     let read_ebml_lace = |p: &mut usize, payload: &[u8]| -> Result<(u64, usize), String> {
@@ -531,10 +531,10 @@ struct ParsedBlock {
     frames: Vec<(usize, usize)>,
 }
 
-/// Parse un payload SimpleBlock/Block (SANS id/size). Miroir de blocks.js.
+/// Parses a SimpleBlock/Block payload (WITHOUT id/size). Mirror of blocks.js.
 fn parse_block_payload(payload: &[u8], cluster_ticks: i64, scale: u64) -> Result<ParsedBlock, String> {
     let mut r = R::new(payload);
-    // track : vint (valeur, pas de unknown-size ici)
+    // track: vint (value, no unknown-size here)
     let b0 = *payload.get(0).ok_or("short block")?;
     let w = R::width(b0)?;
     if 1 + w > payload.len() {
@@ -570,9 +570,9 @@ fn parse_block_payload(payload: &[u8], cluster_ticks: i64, scale: u64) -> Result
     Ok(ParsedBlock { track, pts_ns, key, frames })
 }
 
-/// Parse un payload Cluster COMPLET → Array de paquets JS.
-/// Chaque paquet : {track, ptsNs, durNs, key, data:Uint8Array, frames:[{off,len}]}.
-/// data = copie du payload du bloc (les frames sont des vues via off/len).
+/// Parses a COMPLETE Cluster payload → Array of JS packets.
+/// Each packet: {track, ptsNs, durNs, key, data:Uint8Array, frames:[{off,len}]}.
+/// data = copy of the block payload (frames are views via off/len).
 #[wasm_bindgen(js_name = parseCluster)]
 pub fn parse_cluster(payload: &[u8], timecode_scale: u64) -> Result<Array, JsValue> {
     let out = Array::new();
@@ -589,7 +589,7 @@ pub fn parse_cluster(payload: &[u8], timecode_scale: u64) -> Result<Array, JsVal
             None => payload.len(),
         };
         if id == 0xE7 {
-            // Timecode (uint, taille connue en pratique)
+            // Timecode (uint, size known in practice)
             let n = end - r.p;
             cluster_ticks = Some(r.uint(n).map_err(err)? as i64);
         } else if id == 0xA3 {
@@ -660,7 +660,7 @@ fn push_packet(out: &Array, b: &ParsedBlock, payload: &[u8], dur_ns: i64) -> Res
     Ok(())
 }
 
-/// Parse un payload Cues → Array [{timeNs, track, clusterPos}].
+/// Parses a Cues payload → Array [{timeNs, track, clusterPos}].
 #[wasm_bindgen(js_name = parseCues)]
 pub fn parse_cues(payload: &[u8], timecode_scale: u64) -> Result<Array, JsValue> {
     let out = Array::new();
@@ -711,7 +711,7 @@ fn parse_cue_point(buf: &[u8], scale: u64) -> Result<(i64, u64, u64), String> {
         if id == 0xB3 {
             time_ns = Some(ticks_to_ns(r.uint(end - r.p)? as i64, scale));
         } else if id == 0xB7 {
-            // CueTrackPositions : enfants relatifs à CETTE tranche.
+            // CueTrackPositions: children relative to THIS slice.
             let slice = &buf[r.p..end];
             let mut tr = R::new(slice);
             while !tr.eof() {
@@ -737,6 +737,6 @@ fn parse_cue_point(buf: &[u8], scale: u64) -> Result<(i64, u64, u64), String> {
         }
         r.p = if end <= s { s + 1 } else { end };
     }
-    time_ns.map(|t| (t, track, cpos)).ok_or("cue sans temps".into())
+    time_ns.map(|t| (t, track, cpos)).ok_or("cue without time".into())
 }
 

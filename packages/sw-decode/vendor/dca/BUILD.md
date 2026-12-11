@@ -1,21 +1,21 @@
-# vendor/dca — décodeur logiciel DTS (fallback audio Phase 4)
+# vendor/dca — software DTS decoder (Phase 4 audio fallback)
 
-`dca.mjs` (généré, versionné comme `eac3`) = build WebAssembly
-**decode-only** du décodeur natif `dca` (DTS core) de FFmpeg (`libavcodec` +
-`libavutil`, **LGPL-2.1-or-later** — source :
-https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, non modifiée). Même
-recette que `vendor/eac3/BUILD.md` ; aucun code tiers repris, pont C
-`bridge.c` original (adapté d'eac3 : FLTP → entrelacé float32).
+`dca.mjs` (generated, versioned like `eac3`) = WebAssembly build
+**decode-only** of FFmpeg's native `dca` decoder (DTS core) (`libavcodec` +
+`libavutil`, **LGPL-2.1-or-later** — source:
+https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, unmodified). Same
+recipe as `vendor/eac3/BUILD.md`; no third-party code reused, C bridge
+`bridge.c` original (adapted from eac3: FLTP → interleaved float32).
 
-Usage : DTS core (Blu-ray, DVD, TS broadcast — ni WebCodecs ni MSE géré :
-quand isConfigSupported échoue, worker.js bascule sur
-setupFallbackAudioDecoder → ff_init_decoder(dts)). Extensions HD
-(X96/XCH/XLL) ignorées (core seul, v1) ; sorties 512/1024/2048
-échantillons/frame selon nblks.
+Usage: DTS core (Blu-ray, DVD, TS broadcast — neither WebCodecs nor MSE
+handled: when isConfigSupported fails, worker.js falls back to
+setupFallbackAudioDecoder → ff_init_decoder(dts)). HD extensions
+(X96/XCH/XLL) ignored (core only, v1); outputs 512/1024/2048
+samples/frame depending on nblks.
 
-## Reproduire le build
+## Reproducing the build
 
-Prérequis : `emcc` (paquet Arch `emscripten`), `make`, `xz`.
+Prerequisites: `emcc` (Arch package `emscripten`), `make`, `xz`.
 
 ```sh
 mkdir -p /tmp/opencode/dcabuild && cd /tmp/opencode/dcabuild
@@ -71,14 +71,14 @@ emcc /workspace/avera-wasm/packages/sw-decode/vendor/dca/bridge.c \
     -o /workspace/avera-wasm/packages/sw-decode/vendor/dca/dca.mjs
 ```
 
-Choix : pas d'encodeurs, pas de `-msimd128` (compatibilité maximale),
-`ENVIRONMENT=node,worker` (decode worker + tests Node), `.mjs` ES module,
-`SINGLE_FILE` (pas de fetch wasm → marche en worker ET en `file:`).
+Choices: no encoders, no `-msimd128` (maximum compatibility),
+`ENVIRONMENT=node,worker` (decode worker + Node tests), `.mjs` ES module,
+`SINGLE_FILE` (no wasm fetch → works in worker AND in `file:`).
 
-## Vérification
+## Verification
 
-`node --test tests/sw-decode-dca.test.mjs` : frames DTS core (4ch 48kHz,
-512 éch., extraites de
-https://samples.ffmpeg.org/A-codecs/DTS/dts/3-1.dts — voir le test)
-décodées en FLT entrelacé, comparé bit-à-bit (±1e-6, float) contre
-`ffmpeg -threads 1 -c:a dca -f f32le` (même FFmpeg natif).
+`node --test tests/sw-decode-dca.test.mjs`: DTS core frames (4ch 48kHz,
+512 samples, extracted from
+https://samples.ffmpeg.org/A-codecs/DTS/dts/3-1.dts — see the test)
+decoded to interleaved FLT, compared bit-for-bit (±1e-6, float) against
+`ffmpeg -threads 1 -c:a dca -f f32le` (same native FFmpeg).

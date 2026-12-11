@@ -1,7 +1,7 @@
-// app/render-worker.js — Slice 1 Phase 3 : serveur de dessin.
-// Reçoit des VideoFrame transférables, les peint sur OffscreenCanvas, les ferme.
-// Aucune décision de présentation ici (file/horloge/stale restent côté decode) :
-// ce worker isole le coût GL/upload du thread démux+décode.
+// app/render-worker.js — Slice 1 Phase 3: draw server.
+// Receives transferable VideoFrames, paints them on an OffscreenCanvas, closes them.
+// No presentation decisions here (queue/clock/stale stay on the decode side):
+// this worker isolates GL/upload cost from the demux+decode thread.
 import {
   WebGLRenderer,
   WebGPURenderer,
@@ -12,11 +12,11 @@ import {
 
 let renderer = null;
 let canvas = null;
-let port = null; // vers decode worker (acks)
-let drawn = 0, replaced = 0; // replaced = frame remplacée avant ré-affichage (normal)
-// État couleur/HDR du flux courant (tone mapping côté renderer WebGL).
+let port = null; // to decode worker (acks)
+let drawn = 0, replaced = 0; // replaced = frame replaced before redisplay (normal)
+// Color/HDR state of the current stream (tone mapping on the WebGL renderer side).
 let colorState = { mode: "sdr", bt2020: false, peak: 203 };
-// Capture E2E (opt-in) : image du canvas renvoyée au thread principal.
+// E2E capture (opt-in): canvas image sent back to the main thread.
 let capture = false;
 let lastCapture = 0;
 const CAPTURE_INTERVAL = 40; // ~25 fps
@@ -34,13 +34,13 @@ function maybeCapture() {
     }).catch(() => {});
   } catch {}
 }
-// Image courante (transférée) : ré-affichée à chaque tick, remplacée à
-// chaque nouvelle frame, jetée sur 'clear'. Pas de file (le decode décide).
+// Current image (transferred): redisplayed on every tick, replaced on
+// every new frame, dropped on 'clear'. No queue (decode decides).
 let inflight = null;
 let lastFrameTsUs = null;
-// Boucle rAF propre : ré-affiche l'image courante (nécessaire en WebGL sans
-// preserveDrawingBuffer — le compositeur peut invalider le backbuffer).
-// Même pixels que le worker d'origine (qui redessinait la tête à chaque tick).
+// Dedicated rAF loop: redisplays the current image (required in WebGL without
+// preserveDrawingBuffer — the compositor may invalidate the backbuffer).
+// Same pixels as the original worker (which redrew the head on every tick).
 let rafId = null, playing = false;
 function loop() {
   rafId = null;
@@ -60,10 +60,10 @@ function playLoop() {
   if (rafId === null && playing) rafId = self.requestAnimationFrame(loop);
 }
 
-// Largeur d'affichage (pixels physiques) : le canvas ne peint pas plus grand
-// que ce qui est visible (source 4K dans une fenêtre 1080p).
+// Display width (physical pixels): the canvas does not paint larger
+// than what is visible (4K source in a 1080p window).
 let maxDisplayWidth = 0;
-let renderPref = ""; // "" = auto ; "webgl" | "canvas2d" | "webgpu" (?render=)
+let renderPref = ""; // "" = auto; "webgl" | "canvas2d" | "webgpu" (?render=)
 function applyMaxWidth() {
   try { renderer?.setMaxDisplayWidth?.(maxDisplayWidth); } catch {}
 }
@@ -75,8 +75,8 @@ self.onmessage = async (e) => {
       canvas = d.canvas;
       port = d.port;
       renderPref = String(d.render ?? "");
-      // Les frames arrivent sur le PORT (decode worker), pas sur self :
-      // sans onmessage le port file sans être lu et les frames s'entassent.
+      // Frames arrive on the PORT (decode worker), not on self:
+      // without onmessage the port queues unread and frames pile up.
       port.onmessage = (ev) => onPortMessage(ev.data);
       renderer = await pickRenderer(canvas);
       applyMaxWidth();
@@ -105,8 +105,8 @@ self.onmessage = async (e) => {
       applyMaxWidth();
       break;
     case "capture":
-      // Mode test E2E (?capture=1) : renvoie des ImageBitmap du canvas vers
-      // le thread principal pour l'enregistrement A/V (MediaRecorder).
+      // E2E test mode (?capture=1): sends canvas ImageBitmaps to
+      // the main thread for A/V recording (MediaRecorder).
       capture = !!d.enabled;
       break;
     default:
@@ -114,14 +114,14 @@ self.onmessage = async (e) => {
   }
 };
 
-// Frames + clear depuis le decode worker (canal dédié).
+// Frames + clear from the decode worker (dedicated channel).
 async function onPortMessage(d) {
   if (!d) return;
   if (d.type === "frame") {
-    // Nouvelle image à afficher : remplace la courante (fermée), peinte
-    // aussitôt (le loop la ré-affichera ensuite à chaque tick).
+    // New image to display: replaces the current one (closed), painted
+    // immediately (the loop then redisplays it on every tick).
     if (!renderer || !d.frame) {
-      // Toujours acquitter : le decode worker limite les frames en vol (2).
+      // Always acknowledge: the decode worker limits frames in flight (2).
       try { d.frame?.close?.(); } catch {}
       try { port?.postMessage({ type: "drawn" }); } catch {}
       return;
@@ -148,13 +148,13 @@ async function onPortMessage(d) {
     return;
   }
   if (d.type === "color") {
-    // Nouvel état couleur (ouverture / changement de piste vidéo).
+    // New color state (open / video track change).
     colorState = { ...colorState, ...(d.state ?? {}) };
     const hdr = colorState.mode === "pq" || colorState.mode === "hlg";
     if (renderer?.setColorState) {
       renderer.setColorState(colorState);
     } else if (hdr && renderer) {
-      // WebGPU/Canvas2D : pas de tone mapping ici → bascule WebGL (v1).
+      // WebGPU/Canvas2D: no tone mapping here → switch to WebGL (v1).
       try { renderer.clear?.(); } catch {}
       const next = await pickRenderer(canvas, { preferWebGL: true });
       next.setColorState?.(colorState);
@@ -168,8 +168,8 @@ async function onPortMessage(d) {
     return;
   }
   if (d.type === "clear") {
-    // Oublie l'image (seek/track-change) SANS effacer le canvas — parité
-    // avec l'origine (l'ancien pixels restent jusqu'aux prochaines frames).
+    // Forget the image (seek/track-change) WITHOUT clearing the canvas — parity
+    // with the original (old pixels remain until the next frames).
     if (inflight) { try { inflight.close(); } catch {} inflight = null; }
     return;
   }
@@ -178,8 +178,8 @@ async function onPortMessage(d) {
 async function pickRenderer(c, { preferWebGL = false } = {}) {
   // Raw RGBA frames (no WebCodecs VideoFrame) cannot use importExternalTexture.
   const rawOnly = typeof VideoFrame === "undefined";
-  // Même ordre et mêmes sondes qu'AVERA d'origine (worker.js createRenderer).
-  // ?render=webgl|canvas2d : diagnostic/contournement GPU (HDR = WebGL).
+  // Same order and same probes as the original AVERA (worker.js createRenderer).
+  // ?render=webgl|canvas2d: GPU diagnostic/workaround (HDR = WebGL).
   if (!preferWebGL && renderPref === "canvas2d") {
     console.log("Canvas2D forced (?render=canvas2d)");
     const r = new Canvas2DRenderer(c, c.getContext("2d", CTX2D_OPTS));

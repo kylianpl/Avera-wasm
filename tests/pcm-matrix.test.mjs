@@ -1,11 +1,11 @@
-// tests/pcm-matrix.test.mjs — PCM sous toutes ses formes (pont logiciel).
-// Fixture figée (ffmpeg : sinus 440Hz 48kHz mono, 1s → 48000 échantillons) :
+// tests/pcm-matrix.test.mjs — PCM in all its forms (software bridge).
+// Frozen fixture (ffmpeg : 440Hz sine 48kHz mono, 1s → 48000 samples) :
 //   mkv-pcm-matrix.mkv : s16le/be, s24le/be, s32le/be, f32le, u8, f64le
-// Couvre : BitDepth MKV (sans lui : bits=0 → refus propre), big-endian
-// (A_PCM/INT/BIG — corruption silencieuse sans le pont BE), flottants
-// (A_PCM/FLOAT/IEEE = LE, vérifié), u8 non signé.
-// Chaque piste porte le même sinus : corrélation analytique > 0.9999
-// (même méthode que le test avi-h264-pcm).
+// Covers: MKV BitDepth (without it: bits=0 → clean rejection), big-endian
+// (A_PCM/INT/BIG — silent corruption without the BE bridge), floats
+// (A_PCM/FLOAT/IEEE = LE, verified), unsigned u8.
+// Each track carries the same sine: analytic correlation > 0.9999
+// (same method as the avi-h264-pcm test).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -18,7 +18,7 @@ import {
 
 const FIX = (n) => new URL(`./fixtures/${n}`, import.meta.url);
 
-// [bits, isFloat, isBigEndian] attendus par piste.
+// [bits, isFloat, isBigEndian] expected per track.
 const EXPECT = [
   [16, false, false], [16, false, true],
   [24, false, false], [24, false, true],
@@ -74,7 +74,7 @@ function correlation(pcm, freq, sr) {
 }
 
 describe("pcm-matrix", () => {
-  it("open → 9 pistes, bits/BE/flottant corrects", async () => {
+  it("open → 9 tracks, correct bits/BE/float", async () => {
     const { streams } = await openFile();
     assert.equal(streams.length, 9);
     for (let i = 0; i < 9; i++) {
@@ -82,27 +82,27 @@ describe("pcm-matrix", () => {
       assert.equal(a.codec_type, AVMEDIA_TYPE_AUDIO);
       assert.equal(avcodec_get_name(a.codec_id), "pcm");
       const cp = await ff_copyout_codecpar(a.codecpar);
-      assert.equal(cp.sample_rate, 48000, `piste ${i} sr`);
-      assert.equal(cp.channels, 1, `piste ${i} ch`);
-      assert.equal(cp.bitsPerSample, EXPECT[i][0], `piste ${i} bits`);
-      assert.equal(cp.isFloat, EXPECT[i][1], `piste ${i} float`);
-      assert.equal(cp.isBigEndian, EXPECT[i][2], `piste ${i} BE`);
+      assert.equal(cp.sample_rate, 48000, `track ${i} sr`);
+      assert.equal(cp.channels, 1, `track ${i} ch`);
+      assert.equal(cp.bitsPerSample, EXPECT[i][0], `track ${i} bits`);
+      assert.equal(cp.isFloat, EXPECT[i][1], `track ${i} float`);
+      assert.equal(cp.isBigEndian, EXPECT[i][2], `track ${i} BE`);
     }
   });
 
-  it("decode → sinus 440Hz bit-fidèle sur les 9 variantes", async () => {
-    // Session fraîche par piste (le curseur de lecture est partagé).
+  it("decode → bit-faithful 440Hz sine on all 9 variants", async () => {
+    // Fresh session per track (the read cursor is shared).
     for (let i = 0; i < 9; i++) {
       const { session } = await openFile();
       const pcm = await decodeTrack(session, i);
-      assert.equal(pcm.length, 48000, `piste ${i} : 1s complète`);
-      // u8 : bruit de quantification (bit-exact vs natif par ailleurs).
+      assert.equal(pcm.length, 48000, `track ${i} : full 1s`);
+      // u8: quantization noise (bit-exact vs native otherwise).
       const seuil = EXPECT[i][0] === 8 ? 0.99 : 0.9999;
-      assert.ok(correlation(pcm, 440, 48000) > seuil, `piste ${i} sinus intact`);
+      assert.ok(correlation(pcm, 440, 48000) > seuil, `track ${i} sine intact`);
     }
   });
 
-  it("codec inconnu (id 0, ex. MS/ACM·ALAC·TTA·WV) → échec propre", async () => {
-    await assert.rejects(ff_init_decoder(0, {}), /non migré/);
+  it("unknown codec (id 0, e.g. MS/ACM·ALAC·TTA·WV) → clean failure", async () => {
+    await assert.rejects(ff_init_decoder(0, {}), /SW fallback not migrated/);
   });
 });

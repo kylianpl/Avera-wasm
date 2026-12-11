@@ -1,14 +1,14 @@
-// packages/mp4-demux/src/moov.js — parse moov → pistes + tables d'échantillons.
-// Entre : payload moov (Uint8Array). Sortie : { tracks, mvhd, trex }.
-// Chaque piste progressive expose buildSamples() → [{off,size,dts,pts,dur,key}]
-// en ticks d'horloge piste (bigint, pts/dts signés pour les délais d'édition).
-// Les tables suivent ISO-BMFF : stts/ctts/stsc/stsz|stz2/stco|co64/stss.
+// packages/mp4-demux/src/moov.js — parse moov → tracks + sample tables.
+// Input: moov payload (Uint8Array). Output: { tracks, mvhd, trex }.
+// Each progressive track exposes buildSamples() → [{off,size,dts,pts,dur,key}]
+// in track clock ticks (bigint, pts/dts signed for edit delays).
+// The tables follow ISO-BMFF: stts/ctts/stsc/stsz|stz2/stco|co64/stss.
 
 import { BR, children, findChild, f1616 } from "./boxes.js";
 
 const MAX_SAMPLES = 50_000_000;
 
-// objectTypeIndication ESDS → famille (audio seulement ici ; 0x20 = mp4v vidéo).
+// ESDS objectTypeIndication → family (audio only here; 0x20 = mp4v video).
 export const ESDS_AUDIO = {
   0x40: "aac", 0x66: "aac", 0x67: "aac",
   0x69: "mp3", 0x6b: "mp3",
@@ -102,8 +102,8 @@ function parseElst(buf, start, end) {
 // ---- stsd ----
 
 function tagSearch(payload, tags) {
-  // Repli : cherche un motif 4-octets suivi d'une taille(payload) plausible.
-  // Retourne Map(tag → bytes du payload de la boîte).
+  // Fallback: look for a 4-byte pattern followed by a plausible (payload) size.
+  // Returns Map(tag → bytes of the box payload).
   const out = new Map();
   for (let i = 0; i + 8 <= payload.length; i++) {
     const tag = String.fromCharCode(payload[i + 4], payload[i + 5], payload[i + 6], payload[i + 7]);
@@ -115,7 +115,7 @@ function tagSearch(payload, tags) {
   return out;
 }
 
-/** Parse la charge utile esds → { objectType, asc }. Tolérant (saute l'inconnu). */
+/** Parse the esds payload → { objectType, asc }. Tolerant (skips unknowns). */
 export function parseEsds(payload) {
   const r = new BR(payload, 0);
   r.fullbox();
@@ -131,8 +131,8 @@ export function parseEsds(payload) {
     return len;
   };
   try {
-    // Les descripteurs sont IMBRIQUÉS (03 ⊃ 04 ⊃ 05) : pile de limites,
-    // on ne saute que les feuilles inconnues.
+    // Descriptors are NESTED (03 ⊃ 04 ⊃ 05): stack of limits,
+    // we only skip unknown leaves.
     const limits = [payload.length];
     while (!r.eof) {
       while (limits.length && r.p >= limits[limits.length - 1]) limits.pop();
@@ -163,7 +163,7 @@ export function parseEsds(payload) {
 }
 
 function parseStsdEntry(payload, kind) {
-  // payload = entrée complète (size+fourcc inclus). Retourne
+  // payload = complete entry (size+fourcc included). Returns
   // { fourcc, width, height, channels, sampleRate, boxes: Map }.
   const fourcc = String.fromCharCode(payload[4], payload[5], payload[6], payload[7]);
   const e = { fourcc, width: 0, height: 0, channels: 0, sampleRate: 0, boxes: new Map() };
@@ -183,7 +183,7 @@ function parseStsdEntry(payload, kind) {
       e.channels = r.u16();
       r.skip(2 + 2 + 2);
       e.sampleRate = f1616(r.u32());
-      // v0: 8+8+20=36 ; v1: +16=52 ; v2: +36=72 (approx, repli tag-search).
+      // v0: 8+8+20=36; v1: +16=52; v2: +36=72 (approx, tag-search fallback).
       const base = version === 1 ? 52 : version >= 2 ? 72 : 36;
       if (base < payload.length) {
         for (const b of children(payload, base, payload.length)) {
@@ -192,7 +192,7 @@ function parseStsdEntry(payload, kind) {
       }
     }
   } catch {}
-  // Repli tag-search (mises en page exotiques) pour les configs codec.
+  // tag-search fallback (exotic layouts) for codec configs.
   for (const t of ["avcC", "hvcC", "av1C", "vpcC", "esds", "dac3", "dec3", "dOps", "dfLa"]) {
     if (!e.boxes.has(t)) {
       const found = tagSearch(payload, [t]).get(t);
@@ -217,7 +217,7 @@ function parseStsd(buf, start, end, kind) {
   return out;
 }
 
-// ---- tables d'échantillons ----
+// ---- sample tables ----
 
 function u32array(buf, start, end) {
   const r = new BR(buf, start);
@@ -225,7 +225,7 @@ function u32array(buf, start, end) {
   const n = r.u32();
   const out = new Array(n);
   for (let i = 0; i < n; i++) {
-    if (r.p + 4 > end) throw new Error("table tronquée");
+    if (r.p + 4 > end) throw new Error("truncated table");
     out[i] = r.u32();
   }
   return out;
@@ -291,17 +291,17 @@ function parseStz2(buf, start, end) {
       if (i + 1 < n) sizes[i + 1] = b & 0x0f;
     }
   } else {
-    throw new Error(`stz2 field_size=${field} inconnu`);
+    throw new Error(`stz2 field_size=${field} unknown`);
   }
   return { uniform: 0, sizes, count: n };
 }
 
-/** Construit la table d'échantillons progressive d'une piste. */
+/** Build the progressive sample table of a track. */
 export function buildProgressiveSamples(stbl, timescale) {
   const n = stbl.stsz.count;
   if (n <= 0 || n > MAX_SAMPLES) return [];
   const chunks = stbl.stco; // offsets (bigint)
-  // samples_per_chunk par chunk (1-based → index).
+  // samples_per_chunk per chunk (1-based → index).
   const spcOf = (c1) => {
     let spc = stbl.stsc[stbl.stsc.length - 1][1];
     for (const [first, spc2] of stbl.stsc) {
@@ -313,7 +313,7 @@ export function buildProgressiveSamples(stbl, timescale) {
   const sizes = stbl.stsz.uniform !== 0
     ? null
     : stbl.stsz.sizes;
-  // Offsets : parcours des chunks.
+  // Offsets: walk the chunks.
   const offs = new Array(n);
   let si = 0;
   for (let c = 0; c < chunks.length && si < n; c++) {
@@ -325,7 +325,7 @@ export function buildProgressiveSamples(stbl, timescale) {
       off += BigInt(sz);
     }
   }
-  if (si < n) throw new Error(`stsc/stco incohérents (${si}/${n} échantillons placés)`);
+  if (si < n) throw new Error(`inconsistent stsc/stco (${si}/${n} samples placed)`);
   // dts via stts.
   const dts = new Array(n);
   let t = 0n, di = 0;
@@ -336,7 +336,7 @@ export function buildProgressiveSamples(stbl, timescale) {
     }
   }
   while (di < n) { dts[di] = t; di++; }
-  // pts via ctts (défaut : = dts).
+  // pts via ctts (default: = dts).
   const pts = dts.slice();
   if (stbl.ctts) {
     let pi = 0;
@@ -346,7 +346,7 @@ export function buildProgressiveSamples(stbl, timescale) {
       }
     }
   }
-  // durées : delta stts par échantillon (dernier = delta courant).
+  // durations: stts delta per sample (last = current delta).
   const durs = new Array(n);
   {
     let di2 = 0, last = 0;
@@ -355,7 +355,7 @@ export function buildProgressiveSamples(stbl, timescale) {
     }
     while (di2 < n) { durs[di2] = last; di2++; }
   }
-  // keyframes via stss (absent = tout clé, cas audio).
+  // keyframes via stss (absent = all key, audio case).
   let isKey = null;
   if (stbl.stss) {
     const set = new Set(stbl.stss);
@@ -406,15 +406,15 @@ function parseStbl(buf, start, end, kind) {
   return stbl;
 }
 
-/** Parse un trak → descripteur de piste (sans les échantillons). */
+/** Parse a trak → track descriptor (without samples). */
 export function parseTrak(buf, start, end) {
   let tkhd = null, mdhd = null, hdlr = "....", elst = null, stbl = null;
   let chapterRefs = [];
   for (const b of children(buf, start, end)) {
     if (b.type === "tkhd") tkhd = parseTkhd(buf, b.start, b.end);
     else if (b.type === "tref") {
-      // Références `chap` : la piste cible est une piste de chapitres
-      // QuickTime, pas un vrai sous-titre. On la retire des streams.
+      // `chap` references: the target track is a QuickTime chapter
+      // track, not a real subtitle. We remove it from the streams.
       const chap = findChild(buf, b.start, b.end, "chap");
       if (chap) {
         const r = new BR(buf, chap.start);
@@ -438,26 +438,26 @@ export function parseTrak(buf, start, end) {
       }
     }
   }
-  if (!tkhd || !mdhd) throw new Error("trak incomplet (tkhd/mdhd manquant)");
+  if (!tkhd || !mdhd) throw new Error("incomplete trak (tkhd/mdhd missing)");
   return { tkhd, mdhd, hdlr, elst, stbl, chapterRefs };
 }
 
 /**
- * Applique une edit list mono-segment (cas courant caméra/ffmpeg) : décale
- * les pts pour que la présentation commence à 0. Multi-segments : ignoré
- * (timestamps média bruts, comme ffprobe).
+ * Apply a single-segment edit list (common camera/ffmpeg case): shift
+ * pts so presentation starts at 0. Multi-segment: ignored
+ * (raw media timestamps, like ffprobe).
  */
 export function applySingleEdit(samples, elst) {
   if (!elst || elst.length !== 1 || samples.length === 0) return samples;
   const [e] = elst;
-  if (e.rate !== 0x00010000) return samples; // dwell/empty complexe : brut
+  if (e.rate !== 0x00010000) return samples; // complex dwell/empty: raw
   if (e.mediaTime === -1n) {
-    // Édition vide en tête : retarde tout de segDur (unités movie timescale
-    // — inconnue ici ; on ignore, le worker tolère).
+    // Empty edit at the start: delays everything by segDur (movie timescale
+    // units — unknown here; we ignore it, the worker tolerates).
     return samples;
   }
   if (e.mediaTime === 0n) return samples;
-  // media_time en unités MEDIA timescale : soustrait (clamp ≥ premier).
+  // media_time in MEDIA timescale units: subtracted (clamped ≥ first).
   for (const s of samples) {
     s.pts = s.pts - e.mediaTime;
     s.dts = s.dts - e.mediaTime;

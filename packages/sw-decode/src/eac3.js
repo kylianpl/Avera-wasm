@@ -1,31 +1,31 @@
-// packages/sw-decode/src/eac3.js — décodage logiciel AC-3/E-AC-3 (fallback audio).
-// Backend : vendor/eac3/eac3.mjs (build decode-only FFmpeg ac3+eac3, LGPL-2.1+,
-// voir vendor/eac3/BUILD.md). Les navigateurs n'exposent (E)AC-3 ni en
-// WebCodecs ni en MSE géré : quand isConfigSupported échoue, worker.js
-// bascule sur setupFallbackAudioDecoder → ff_init_decoder(ac3/eac3).
+// packages/sw-decode/src/eac3.js — AC-3/E-AC-3 software decoding (audio fallback).
+// Backend: vendor/eac3/eac3.mjs (decode-only FFmpeg ac3+eac3 build, LGPL-2.1+,
+// see vendor/eac3/BUILD.md). Browsers expose (E)AC-3 neither in
+// WebCodecs nor in managed MSE: when isConfigSupported fails, worker.js
+// switches to setupFallbackAudioDecoder → ff_init_decoder(ac3/eac3).
 //
-// Contrat (même que le chemin libav historique) :
+// Contract (same as the historical libav path):
 //   - createEAC3Session(codecpar) -> session
-//     (codecpar = piste enrichie : { family:'ac3'|'eac3', channels,
-//     sampleRate|sample_rate, extradata? } — (E)AC-3 n'a pas d'extradata,
-//     les frames sont auto-délimitées)
-//   - session.decode(packetBytes, ptsUs) -> frames[] (0 ou 1 frame)
+//     (codecpar = enriched track: { family:'ac3'|'eac3', channels,
+//     sampleRate|sample_rate, extradata? } — (E)AC-3 has no extradata,
+//     frames are self-delimiting)
+//   - session.decode(packetBytes, ptsUs) -> frames[] (0 or 1 frame)
 //     frame = { format:3 (FLT), sample_rate, channels, nb_samples,
-//       data:Float32Array ENTRELACÉ, pts (µs, Number), time_base_num:1,
-//       time_base_den:1000000 } — consommé tel quel par bufferAudioSamples
-//     (branche "LibAV frame / interleaved data").
-//   - session.reset()   -> flush post-seek (état overlap-add réinitialisé)
-//   - session.destroy() -> libération slot + tampons
+//       data:Float32Array INTERLEAVED, pts (µs, Number), time_base_num:1,
+//       time_base_den:1000000 } — consumed as-is by bufferAudioSamples
+//     ("LibAV frame / interleaved data" branch).
+//   - session.reset()   -> post-seek flush (overlap-add state reset)
+//   - session.destroy() -> release slot + buffers
 //
-// L'état overlap-add MDCT vit dans le contexte natif : décoder les paquets
-// en continu donne un PCM exact (vérifié bit-à-bit ±2.3e-8 contre le même
-// FFmpeg natif, cf. vendor/eac3/BUILD.md).
+// The MDCT overlap-add state lives in the native context: decoding packets
+// continuously yields exact PCM (verified bit-for-bit ±2.3e-8 against the same
+// native FFmpeg, cf. vendor/eac3/BUILD.md).
 import createEac3Module from "../vendor/eac3/eac3.mjs";
 
-const FRAME_SAMPLES = 1536; // échantillons/voie par frame (AC-3 comme E-AC-3)
-const MAX_FRAMES_PER_PACKET = 8; // borne tampon (paquets MKV/MP4 ≈ 1 frame)
+const FRAME_SAMPLES = 1536; // samples/channel per frame (AC-3 like E-AC-3)
+const MAX_FRAMES_PER_PACKET = 8; // buffer bound (MKV/MP4 packets ≈ 1 frame)
 const MAX_CHANNELS = 8;
-const IN_CAP = 65536; // une frame (E)AC-3 fait au plus ~4 Ko
+const IN_CAP = 65536; // an (E)AC-3 frame is at most ~4KB
 
 let modulePromise = null;
 async function loadModule() {
@@ -46,9 +46,9 @@ async function loadModule() {
 }
 
 const EAC3_ERRORS = {
-  "-1": "slot invalide", "-2": "tampon invalide", "-3": "paquet rejeté",
-  "-4": "erreur interne du décodeur", "-5": "format de sortie inattendu",
-  "-6": "paquet trop gros / layout changeant",
+  "-1": "invalid slot", "-2": "invalid buffer", "-3": "rejected packet",
+  "-4": "internal decoder error", "-5": "unexpected output format",
+  "-6": "packet too large / changing layout"
 };
 
 export class EAC3Session {
@@ -73,23 +73,23 @@ export class EAC3Session {
     const { api } = this;
     if (!packetBytes?.length) return [];
     if (packetBytes.length > IN_CAP) {
-      throw new Error(`[sw-dec] paquet ${this.codec} trop gros (${packetBytes.length} o)`);
+      throw new Error(`[sw-dec] ${this.codec} packet too large (${packetBytes.length} bytes)`);
     }
     api.mod.HEAPU8.set(packetBytes, this._inPtr);
     const n = api.decode(this.slot, this._inPtr, packetBytes.length,
       this._outPtr, this._outCap, this._pSr, this._pCh, this._pNb);
     if (n < 0) {
-      throw new Error(`[sw-dec] ${this.codec}: ${EAC3_ERRORS[String(n)] ?? `erreur ${n}`}`);
+      throw new Error(`[sw-dec] ${this.codec}: ${EAC3_ERRORS[String(n)] ?? `error ${n}`}`);
     }
     if (n === 0) return [];
     const H32 = api.mod.HEAP32;
     const sr = H32[this._pSr / 4];
     let ch = H32[this._pCh / 4];
     if (sr !== this.sampleRate) {
-      throw new Error(`[sw-dec] ${this.codec}: sr négocié ${sr} ≠ déclaré ${this.sampleRate}`);
+      throw new Error(`[sw-dec] ${this.codec}: negotiated sr ${sr} ≠ declared ${this.sampleRate}`);
     }
-    // Le ringbuffer audio est dimensionné sur les voies déclarées (codecpar).
-    // En pratique elles correspondent ; sinon on remappe sans casser le flux.
+    // The audio ring buffer is sized on the declared channels (codecpar).
+    // In practice they match; otherwise we remap without breaking the flow.
     let data;
     if (ch === this.channels) {
       data = new Float32Array(api.mod.HEAPF32.buffer, this._outPtr, n * ch).slice();
@@ -107,7 +107,7 @@ export class EAC3Session {
       ch = this.channels;
     }
     return [{
-      format: 3, // FLT (cf. fmtNames dans worker.js)
+      format: 3, // FLT (cf. fmtNames in worker.js)
       sample_rate: this.sampleRate,
       channels: ch,
       ch_layout_nb_channels: ch,
@@ -143,18 +143,18 @@ export class EAC3Session {
   }
 }
 
-/** Crée une session AC-3/E-AC-3 depuis le codecpar (famille + voies + taux). */
+/** Create an AC-3/E-AC-3 session from codecpar (family + channels + rate). */
 export async function createEAC3Session(codecpar) {
   const family = codecpar?.family;
   const codecId = family === "eac3" ? 86055 : 86019;
   const channels = Number(codecpar?.channels ?? codecpar?.channelCount ?? 0);
   const sampleRate = Number(codecpar?.sample_rate ?? codecpar?.sampleRate ?? 0);
   if (!channels || !sampleRate) {
-    throw new Error(`[sw-dec] ${family ?? "ac3?"}: codecpar incomplet (ch=${channels} sr=${sampleRate})`);
+    throw new Error(`[sw-dec] ${family ?? "ac3?"}: incomplete codecpar (ch=${channels} sr=${sampleRate})`);
   }
   const api = await loadModule();
   const slot = api.create(codecId);
-  if (slot < 0) throw new Error(`[sw-dec] eac3_create a échoué (${slot})`);
+  if (slot < 0) throw new Error(`[sw-dec] eac3_create failed (${slot})`);
   console.log(`[sw-dec] software decoder ${family} enabled (WASM FFmpeg): ${channels}ch ${sampleRate}Hz`);
   return new EAC3Session(api, slot, { codec: family, channels, sampleRate });
 }

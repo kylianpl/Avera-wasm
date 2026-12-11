@@ -1,15 +1,15 @@
-// app/sub-scan-worker.js — scan des sous-titres dans un worker DÉDIÉ.
-// Pourquoi : le scan parcourt tout le fichier. Le faire dans le demux-worker
-// (mutex RPC sérialisé) affamait la lecture A/V pendant des secondes
-// (ring audio vidé → dérive/stall, vu sur un épisode 24 min). Ici : session
-// et I/O HTTP indépendantes → la lecture continue, le scan se termine quand
-// il peut, puis le worker est terminé.
+// app/sub-scan-worker.js — subtitle scan in a DEDICATED worker.
+// Why: the scan walks the entire file. Doing it in the demux-worker
+// (serialized RPC mutex) starved A/V playback for seconds
+// (audio ring drained → drift/stall, seen on a 24 min episode). Here: session
+// and HTTP I/O are independent → playback continues, the scan finishes when
+// it can, then the worker is terminated.
 import {
   CompatLib, ff_init_demuxer_file, ff_read_frame_multi, av_seek_frame, AVERROR_EOF,
 } from "../packages/demux-compat/src/compat.js";
 
 const BLOCK = 1048576;
-const PREFETCH = 8; // blocs en vol (pipeline : le scan est séquentiel)
+const PREFETCH = 8; // blocks in flight (pipeline: the scan is sequential)
 let url = null;
 let lib = null;
 let name = null;
@@ -18,16 +18,16 @@ let size = 0;
 let fetchedBytes = 0;
 const inflight = new Map(); // blockStart -> Promise
 
-/** Prépare/expédie un bloc (dédupliqué). Le scan lit séquentiellement :
- * sans pipeline, une requête à la fois ≈ 25-30 ms/bloc → ~40 s sur 1,5 Go. */
+/** Prepares/sends a block (deduplicated). The scan reads sequentially:
+ * without a pipeline, one request at a time ≈ 25-30 ms/block → ~40 s on 1.5 GB. */
 function cached(blockStart) {
   return !!lib?.vfs?.get(name)?.blocks?.has(BigInt(blockStart));
 }
 
 function ensureBlock(blockStart, gen) {
-  // NB : ne PAS mémoriser « déjà envoyé » : le cache CompatLib (48 blocs)
-  // évince, et un retour arrière du démux (Cues/Attachments) doit pouvoir
-  // re-télécharger. On se fie au cache réel.
+  // NB: do NOT remember "already sent": the CompatLib cache (48 blocks)
+  // evicts entries, and a demux rewind (Cues/Attachments) must be able to
+  // re-download. We trust the actual cache.
   if (blockStart < 0 || blockStart >= size || cached(blockStart)) return;
   if (inflight.has(blockStart)) return;
   const fetchLen = Math.min(BLOCK, size - blockStart);
@@ -123,7 +123,7 @@ self.onmessage = async (e) => {
     lib.onblockread = async (file, pos) => {
       if (file !== name) return;
       const blockStart = Math.floor(Number(pos) / BLOCK) * BLOCK;
-      // Pipeline : demande le bloc courant + les suivants.
+      // Pipeline: request the current block + the following ones.
       for (let k = 0; k < PREFETCH; k++) ensureBlock(blockStart + k * BLOCK, gen);
     };
     await lib.mkblockreaderdev(name, size);
@@ -142,7 +142,7 @@ self.onmessage = async (e) => {
       if (gen !== self.__gen) return;
       const [res, dict] = await ff_read_frame_multi(session, {}, { limit: 8388608, onlyIdx: d.trackIdx });
       if (res === AVERROR_EOF) break;
-      if (res < 0) throw new Error(`lecture ${res}`);
+      if (res < 0) throw new Error(`read ${res}`);
       const got = dict[d.trackIdx] ?? [];
       packets.push(...got);
       if (endNs > 0 && got.length) {
@@ -151,8 +151,8 @@ self.onmessage = async (e) => {
       }
     }
     if (gen !== self.__gen) return;
-    // Copie : chaque paquet doit posséder son buffer (le worker est terminé
-    // juste après l'envoi ; mais on évite aussi les vues partagées).
+    // Copy: each packet must own its buffer (the worker is terminated
+    // right after sending; this also avoids shared views).
     const owned = packets.map((p) => ({
       pts: p.pts, duration: p.duration, size: p.data.length, data: Uint8Array.from(p.data),
     }));

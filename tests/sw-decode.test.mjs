@@ -1,5 +1,5 @@
-// tests/sw-decode.test.mjs — Phase 4 : fallback SW WASM (libde265) sur HEVC réel.
-// Demux (compat) → ff_init_decoder/ff_decode_multi (SW) → frames I420 libav.
+// tests/sw-decode.test.mjs — Phase 4: SW WASM fallback (libde265) on real HEVC.
+// Demux (compat) → ff_init_decoder/ff_decode_multi (SW) → libav I420 frames.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -26,15 +26,15 @@ async function openFile(path) {
 }
 
 describe("sw-decode (Phase 4 : libde265 WASM)", () => {
-  it("demux HEVC → codecpar → session SW → frames I420 (640x360, pts µs)", async () => {
+  it("demux HEVC → codecpar → SW session → I420 frames (640x360, pts µs)", async () => {
     const { session, streams } = await openFile(FIXTURE);
     const v = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO);
-    assert.ok(v, "piste vidéo HEVC");
+    assert.ok(v, "HEVC video track");
     assert.equal(avcodec_get_name(v.codec_id), "hevc");
 
     const codecpar = v.codecpar;
     const [, ctx] = await ff_init_decoder(v.codec_id, codecpar);
-    assert.ok(ctx && ctx.decode, "session SW HEVC");
+    assert.ok(ctx && ctx.decode, "SW HEVC session");
 
     let packets = 0, frames = 0, firstPts = null, lastPts = null, eof = false;
     let prevPts = -1, outOfOrder = 0, bad = 0;
@@ -65,33 +65,33 @@ describe("sw-decode (Phase 4 : libde265 WASM)", () => {
         prevPts = f.pts;
       }
     }
-    assert.ok(eof, "EOF atteint");
-    assert.ok(packets >= 60, `paquets vidéo decode: ${packets}`);
-    assert.ok(frames >= 50, `frames décodées SW: ${frames}`);
-    assert.ok(lastPts > firstPts, `pts progresse: ${firstPts} → ${lastPts}`);
-    assert.equal(outOfOrder, 0, `pts décroissants: ${outOfOrder}`);
-    assert.equal(bad, 0, `pts dupliqués: ${bad}`);
+    assert.ok(eof, "EOF reached");
+    assert.ok(packets >= 60, `video packets decoded: ${packets}`);
+    assert.ok(frames >= 50, `SW-decoded frames: ${frames}`);
+    assert.ok(lastPts > firstPts, `pts progress: ${firstPts} → ${lastPts}`);
+    assert.equal(outOfOrder, 0, `decreasing pts: ${outOfOrder}`);
+    assert.equal(bad, 0, `duplicate pts: ${bad}`);
 
     await avcodec_flush_buffers(ctx);
     await ff_free_decoder(ctx);
   });
 
-  it("session SW accepte seek/reset sans casser la suite", async () => {
+  it("SW session accepts seek/reset without breaking subsequent reads", async () => {
     const { session, streams } = await openFile(FIXTURE);
     const v = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO);
     const [, ctx] = await ff_init_decoder(v.codec_id, v.codecpar);
-    await avcodec_flush_buffers(ctx); // reset avant seek (no-op sur session neuve)
+    await avcodec_flush_buffers(ctx); // reset before seek (no-op on a fresh session)
 
     const [res, dict] = await ff_read_frame_multi(session, {}, { limit: 262144 });
     assert.equal(res, 0);
     const pkts = dict[v.index] ?? [];
-    assert.ok(pkts[0] && pkts[0].key, "1er paquet = keyframe");
-    // Le worker décode le LOT entier (un read = un lot de paquets). L'ordre
-    // de présentation est garanti par la fenêtre de réordonnancement interne.
+    assert.ok(pkts[0] && pkts[0].key, "first packet = keyframe");
+    // The worker decodes the WHOLE batch (one read = one batch of packets). Presentation
+    // order is guaranteed by the internal reorder window.
     const out = await ff_decode_multi(ctx, {}, {}, pkts);
-    assert.ok(out.length >= 1, "frames décodées après reset (reprise post-seek)");
+    assert.ok(out.length >= 1, "frames decoded after reset (post-seek resume)");
     for (let i = 1; i < out.length; i++) {
-      assert.ok(out[i].pts >= out[i - 1].pts, "ordre de présentation préservé");
+      assert.ok(out[i].pts >= out[i - 1].pts, "presentation order preserved");
     }
     await ff_free_decoder(ctx);
   });

@@ -1,71 +1,70 @@
-# tests/e2e — tests navigateurs réels (Chromium + Firefox)
+# tests/e2e — real-browser tests (Chromium + Firefox)
 
-Vérifications **de bout en bout**, au-delà des tests unitaires : un vrai
-navigateur lit un vrai fichier, on enregistre ce qui est réellement affiché
-et joué, puis on analyse l'enregistrement.
+**End-to-end** checks beyond the unit tests: a real browser reads a real
+file, we record what is actually displayed and played, then analyse the
+recording.
 
-Voir aussi la matrice conteneur/codec/audio/sous-titres et les résultats distants dans
+See also the container/codec/audio/subtitle matrix and remote results in
 [`MATRIX.md`](./MATRIX.md).
 
-## Ce qui est vérifié
+## What is checked
 
-| Scénario | Fixture | Contrôles |
+| Scenario | Fixture | Checks |
 |---|---|---|
-| `sync` | `av-sync-10s.mkv` (flashs blancs + beeps à 1/4/7 s) | flashs réellement affichés, période 3 s, audio non silencieux, beeps 3 s, **décalage A/V dans l'enregistrement** (< 120 ms), dérive interne |
-| `switch` | `av-sync-2audio.mkv` | bascule audio AAC→AC-3 en cours de lecture ; flashs/bips après le switch, synchro mesurée |
-| `playback` | `media/beta-60s.mkv` | frames dessinées, taux d'unicité (pas d'image figée), freeze > 500 ms, frames décodées affichées (≥ 85 %), **seek** effectif + reprise |
-| `hdr` | `mkv-hevc-hdr10-pq.mkv` (PQ 100/1000 nits) | tone mapping actif, valeurs SDR attendues (~204/253) |
-| `subs` | `mkv-sub-srt-ass.mkv` | pistes listées, cue SRT/ASS affichée après seek |
-| `sw` | `hevc-sample.mkv` | décodage logiciel libde265, image visible et contrastée, notice « HEVC software » affichée/fermable, `vDec=wasm` |
-| `troubleshoot` | `app/troubleshoot.html` | détection navigateur/distro, verdicts (Ladybird bloqué, vieux Chromium, préf HEVC Firefox), guide Fedora/RPM Fusion, liens upstream |
-| `nosab` | `media/beta-60s-video.mkv` | SharedArrayBuffer absent → audio désactivé, notice, sélecteur audio désactivé, vidéo toujours décodée |
-| `ui` | `media/beta-60s.mkv` | volume 100 %, pas de « Loading… », source hors lecteur, pistes dans l'overlay, stats réservées au menu, contrôles masqués après inactivité |
+| `sync` | `av-sync-10s.mkv` (white flashes + beeps at 1/4/7 s) | flashes actually displayed, 3 s period, audio not silent, 3 s beeps, **A/V offset in the recording** (< 120 ms), internal drift |
+| `switch` | `av-sync-2audio.mkv` | AAC→AC-3 audio switch during playback; flashes/beeps after the switch, measured sync |
+| `playback` | `media/beta-60s.mkv` | drawn frames, uniqueness rate (no frozen image), freeze > 500 ms, decoded frames displayed (≥ 85 %), effective **seek** + resume |
+| `hdr` | `mkv-hevc-hdr10-pq.mkv` (PQ 100/1000 nits) | tone mapping active, expected SDR values (~204/253) |
+| `subs` | `mkv-sub-srt-ass.mkv` | tracks listed, SRT/ASS cue displayed after seek |
+| `sw` | `hevc-sample.mkv` | libde265 software decoding, visible contrasted image, "HEVC software" notice shown/closable, `vDec=wasm` |
+| `troubleshoot` | `app/troubleshoot.html` | browser/distro detection, verdicts (Ladybird blocked, old Chromium, Firefox HEVC pref), Fedora/RPM Fusion guide, upstream links |
+| `nosab` | `media/beta-60s-video.mkv` | SharedArrayBuffer absent → audio disabled, notice, audio selector disabled, video still decoded |
+| `ui` | `media/beta-60s.mkv` | 100 % volume, no "Loading…", source outside player, tracks inside the overlay, stats menu-only, controls hidden after inactivity |
 
-## Comment ça marche
+## How it works
 
-- **Enregistrement** : le mode `?capture=1` fait renvoyer par le
-  render-worker un `ImageBitmap` du canvas (~25 fps) ; le thread principal
-  le recopie dans un canvas enregistrable. Un tap audio (patch de
-  `AudioNode.connect`) duplique la sortie vers un `MediaStreamDestination`.
-  `MediaRecorder` enregistre **vidéo + audio ensemble** → la synchro A/V se
-  mesure dans un seul fichier.
-- **Analyse** : `ffprobe` donne les timestamps réels (l'enregistrement est
-  VFR), `ffmpeg` décode en gris (luminance) et en f32 (audio) ; on détecte
-  flashs et onsets puis on compare. Le tap audio étant pris à la sortie du
-  graphe (sans la latence du périphérique), la comparaison **ajoute
-  `outputLatency + baseLatency`** avant de juger : le lecteur, lui, cale la
-  vidéo sur le son réellement entendu. Avec cette compensation, les écarts
-  mesurés tombent à ~10-20 ms.
-- **Stats du player** : les messages des workers (`statsReport`,
-  `renderStats`, `avDrift`, `workerLagReport`) sont collectés dans la page et
-  lus par le harnais.
+- **Recording**: `?capture=1` makes the render worker return an `ImageBitmap`
+  of the canvas (~25 fps); the main thread copies it into a recordable
+  canvas. An audio tap (patched `AudioNode.connect`) duplicates the output to
+  a `MediaStreamDestination`. `MediaRecorder` records **video + audio
+  together** → A/V sync is measured in a single file.
+- **Analysis**: `ffprobe` gives real timestamps (the recording is VFR),
+  `ffmpeg` decodes to grayscale (luminance) and f32 (audio); flashes and
+  onsets are detected and compared. The audio tap is taken at the graph
+  output (without device latency), so the comparison **adds
+  `outputLatency + baseLatency`** before judging: the player aligns video to
+  the sound actually heard. With that compensation, measured offsets are
+  ~10–20 ms.
+- **Player stats**: worker messages (`statsReport`, `renderStats`,
+  `avDrift`, `workerLagReport`) are collected in the page and read by the
+  harness.
 
-## Lancer
+## Running
 
 ```sh
-# serveur (obligatoire) :
+# server (required):
 node server.mjs --port 8899
 
-# Playwright (dev only) : soit installé localement, soit chemin explicite
-export PLAYWRIGHT_CORE=/chemin/vers/playwright-core/index.mjs
-node tests/e2e/run.mjs                       # les deux navigateurs
-node tests/e2e/run.mjs --browser=chromium    # un seul
-node tests/e2e/run.mjs --scenario=sync       # un scénario
-node tests/e2e/run.mjs --outdir=/tmp/e2e     # enregistrements + report.json
+# Playwright (dev only): installed locally or an explicit path
+export PLAYWRIGHT_CORE=/path/to/playwright-core/index.mjs
+node tests/e2e/run.mjs                       # both browsers
+node tests/e2e/run.mjs --browser=chromium    # one browser
+node tests/e2e/run.mjs --scenario=sync       # one scenario
+node tests/e2e/run.mjs --outdir=/tmp/e2e     # recordings + report.json
 ```
 
-Prérequis : Chromium système (`/usr/bin/chromium`, surchargeable via
-`CHROMIUM=…`) et Firefox Playwright (`npx playwright-core install firefox`).
-`media/beta-60s.mkv` n'est pas versionné (médias locaux) : le scénario
-`playback` le signale et est ignoré s'il est absent.
+Requirements: system Chromium (`/usr/bin/chromium`, override with
+`CHROMIUM=…`) and Playwright Firefox (`npx playwright-core install firefox`).
+`media/beta-60s.mkv` is not versioned (local media): the `playback` scenario
+reports it and is skipped when missing.
 
-## Limites connues
+## Known limitations
 
-- **Firefox headless n'a pas de sortie audio** : `AudioContext.resume()`
-  reste *pending*, le son n'est pas testable → les contrôles audio/A-V sont
-  marqués `skip` (pas des échecs). Le reste (vidéo, seek, HDR, sous-titres,
-  SW) est validé.
-- Chromium headless rend en software (SwiftShader) : les fps sont plus bas
-  qu'en conditions réelles.
-- Le scénario `hdr` mesure des valeurs numériques (PQ 100/1000 nits) ; il ne
-  remplace pas un écran HDR.
+- **Firefox headless has no audio output**: `AudioContext.resume()` stays
+  *pending*, sound cannot be tested → audio/A-V checks are marked `skip`
+  (not failures). Everything else (video, seek, HDR, subtitles, SW) is
+  validated.
+- Headless Chromium renders in software (SwiftShader): fps are lower than
+  real conditions.
+- The `hdr` scenario measures numeric values (PQ 100/1000 nits); it is not a
+  substitute for an HDR display.

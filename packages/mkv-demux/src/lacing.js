@@ -1,4 +1,4 @@
-// packages/mkv-demux/src/lacing.js — Xiph / Fixed / EBML lacing des Blocks MKV.
+// packages/mkv-demux/src/lacing.js — Xiph / Fixed / EBML lacing for MKV Blocks.
 import { EbmlError, NeedMoreData } from "./vint.js";
 
 function laceWidth(first) {
@@ -14,12 +14,12 @@ function laceWidth(first) {
 }
 
 /**
- * Découpe les frames d'un Block.
- * @param {Uint8Array} payload payload complet du SimpleBlock/Block (inclut track+ts+flags)
+ * Split the frames of a Block.
+ * @param {Uint8Array} payload full SimpleBlock/Block payload (includes track+ts+flags)
  * @param {number} laceType 0=none 1=xiph 2=fixed 3=ebml
  * @param {number} frameCount (laceCount+1)
- * @param {number} headerLen offset du premier octet de frame dans payload
- * @returns {{off:number,len:number}[]} offsets relatifs au payload
+ * @param {number} headerLen offset of the first frame byte in payload
+ * @returns {{off:number,len:number}[]} offsets relative to the payload
  */
 export function splitLacing(payload, laceType, frameCount, headerLen) {
   if (frameCount <= 0) throw new EbmlError("frameCount must be > 0");
@@ -35,11 +35,11 @@ export function splitLacing(payload, laceType, frameCount, headerLen) {
     return Array.from({ length: frameCount }, (_, i) => ({ off: headerLen + i * s, len: s }));
   }
   if (laceType === 1) {
-    // Xiph : n-1 tailles en série d'octets 255-chaînés
+    // Xiph: n-1 sizes as a series of 255-chained bytes
     const sizes = [];
     let p = headerLen;
-    // headerLen pointe déjà APRÈS le laceCount ; les tailles commencent à p
-    // (l'appelant a avancé). Ici payload = tout le block, on relit à partir de p0.
+    // headerLen already points AFTER the laceCount; the sizes start at p
+    // (the caller advanced). Here payload = the whole block, we re-read from p0.
     for (let i = 0; i < frameCount - 1; i++) {
       let v = 0;
       for (;;) {
@@ -60,7 +60,7 @@ export function splitLacing(payload, laceType, frameCount, headerLen) {
     }
     return frames;
   }
-  // EBML : 1ère taille unsigned, suivantes signées avec biais
+  // EBML: 1st size unsigned, following ones signed with bias
   const sizes = [];
   let p = headerLen;
   {

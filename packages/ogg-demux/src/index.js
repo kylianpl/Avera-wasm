@@ -1,12 +1,12 @@
-// packages/ogg-demux/src/index.js — démuxeur Ogg maison (streaming-friendly).
-// Pages OggS + réassemblage inter-pages, BOS (Vorbis/Opus/FLAC/Theora),
-// timestamps granulepos EXACTS (snap par page + durées intra-page :
-// fenêtres Vorbis (prev+cur)/4 via setup, TOC Opus, blocksize FLAC).
-// Opus : pre-skip retranché (clamp 0) + fin rognée au dernier granulepos.
-// Seek : bissection sur granulepos (Borné ~40 itérations) + reprise sur
-// page fraîche (bit continued clair). Durée : dernier granulepos audio
-// (sinon vidéo), exacte. Pas de vérif CRC (structure validée).
-// Theora : passthrough (clé FTYPE), pas de SW decode (v1, échec propre).
+// packages/ogg-demux/src/index.js — home-grown Ogg demuxer (streaming-friendly).
+// OggS pages + inter-page reassembly, BOS (Vorbis/Opus/FLAC/Theora),
+// EXACT granulepos timestamps (per-page snap + intra-page durations:
+// Vorbis windows (prev+cur)/4 via setup, Opus TOC, FLAC blocksize).
+// Opus: pre-skip subtracted (clamp 0) + end trimmed at the last granulepos.
+// Seek: bisection on granulepos (bounded ~40 iterations) + resume on a
+// fresh page (continued bit clear). Duration: last audio granulepos
+// (otherwise video), exact. No CRC check (structure validated).
+// Theora: passthrough (FTYPE key), no SW decode (v1, clean failure).
 
 import { sniffOgg, findPage, readPage, splitPagePackets } from "./pages.js";
 import {
@@ -21,18 +21,18 @@ const WINDOW = 1048576;
 
 const nsSamp = (samp, sr) => Number((BigInt(samp) * 1000000000n) / BigInt(sr));
 
-/** Ouvre : scan BOS + headers, tail-scan des totaux. */
+/** Open: BOS + headers scan, tail-scan of totals. */
 export async function openOgg(source) {
   const size = BigInt(await source.getSize());
-  if (size < 27n) throw new Error("fichier trop petit pour Ogg");
+  if (size < 27n) throw new Error("file too small for Ogg");
   const head = await source.read(0n, 4);
-  if (!sniffOgg(head)) throw new Error("pas un Ogg ('OggS' absent)");
-  const streams = new Map(); // serial -> état
+  if (!sniffOgg(head)) throw new Error("not an Ogg ('OggS' missing)");
+  const streams = new Map(); // serial -> state
   let off = 0n;
   let order = 0;
-  // Phase headers : nourrit chaque page à son stream (BOS comme suites :
-  // les headers longs — setup Vorbis — chevauchent des pages non-BOS).
-  // Stop quand tous les streams connus ont leurs headers (cap 64 pages).
+  // Headers phase: feed each page to its stream (BOS as well as followers:
+  // long headers — Vorbis setup — straddle non-BOS pages).
+  // Stop when all known streams have their headers (cap 64 pages).
   for (let g = 0; g < 64; g++) {
     const at = await findPage(source, off, size);
     if (at < 0n) break;
@@ -47,21 +47,21 @@ export async function openOgg(source) {
     if (st) feedPage(st, h, body);
     if (streams.size > 0 && [...streams.values()].every((s) => s.headerDone)) break;
   }
-  if (!streams.size) throw new Error("aucun stream Ogg BOS");
-  // Les streams sans header complet (tronqué) sont écartés.
+  if (!streams.size) throw new Error("no Ogg BOS stream");
+  // Streams without complete headers (truncated) are discarded.
   for (const [ser, st] of [...streams]) {
     if (!st.desc) streams.delete(ser);
   }
-  if (!streams.size) throw new Error("aucun stream Ogg identifié");
-  // Snapshot d'open (frag + pending de queue headers) : un seek en tête
-  // restaure cet état au lieu de réinitialiser (les buffers sont
-  // immuables, le drain remplace le tableau sans le muter).
+  if (!streams.size) throw new Error("no identified Ogg stream");
+  // Open snapshot (frag + pending from the headers tail): a seek near the
+  // start restores this state instead of resetting (the buffers are
+  // immutable, the drain replaces the array without mutating it).
   for (const st of streams.values()) {
     st.openSnap = { frag: st.frag ?? null, pending: [...(st.pending ?? [])] };
   }
-  // Totaux : tail-scan du dernier granulepos valide par stream.
+  // Totals: tail-scan of the last valid granulepos per stream.
   await scanTotals(source, size, streams);
-  // Pistes (ordre BOS) + durée (audio d'abord, sinon vidéo).
+  // Tracks (BOS order) + duration (audio first, otherwise video).
   const tracks = [];
   for (const st of streams.values()) {
     tracks.push(buildTrack(st, tracks.length));
@@ -74,7 +74,7 @@ export async function openOgg(source) {
     if (st && st.total != null) {
       const sr = any.timescale || 1;
       if (any.ffCodecType === 0) {
-        // Theora-only : granulepos = (iframe << shift) | offset (approx).
+        // Theora-only: granulepos = (iframe << shift) | offset (approx).
         const sh = BigInt(st.desc.kgShift ?? 6);
         const frames = (st.total >> sh) + (st.total & ((1n << sh) - 1n));
         durationNs = (frames * BigInt(st.desc.fpsDen || 1) * 1000000000n) / BigInt(st.desc.fpsNum || 25);
@@ -99,13 +99,13 @@ function newStream(serial, order) {
     serial, order, desc: null, track: null,
     headers: [], headerDone: false,
     frag: null, pos: 0n, total: null, started: false,
-    modes: [0, 1], // convention 2 modes libvorbis (0=short, 1=long)
+    modes: [0, 1], // 2-mode libvorbis convention (0=short, 1=long)
     bs0: 256, bs1: 2048, prevW: 0,
     frames: 0, eos: false,
   };
 }
 
-/** Piste compat depuis un stream identifié. */
+/** Compat track from an identified stream. */
 function buildTrack(st, idx) {
   const d = st.desc;
   const isAudio = d.type === 1;
@@ -125,7 +125,7 @@ function buildTrack(st, idx) {
     name: "",
     timescale: isAudio ? d.rate || 48000 : 1,
     defaultDurationNs: 0n,
-    _skipHead: 0, // Opus pre-skip (échantillons @48k)
+    _skipHead: 0, // Opus pre-skip (samples @48k)
     _serial: st.serial,
   };
   if (d.codec === "vorbis" && st.vorbisPrivate) {
@@ -147,9 +147,9 @@ function buildTrack(st, idx) {
   return t;
 }
 
-/** Alimente un stream avec les paquets complets d'une page (headers
- * comme données : le routage dépend de headerDone, donc un BOS tardif
- * reste correctement identifié même en pleine lecture). */
+/** Feed a stream with a page's complete packets (headers
+ * like data: routing depends on headerDone, so a late BOS
+ * is still correctly identified even during playback). */
 function feedPage(st, h, body) {
   const { done, rest } = splitPagePackets(body, h.segTable, st.frag);
   st.frag = rest;
@@ -159,17 +159,17 @@ function feedPage(st, h, body) {
     } else if (st.desc) {
       (st.pending = st.pending ?? []).push(pkt);
     }
-    // Stream non géré (!desc) : paquets ignorés.
+    // Unsupported stream (!desc): packets ignored.
   }
 }
 
-/** Collecte les headers BOS → identify + headerDone. */
+/** Collect BOS headers → identify + headerDone. */
 function collectHeader(st, pkt) {
   st.headers.push(pkt);
   if (st.headers.length === 1) {
     st.desc = identifyBos(pkt);
     if (!st.desc) {
-      st.headerDone = true; // stream non géré (skeleton…) : paquets ignorés
+      st.headerDone = true; // unsupported stream (skeleton…): packets ignored
       st.headers = [];
       return;
     }
@@ -185,22 +185,22 @@ function collectHeader(st, pkt) {
     st.headerDone = true;
   } else if (st.desc.codec === "flac") {
     if (n === 1) {
-      // Header "fLaC" + STREAMINFO (42o, sans le préfixe de mapping Ogg).
+      // Header "fLaC" + STREAMINFO (42 bytes, without the Ogg mapping prefix).
       const o = st.desc.headOff || 0;
       st.flacHeader = Uint8Array.from(pkt.subarray(o, o + 42));
       st.si = parseStreamInfo(pkt.subarray(o + 4, o + 42));
     } else if (pkt.length >= 2 && pkt[0] === 0xff && (pkt[1] & 0xfc) === 0xf8) {
-      // 1re frame audio : les headers sont finis, rejoue ce paquet.
+      // 1st audio frame: headers are done, replay this packet.
       st.headerDone = true;
       (st.pending = st.pending ?? []).push(pkt);
     }
-    // Sinon : bloc métadonnée (commentaire…) : ignoré, on attend la 1re frame.
+    // Otherwise: metadata block (comment…) ignored, we wait for the 1st frame.
   } else if (st.desc.codec === "theora" && n === 3) {
     st.headerDone = true;
   }
 }
 
-/** Tail-scan : dernier granulepos valide par stream (borné 1MiB). */
+/** Tail-scan: last valid granulepos per stream (bounded 1MiB). */
 async function scanTotals(source, size, streams) {
   const tail = size > BigInt(WINDOW) ? BigInt(WINDOW) : size;
   let buf;
@@ -209,7 +209,7 @@ async function scanTotals(source, size, streams) {
   } catch {
     return;
   }
-  // Pages dans le tail (scan arrière simple : offsets "OggS" validés).
+  // Pages in the tail (simple backward scan: validated "OggS" offsets).
   const pages = [];
   for (let i = 0; i + 27 <= buf.length; i++) {
     if (buf[i] === 0x4f && buf[i + 1] === 0x67 && buf[i + 2] === 0x67 && buf[i + 3] === 0x53 && buf[i + 4] === 0) {
@@ -228,23 +228,23 @@ async function scanTotals(source, size, streams) {
       st.total = pages[i].granule;
     }
   }
-  // FLAC : total exact STREAMINFO (prioritaire).
+  // FLAC: exact STREAMINFO total (priority).
   for (const st of streams.values()) {
     if (st.desc?.codec === "flac" && st.si?.total) st.total = st.si.total;
   }
 }
 
-/** Échantillons d'un paquet (0 = à sauter). Met à jour l'état. */
+/** Samples of a packet (0 = skip). Updates the state. */
 function packetSamples(st, pkt) {
   const c = st.desc.codec;
   if (c === "vorbis") return vorbisPacketSamples(pkt, st);
   if (c === "opus") return opusPacketSamples(pkt);
   if (c === "flac") return flacFrameSamples(pkt, st.si ?? { minBlock: 4096, maxBlock: 4096 });
-  if (c === "theora") return 1; // 1 frame/paquet (durée via defaultDurationNs)
+  if (c === "theora") return 1; // 1 frame/packet (duration via defaultDurationNs)
   return 0;
 }
 
-/** Lecture bornée → { res:0|-11, eof, byIdx }. Fusion par ordre fichier. */
+/** Bounded read → { res:0|-11, eof, byIdx }. Merged in file order. */
 export async function readOgg(session, lib, name, opts = {}) {
   const source = { read: (o, l) => lib.read(name, o, l) };
   const limit = BigInt(opts.limit ?? 524288);
@@ -252,7 +252,7 @@ export async function readOgg(session, lib, name, opts = {}) {
   const streams = session.ogg.streams;
   const size = session.size;
   let spent = 0n;
-  // Draine d'abord les paquets déjà extraits (fin de phase headers).
+  // First drain packets already extracted (end of headers phase).
   for (const st of streams.values()) {
     if (st.pending?.length && st.track) {
       for (const pkt of st.pending) emitPacket(session, st, pkt, byIdx);
@@ -275,15 +275,15 @@ export async function readOgg(session, lib, name, opts = {}) {
     session.readPos = at + BigInt(h.totalLen);
     spent += BigInt(h.totalLen);
     const st = streams.get(h.serial);
-    // Serial inconnu (BOS tardif hors phase headers, quasi-impossible) :
-    // ignoré (pas d'index stable à chaud).
+    // Unknown serial (late BOS outside the headers phase, nearly impossible):
+    // ignored (no stable index on the fly).
     if (!st || !st.desc || !st.track) continue;
     feedPage(st, h, body);
     const pend = st.pending ?? [];
     st.pending = [];
     for (const pkt of pend) emitPacket(session, st, pkt, byIdx);
-    // Snap granulepos (sauf page EOS : le granulepos y exclut le padding
-    // final — la rogne via total possède la fin, reculer casserait pos).
+    // Granulepos snap (except EOS page: its granulepos excludes the trailing
+    // padding — the trim via total owns the end, rewinding would break pos).
     if (h.granule >= 0n && st.desc.codec !== "theora" && !h.eos) {
       st.pos = h.granule;
     }
@@ -292,7 +292,7 @@ export async function readOgg(session, lib, name, opts = {}) {
   return { res: 0, eof: false, byIdx };
 }
 
-/** Émet un paquet (timestamps, rogne de fin, clés). */
+/** Emit a packet (timestamps, end trim, keys). */
 function emitPacket(session, st, pkt, byIdx) {
   const t = st.track;
   const sr = t.timescale || 1;
@@ -300,22 +300,22 @@ function emitPacket(session, st, pkt, byIdx) {
   void session;
   if (n <= 0) return;
   if (st.desc.codec === "vorbis" && !st.started) {
-    // Pré-roll : le 1er paquet couvre [-D0, 0) (parité ffprobe pts<0,
-    // clampé à 0 à l'émission comme le delay LAME).
+    // Pre-roll: the 1st packet covers [-D0, 0) (ffprobe parity pts<0,
+    // clamped to 0 on emission like the LAME delay).
     st.started = true;
     st.pos = BigInt(-n);
   }
   const start = st.pos;
   st.pos += BigInt(n);
-  // Rogne de fin (padding) : total connu par tail-scan/STREAMINFO.
+  // End trim (padding): total known from tail-scan/STREAMINFO.
   let emit = n;
-  if (st.total != null && start >= st.total) return; // padding final
+  if (st.total != null && start >= st.total) return; // trailing padding
   if (st.total != null && start + BigInt(n) > st.total) {
     emit = Number(st.total - start);
     if (emit <= 0) return;
   }
   const ts = start >= BigInt(t._skipHead) ? nsSamp(start - BigInt(t._skipHead), sr)
-    : 0; // pre-skip clampé (motif LAME)
+    : 0; // clamped pre-skip (LAME pattern)
   const isVideo = t.ffCodecType === 0;
   const key = isVideo ? theoraIsKey(pkt) : true;
   const dur = isVideo ? Number(t.defaultDurationNs) : nsSamp(BigInt(emit), sr);
@@ -330,8 +330,8 @@ function emitPacket(session, st, pkt, byIdx) {
   if (isVideo) st.frames++;
 }
 
-/** Seek : bissection sur le granulepos du 1er stream audio (sinon 1er).
- * Cible en échantillons physiques (opus : +preskip, cf. conventions). */
+/** Seek: bisection on the granulepos of the 1st audio stream (otherwise 1st).
+ * Target in physical samples (opus: +preskip, cf. conventions). */
 export async function seekOgg(session, lib, name, targetNs) {
   const source = { read: (o, l) => lib.read(name, o, l) };
   const streams = session.ogg.streams;
@@ -344,23 +344,23 @@ export async function seekOgg(session, lib, name, targetNs) {
   let unit = (BigInt(targetNs < 0n ? 0n : targetNs) * BigInt(sr)) / 1000000000n;
   if (t._skipHead) unit += BigInt(t._skipHead);
   const ck = granuleKey(primary);
-  // Bissection : [lo, hi] → 1re page avec G>=unit (cand). Départ à 0 :
-  // les pages de headers (granulepos 0/-1) portent parfois de l'audio
-  // (pending d'open) et doivent participer.
+  // Bisection: [lo, hi] → 1st page with G>=unit (cand). Start at 0:
+  // header pages (granulepos 0/-1) sometimes carry audio
+  // (open pending) and must participate.
   let lo = 0n, hi = size;
   let cand = -1n;
   for (let it = 0; it < 40 && lo < hi; it++) {
     const mid = (lo + hi) >> 1n;
     let at = await findPage(source, mid, hi).catch(() => -1n);
     if (at < 0n) {
-      // Aucune page ne commence dans [mid, hi) : mid est dans le corps
-      // d'une page commençant avant mid → recule (borné par lo).
+      // No page starts in [mid, hi): mid is inside the body
+      // of a page starting before mid → rewind (bounded by lo).
       at = await findLastPage(source, lo, mid).catch(() => -1n);
       if (at < 0n) { hi = mid; continue; }
     }
     const g = await pageGranule(source, at, primary.serial, hi).catch(() => null);
     if (!g || g.granule == null) {
-      // Pas de page du stream cible : avance prudemment (fin de page lue).
+      // No page of the target stream: advance carefully (end of the page read).
       lo = g?.end ?? (at + 27n);
       continue;
     }
@@ -372,21 +372,21 @@ export async function seekOgg(session, lib, name, targetNs) {
     }
   }
   if (cand < 0n) cand = lo;
-  // Reprise sur page fraîche (continued clair), bornée en arrière.
+  // Resume on a fresh page (continued clear), bounded backwards.
   let start = cand;
   for (let k = 0; k < 8; k++) {
     const pg = await readPage(source, start).catch(() => null);
     if (!pg) break;
     if (!pg.head.continued || pg.head.bos) break;
-    // Recule d'une page (scan arrière borné 64Ko depuis le début audio).
+    // Rewind one page (bounded backward scan of 64KB from the audio start).
     const back = start - 65536n > session.ogg.audioStart ? start - 65536n : session.ogg.audioStart;
     const at = await findLastPage(source, back, start).catch(() => -1n);
     if (at < 0n || at >= start) break;
     start = at;
   }
-  // pos = dernier granulepos valide AVANT start (lookup arrière borné :
-  // la bissection ne l'échantillonne pas forcément ; plancher à start-4Mo
-  // pour rester borné sur gros fichiers — les snaps corrigent le résiduel).
+  // pos = last valid granulepos BEFORE start (bounded backward lookup:
+  // bisection does not necessarily sample it; floor at start-4MB
+  // to stay bounded on large files — snaps correct the remainder).
   let prevG = 0n;
   {
     const floor = start > 4194304n ? start - 4194304n : 0n;
@@ -403,12 +403,12 @@ export async function seekOgg(session, lib, name, targetNs) {
       scanEnd = at;
     }
   }
-  // État : frag vidé, pos = dernier granulepos valide avant start.
-  // (secondaires audio : pos mise à l'échelle du taux ; vidéo : compteur
-  // recalé sur la cible — approximatif documenté, pas de SW theora v1).
-  // Cas tête (start < audioStart : contexte frag/pending de la phase
-  // headers) : restaure le snapshot d'open (frag + pending de queue,
-  // positions à 0) au lieu de réinitialiser.
+  // State: frag cleared, pos = last valid granulepos before start.
+  // (secondary audio: pos scaled by the rate; video: counter
+  // reset to the target — documented approximate, no SW theora v1).
+  // Head case (start < audioStart: frag/pending context from the headers
+  // phase): restore the open snapshot (frag + tail pending,
+  // positions at 0) instead of resetting.
   if (start < session.ogg.audioStart) {
     for (const st of streams.values()) {
       st.frag = st.openSnap?.frag ?? null;
@@ -437,14 +437,14 @@ export async function seekOgg(session, lib, name, targetNs) {
       st.frames = Number(BigInt(targetNs < 0n ? 0n : targetNs) / st.track.defaultDurationNs);
     }
   }
-  // Ré-accumule depuis start jusqu'à la cible ? Non : la lecture reprend
-  // à start avec pos=prevG (les paquets entre prevG et la cible sont émis
-  // avec leurs vrais pts — le worker jette le pré-roll ≤ cible).
+  // Re-accumulate from start up to the target? No: reading resumes
+  // at start with pos=prevG (packets between prevG and the target are emitted
+  // with their real pts — the worker discards the pre-roll ≤ target).
   session.readPos = start;
   session.eof = false;
 }
 
-/** Clé de comparaison granulepos (theora : n° iframe). */
+/** Granulepos comparison key (theora: iframe number). */
 function granuleKey(st) {
   if (st.desc?.codec === "theora") {
     const sh = BigInt(st.desc.kgShift ?? 6);
@@ -453,9 +453,9 @@ function granuleKey(st) {
   return (g) => g;
 }
 
-/** Granulepos (+fin) de la 1re page du serial depuis `at` (fenêtre bornée).
- * Retourne toujours end (fin de la 1re page lue) ; granule null si le
- * serial est absent de la fenêtre. */
+/** Granulepos (+end) of the 1st page of the serial from `at` (bounded window).
+ * Always returns end (end of the 1st page read); granule null if the
+ * serial is absent from the window. */
 async function pageGranule(lib, at, serial, end) {
   let off = BigInt(at);
   let firstEnd = null;
@@ -473,7 +473,7 @@ async function pageGranule(lib, at, serial, end) {
   return { granule: null, end: firstEnd ?? off };
 }
 
-/** Dernière page commençant dans [from, end). */
+/** Last page starting in [from, end). */
 async function findLastPage(lib, from, end) {
   let last = -1n;
   let off = BigInt(from);

@@ -1,22 +1,22 @@
-# vendor/truehd — décodeur logiciel TrueHD (fallback audio Phase 4)
+# vendor/truehd — software TrueHD decoder (Phase 4 audio fallback)
 
-`truehd.mjs` (généré, versionné comme `dca`) = build WebAssembly
-**decode-only** du décodeur natif `truehd` de FFmpeg (`libavcodec` +
-`libavutil`, **LGPL-2.1-or-later** — source :
-https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, non modifiée). Même
-recette que `vendor/dca/BUILD.md` ; aucun code tiers repris, pont C
-`bridge.c` original (adapté de dca : FLTP + S32P acceptés — le TrueHD
-sort en s32p 24 bits, converti en float).
+`truehd.mjs` (generated, versioned like `dca`) = WebAssembly build
+**decode-only** of FFmpeg's native `truehd` decoder (`libavcodec` +
+`libavutil`, **LGPL-2.1-or-later** — source:
+https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz, unmodified). Same
+recipe as `vendor/dca/BUILD.md`; no third-party code reused, C bridge
+`bridge.c` original (adapted from dca: FLTP + S32P accepted — TrueHD
+outputs s32p 24-bit, converted to float).
 
-Usage : TrueHD/MLP (Blu-ray/UHD — ni WebCodecs ni MSE géré : quand
-isConfigSupported échoue, worker.js bascule sur
-setupFallbackAudioDecoder → ff_init_decoder(truehd)). Units de 40
-échantillons typiques (@48kHz) ; extensions Atmos (objets) ignorées
-(core 5.1/7.1 décodé, v1).
+Usage: TrueHD/MLP (Blu-ray/UHD — neither WebCodecs nor MSE handled: when
+isConfigSupported fails, worker.js falls back to
+setupFallbackAudioDecoder → ff_init_decoder(truehd)). Typically 40-sample
+units (@48kHz); Atmos extensions (objects) ignored
+(core 5.1/7.1 decoded, v1).
 
-## Reproduire le build
+## Reproducing the build
 
-Prérequis : `emcc` (paquet Arch `emscripten`), `make`, `xz`.
+Prerequisites: `emcc` (Arch package `emscripten`), `make`, `xz`.
 
 ```sh
 mkdir -p /tmp/opencode/truehdbuild && cd /tmp/opencode/truehdbuild
@@ -72,15 +72,15 @@ emcc /workspace/avera-wasm/packages/sw-decode/vendor/truehd/bridge.c \
     -o /workspace/avera-wasm/packages/sw-decode/vendor/truehd/truehd.mjs
 ```
 
-Choix : pas d'encodeurs, pas de `-msimd128` (compatibilité maximale),
-`ENVIRONMENT=node,worker` (decode worker + tests Node), `.mjs` ES module,
-`SINGLE_FILE` (pas de fetch wasm → marche en worker ET en `file:`).
+Choices: no encoders, no `-msimd128` (maximum compatibility),
+`ENVIRONMENT=node,worker` (decode worker + Node tests), `.mjs` ES module,
+`SINGLE_FILE` (no wasm fetch → works in worker AND in `file:`).
 
-## Vérification
+## Verification
 
-`node --test tests/sw-decode-truehd.test.mjs` : units TrueHD (6ch 48kHz,
-40 éch., extraites par stream-copy de
-`jellyfish-140-mbps-4k-uhd-hevc-10bit.mkv`, voir le test) décodées en FLT
-entrelacé, niveaux comparés au natif
-(`ffmpeg -threads 1 -c:a truehd -f f32le`, RMS à 1e-3 près — float LSB
-inter-versions) + déterminisme strict (2 sessions + reprise post-flush).
+`node --test tests/sw-decode-truehd.test.mjs`: TrueHD units (6ch 48kHz,
+40 samples, extracted via stream-copy from
+`jellyfish-140-mbps-4k-uhd-hevc-10bit.mkv`, see the test) decoded to
+interleaved FLT, levels compared against native
+(`ffmpeg -threads 1 -c:a truehd -f f32le`, RMS within 1e-3 — float LSB
+across versions) + strict determinism (2 sessions + resume after flush).

@@ -1,5 +1,5 @@
-// packages/mkv-demux/src/ebml.js — lecteur EBML générique + parse Tracks/Chapters/Cues.
-// IDs en number (32-bit), tailles/offsets en bigint, temps en i64 ns (bigint).
+// packages/mkv-demux/src/ebml.js — generic EBML reader + Tracks/Chapters/Cues parsing.
+// IDs as number (32-bit), sizes/offsets as bigint, times as i64 ns (bigint).
 import { readId, readVint, readUint, NeedMoreData, EbmlError } from "./vint.js";
 
 export { NeedMoreData, EbmlError };
@@ -35,12 +35,12 @@ export class Reader {
   text(n) { return new TextDecoder().decode(this.bytes(n)); }
 }
 
-/** ticks (int64) * scale (u64 ns/tick) → ns (i64). Tout en bigint. */
+/** ticks (int64) * scale (u64 ns/tick) → ns (i64). All in bigint. */
 export function ticksToNs(ticks, scale) {
   return BigInt(ticks) * BigInt(scale);
 }
 
-/** IDs Matroska utiles */
+/** Useful Matroska IDs */
 export const ID = {
   EBML: 0x1a45dfa3, Segment: 0x18538067, Void: 0xec, CRC: 0xbf,
   Info: 0x1549a966, TimecodeScale: 0x2ad7b1, Duration: 0x4489,
@@ -67,8 +67,8 @@ export const ID = {
   DocType: 0x4282,
 };
 
-/** Parse le payload Attachments → [{ uid, name, mime, description, data }].
- *  Les polices ASS embarquées (F_* / .ttf) passent par ici. */
+/** Parse the Attachments payload → [{ uid, name, mime, description, data }].
+ *  Embedded ASS fonts (F_* / .ttf) go through here. */
 export function parseAttachments(payload) {
   const r = new Reader(payload);
   const out = [];
@@ -94,7 +94,7 @@ export function parseAttachments(payload) {
   return out;
 }
 
-/** Parse le payload Tracks → TrackEntry[] */
+/** Parse the Tracks payload → TrackEntry[] */
 export function parseTracks(payload) {
   const r = new Reader(payload);
   const out = [];
@@ -154,8 +154,8 @@ function parseEntry(r, end) {
   return t;
 }
 
-/** Colour (Matroska) → couleur CICP brute sur la piste (merge avec VUI
- *  plus tard, cf. demux-compat). Tolérant : champs absents ignorés. */
+/** Colour (Matroska) → raw CICP color on the track (merged with VUI
+ *  later, cf. demux-compat). Tolerant: absent fields ignored. */
 function parseColour(r, t, end) {
   const col = (t.color = t.color ?? {});
   while (r.p < end) {
@@ -194,7 +194,7 @@ function parseColour(r, t, end) {
   }
 }
 
-/** Parse le payload Chapters → ChapterAtom[] {uid,startNs,endNs,title} */
+/** Parse the Chapters payload → ChapterAtom[] {uid,startNs,endNs,title} */
 export function parseChapters(payload) {
   const r = new Reader(payload);
   const out = [];
@@ -232,7 +232,7 @@ export function parseChapters(payload) {
   return out;
 }
 
-/** Parse le payload Cues → CuePoint[] triés par timeNs */
+/** Parse the Cues payload → CuePoint[] sorted by timeNs */
 export function parseCues(payload, timecodeScale) {
   const scale = BigInt(timecodeScale);
   const r = new Reader(payload);
@@ -267,7 +267,7 @@ export function parseCues(payload, timecodeScale) {
   return out;
 }
 
-/** Choisit le cue ≤ target (seek). */
+/** Pick the cue ≤ target (seek). */
 export function pickCue(cues, targetNs) {
   let lo = 0, hi = cues.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (cues[m].timeNs <= targetNs) lo = m + 1; else hi = m; }

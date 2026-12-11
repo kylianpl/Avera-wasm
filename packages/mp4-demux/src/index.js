@@ -1,15 +1,15 @@
-// packages/mp4-demux/src/index.js — démuxeur ISO-BMFF maison (progressif + fMP4).
-// Entrée : source { read(offset:bigint, len:number):Promise<Uint8Array>,
-//                   getSize():Promise<bigint|number> } (même contrat que
+// packages/mp4-demux/src/index.js — home-grown ISO-BMFF demuxer (progressive + fMP4).
+// Input: source { read(offset:bigint, len:number):Promise<Uint8Array>,
+//                   getSize():Promise<bigint|number> } (same contract as
 //                   mkv-demux/probe.js).
-// Sortie openMp4(source) : { kind:'mp4', tracks, durationNs, mp4:{tracks,cursors} }
-// où tracks est déjà au format demux-compat (family/ffCodecId/ffCodecType,
+// Output openMp4(source): { kind:'mp4', tracks, durationNs, mp4:{tracks,cursors} }
+// where tracks are already in demux-compat format (family/ffCodecId/ffCodecType,
 // codecPrivate+extradata, width/height/channels/sampleRate, index/number).
-// Lecture : readMp4(session, lib, name, opts) → { res:0|-11, eof, byIdx }.
-// Seek : seekMp4(session, targetNs) (stss/keyframes, binaire sur dts).
-// Timestamps : ticks piste → ns (BigInt, troncature <1ns), timebase 1/1e9,
-// valeurs brutes (délais d'édition soustraits via elst mono-segment, comme
-// ffprobe — premiers pts/dts souvent négatifs, le worker les tolère).
+// Read: readMp4(session, lib, name, opts) → { res:0|-11, eof, byIdx }.
+// Seek: seekMp4(session, targetNs) (stss/keyframes, binary search on dts).
+// Timestamps: track ticks → ns (BigInt, truncated <1ns), timebase 1/1e9,
+// raw values (edit delays subtracted via single-segment elst, like
+// ffprobe — first pts/dts often negative, the worker tolerates them).
 
 import { BR, children, findChild, readBoxHeader } from "./boxes.js";
 import {
@@ -18,7 +18,7 @@ import {
 import { parseMoof, parseMvex } from "./fmp4.js";
 import { parseColrBox, parseMdcvBox, parseClliBox } from "../../color-meta/src/index.js";
 
-// Types média (miroir demux-compat, pas d'import : cycle).
+// Media types (demux-compat mirror, no import: cycle).
 const T_UNKNOWN = -1, T_VIDEO = 0, T_AUDIO = 1, T_SUBTITLE = 3;
 
 const FOURCC_MAP = {
@@ -39,7 +39,7 @@ function avcProfileLevel(avcC) {
   if (!avcC || avcC.length < 4 || avcC[0] !== 1) return { profile: -1, level: -1 };
   return { profile: avcC[1] | ((avcC[2] & 0x40) ? 0x100 : 0), level: avcC[3] };
 }
-// AV1CodecConfigurationRecord → { profile, level } (level = idx×10+20 : 2.0=20…).
+// AV1CodecConfigurationRecord → { profile, level } (level = idx×10+20: 2.0=20…).
 function av1ProfileLevel(av1C) {
   if (!av1C || av1C.length < 3 || (av1C[0] & 0x7f) !== 1) return { profile: -1, level: -1 };
   return { profile: (av1C[1] >> 5) & 0x07, level: 20 + (av1C[1] & 0x1f) };
@@ -74,9 +74,9 @@ async function topLevelBoxes(source, size) {
     const b = readBoxHeader(hb, 0, hb.length);
     const size32 = (hb[0] * 0x1000000) + ((hb[1] << 16) | (hb[2] << 8) | hb[3]);
     let total = b.size;
-    if (size32 === 0) total = size - off; // top-level : jusqu'à EOF
-    else if (size32 === 1 && hb.length < 16) break; // largesize tronqué
-    if (total < BigInt(b.hdr)) throw new Error(`boîte ${b.type} invalide à ${off}`);
+    if (size32 === 0) total = size - off; // top-level: up to EOF
+    else if (size32 === 1 && hb.length < 16) break; // truncated largesize
+    if (total < BigInt(b.hdr)) throw new Error(`invalid box ${b.type} at ${off}`);
     out.push({ type: b.type, off, hdr: b.hdr, payload: off + BigInt(b.hdr), size: total });
     if (total === 0n) break;
     off += total;
@@ -109,10 +109,10 @@ function mapEntryToCodec(entry, kind) {
 }
 
 /**
- * Chapitres Nero (`moov/udta/chpl`, version 1) : liste { startNs, endNs:-1,
- * title }. Les timestamps sont en 100 ns. Utilisé par les MP4 produits par
- * ffmpeg/HandBrake, qui exposent aussi une piste texte `chap` ; on préfère le
- * chpl, plus simple et indépendant du découpage des échantillons.
+ * Nero chapters (`moov/udta/chpl`, version 1): list of { startNs, endNs:-1,
+ * title }. Timestamps are in 100 ns. Used by MP4 files produced by
+ * ffmpeg/HandBrake, which also expose a `chap` text track; we prefer the
+ * chpl, simpler and independent of sample chunking.
  */
 export function parseChpl(buf, start, end) {
   const r = new BR(buf, start);
@@ -132,13 +132,13 @@ export function parseChpl(buf, start, end) {
 
 export async function openMp4(source) {
   const size = BigInt(await source.getSize());
-  if (size < 8n) throw new Error("fichier trop petit pour MP4");
+  if (size < 8n) throw new Error("file too small for MP4");
   const head = await source.read(0n, 16);
-  if (!sniffMp4(head)) throw new Error("pas de ftyp (pas un MP4)");
+  if (!sniffMp4(head)) throw new Error("no ftyp (not an MP4)");
   const tops = await topLevelBoxes(source, size);
   const moovBox = tops.find((b) => b.type === "moov");
-  if (!moovBox) throw new Error("moov introuvable");
-  if (moovBox.size > 256n * 1048576n) throw new Error("moov démesuré");
+  if (!moovBox) throw new Error("moov not found");
+  if (moovBox.size > 256n * 1048576n) throw new Error("moov oversized");
   const moov = await source.read(moovBox.payload, Number(moovBox.size - BigInt(moovBox.hdr)));
   let mvhd = { timescale: 1000, duration: -1n };
   const trakPayloads = [];
@@ -157,14 +157,14 @@ export async function openMp4(source) {
       try { chapters = parseChpl(moov, chpl.start, chpl.end); } catch {}
     }
   }
-  if (!trakPayloads.length) throw new Error("moov sans trak");
-  // Fragments : lit tous les moofs (payloads seuls, pas les mdat).
+  if (!trakPayloads.length) throw new Error("moov without trak");
+  // Fragments: read all moofs (payloads only, not the mdat).
   const moofs = [];
   for (const t of tops) {
     if (t.type !== "moof") continue;
-    if (t.size > 64n * 1048576n) throw new Error("moof démesuré");
+    if (t.size > 64n * 1048576n) throw new Error("moof oversized");
     const buf = await source.read(t.payload, Number(t.size) - t.hdr);
-    moofs.push({ buf, off: t.off }); // off = début du moof (base par défaut)
+    moofs.push({ buf, off: t.off }); // off = start of the moof (default base)
   }
   const parsedTraks = trakPayloads.map((tp) => parseTrak(tp, 0, tp.length));
   const chapterTrackIds = new Set();
@@ -173,7 +173,7 @@ export async function openMp4(source) {
   }
   const tracks = [];
   for (const tr of parsedTraks) {
-    if (chapterTrackIds.has(tr.tkhd.id)) continue; // piste de chapitres QT
+    if (chapterTrackIds.has(tr.tkhd.id)) continue; // QT chapter track
     const kind = tr.hdlr === "vide" ? "video"
       : tr.hdlr === "soun" ? "audio"
       : (tr.hdlr === "text" || tr.hdlr === "sbtl" || tr.hdlr === "subt") ? "subtitle"
@@ -211,10 +211,10 @@ export async function openMp4(source) {
       _trackId: tr.tkhd.id,
       _elst: tr.elst,
     };
-    // Extradata + profils (contrat bridge, comme l'enrichissement MKV).
+    // Extradata + profiles (bridge contract, like the MKV enrichment).
     const B = entry.boxes;
-    // Couleur : colr/mdcv/clli (CICP brut ; la VUI du bitstream est le
-    // repli, appliqué dans demux-compat).
+    // Color: colr/mdcv/clli (raw CICP; the bitstream VUI is the
+    // fallback, applied in demux-compat).
     const colr = B.get("colr");
     const mdcv = B.get("mdcv");
     const clli = B.get("clli");
@@ -262,7 +262,7 @@ export async function openMp4(source) {
     } else if (t.family === "opus" && B.has("dOps")) {
       t.codecPrivate = Uint8Array.from(B.get("dOps"));
       t.extradata = t.codecPrivate;
-      // dOps : champs LE comme OpusHead (RFC 7845) → preskip à +2.
+      // dOps: LE fields like OpusHead (RFC 7845) → preskip at +2.
       const d = t.codecPrivate;
       t._opusPreskip = d.length >= 4 ? (d[2] | (d[3] << 8)) : 0;
     } else if (t.family === "flac" && B.has("dfLa")) {
@@ -271,8 +271,8 @@ export async function openMp4(source) {
     }
     tracks.push(t);
   }
-  if (!tracks.length) throw new Error("aucune piste A/V dans le moov");
-  // Fragments → échantillons (concaténés aux stbl éventuels, triés par dts).
+  if (!tracks.length) throw new Error("no A/V track in the moov");
+  // Fragments → samples (concatenated to any stbl ones, sorted by dts).
   if (moofs.length) {
     const init = new Map();
     for (const t of tracks) {
@@ -289,12 +289,12 @@ export async function openMp4(source) {
       t.samples.sort((a, b) => (a.dts < b.dts ? -1 : a.dts > b.dts ? 1 : a.off < b.off ? -1 : 1));
     }
   }
-  // Edit lists mono-segment (parité ffprobe : premiers pts/dts négatifs).
+  // Single-segment edit lists (ffprobe parity: first pts/dts negative).
   for (const t of tracks) applySingleEdit(t.samples, t._elst);
   if (!tracks.some((t) => t.samples.length)) {
-    throw new Error("ni échantillons progressifs ni fragments");
+    throw new Error("neither progressive samples nor fragments");
   }
-  // Durée : fin max des pistes, sinon mvhd.
+  // Duration: max track end, otherwise mvhd.
   let durationNs = -1n;
   for (const t of tracks) {
     if (!t.samples.length) continue;
@@ -320,16 +320,16 @@ export async function openMp4(source) {
   };
 }
 
-/** Lecture bornée → { res, eof, byIdx } (res: 0 | -11). Triés par offset fichier. */
+/** Bounded read → { res, eof, byIdx } (res: 0 | -11). Sorted by file offset. */
 export async function readMp4(session, lib, name, opts = {}) {
   const limit = BigInt(opts.limit ?? 524288);
   const byIdx = {};
   const tracks = session.mp4.tracks;
   let spent = 0n;
-  // Priorité audio OPT-IN (changement de piste) : après un seek, le curseur
-  // vidéo est au keyframe (souvent loin avant la cible) et l'audio à la
-  // cible ; l'ordre par offset lisait tout le vidéo intermédiaire avant le
-  // premier paquet audio. La lecture normale n'active pas ce mode.
+  // OPT-IN audio priority (track change): after a seek, the video cursor
+  // is at the keyframe (often far before the target) and audio at the
+  // target; offset order read all the intermediate video before the
+  // first audio packet. Normal reading does not enable this mode.
   const audioFirstIdx = opts.audioFirstIdx == null ? -1 : Number(opts.audioFirstIdx);
   const AUDIO_BURST = 64;
   let audioBurst = 0;
@@ -364,9 +364,9 @@ export async function readMp4(session, lib, name, opts = {}) {
     }
     if (!data || data.length < s.size) return { res: -11, eof: false, byIdx };
     const tb = t.timescale;
-    // Opus : pre-skip conteneur (toujours @48kHz interne) retranché, clampé
-    // à 0 (même motif que le delay LAME ; le player compare des horloges).
-    // Autres pistes : timestamps bruts (edit lists → négatifs possibles).
+    // Opus: container pre-skip (always internal @48kHz) subtracted, clamped
+    // to 0 (same pattern as the LAME delay; the player compares clocks).
+    // Other tracks: raw timestamps (edit lists → possibly negative).
     const opsh = t._opusPreskip ? Number((BigInt(t._opusPreskip) * 1000000000n) / 48000n) : 0;
     const pts = opsh ? Math.max(0, nsOf(s.pts, tb) - opsh) : nsOf(s.pts, tb);
     (byIdx[t.index] = byIdx[t.index] ?? []).push({
@@ -388,7 +388,7 @@ export async function readMp4(session, lib, name, opts = {}) {
   return { res: 0, eof: false, byIdx };
 }
 
-/** Seek : curseurs sur dts<=cible (vidéo : keyframe arrière, sinon 1re clé). */
+/** Seek: cursors on dts<=target (video: backward keyframe, otherwise 1st key). */
 export function seekMp4(session, targetNs) {
   for (const t of session.mp4.tracks) {
     const n = t.samples.length;

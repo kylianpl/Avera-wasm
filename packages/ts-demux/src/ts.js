@@ -1,20 +1,20 @@
-// packages/ts-demux/src/ts.js — paquets de transport (188o, 192o m2ts).
-// Sync 0x47 (triple contrôle), stride 188/192, adaptation (PCR, flags),
-// compteurs de continuité (trous tolérés, resync).
+// packages/ts-demux/src/ts.js — transport packets (188-byte, 192-byte m2ts).
+// Sync 0x47 (triple check), stride 188/192, adaptation (PCR, flags),
+// continuity counters (gaps tolerated, resync).
 
 export const TS_LEN = 188;
 export const M2TS_LEN = 192;
 
-/** Détecte le stride (188/192) + offset payload. Retourne { stride, skip }
- * (skip = 4 pour m2ts : TP_extra_header) ou null.
- * m2ts : la sync est à +4 (extra-header devant chaque paquet). */
+/** Detect the stride (188/192) + payload offset. Returns { stride, skip }
+ * (skip = 4 for m2ts: TP_extra_header) or null.
+ * m2ts: sync is at +4 (extra-header in front of each packet). */
 export function detectStride(head) {
   if (!head || head.length < 4) return null;
   const g = (i) => head[i] === 0x47;
   if (g(0) && head.length > 376 && g(188) && g(376)) return { stride: 188, skip: 0 };
   if (g(4) && head.length > 392 && g(196) && g(388)) return { stride: 192, skip: 4 };
   if (g(0) && head.length > 384 && g(192) && g(384)) return { stride: 192, skip: 4 };
-  // Fichier court : 2 syncs suffisent.
+  // Short file: 2 syncs are enough.
   if (g(0) && head.length > 188 && g(188)) return { stride: 188, skip: 0 };
   if (g(4) && head.length > 196 && g(196)) return { stride: 192, skip: 4 };
   if (g(0) && head.length > 192 && g(192)) return { stride: 192, skip: 4 };
@@ -23,11 +23,11 @@ export function detectStride(head) {
 
 export function sniffTs(head) {
   if (!head || head.length < 5) return false;
-  if (head[0] !== 0x47 && head[4] !== 0x47) return false; // 0x47 ou m2ts (+4)
+  if (head[0] !== 0x47 && head[4] !== 0x47) return false; // 0x47 or m2ts (+4)
   return detectStride(head) !== null;
 }
 
-/** Parse l'en-tête TS à `off` (buf ≥ 4o + skip). Retourne null si sync KO.
+/** Parse the TS header at `off` (buf ≥ 4 bytes + skip). Returns null if sync fails.
  * { pid, pusi, adaptLen, payloadOff, cc, scrambled, tei, hasPcr, pcr27, rai }. */
 export function parseTsHeader(buf, off, skip) {
   const o = off + skip;
@@ -56,12 +56,12 @@ export function parseTsHeader(buf, off, skip) {
     }
     payloadOff = o + 5 + alen;
   }
-  if (adapt === 2) payloadOff = -1; // adaptation seule : pas de charge
+  if (adapt === 2) payloadOff = -1; // adaptation only: no payload
   return { pid, pusi, adaptLen: 0, payloadOff, cc, scrambled: scr !== 0, tei, hasPcr, pcr27, rai };
 }
 
-/** Resync sur grille stride : cherche 0x47 en `pos`, `pos+stride`,
- * `pos+2*stride` (fenêtre bornée). Retourne l'offset ou -1n. */
+/** Resync on the stride grid: look for 0x47 at `pos`, `pos+stride`,
+ * `pos+2*stride` (bounded window). Returns the offset or -1n. */
 export async function resyncTs(source, from, end, stride, skip) {
   let off = BigInt(from);
   const stop = BigInt(end);
@@ -90,7 +90,7 @@ export async function resyncTs(source, from, end, stride, skip) {
   return -1n;
 }
 
-/** CRC32 IEEE (tables MPEG-TS/PSI). */
+/** IEEE CRC32 (MPEG-TS/PSI tables). */
 const CRC_T = (() => {
   const t = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
