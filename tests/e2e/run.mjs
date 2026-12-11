@@ -566,6 +566,26 @@ async function scenarioUi(browser, name) {
   check("UI: piste chap MP4 masquée", mp4Ui.subs === 1 && mp4Ui.tracks === 1,
     `subs=${mp4Ui.subs} audio=${mp4Ui.tracks}`);
 
+  // Firefox traduit Shift+molette en scroll horizontal ; le panneau doit
+  // quand même défiler verticalement pendant que Shift révèle les détails.
+  await page.setViewportSize({ width: 1000, height: 650 });
+  await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
+  await page.click("#tracksButton");
+  await page.waitForTimeout(300);
+  await page.keyboard.down("Shift");
+  const panelBox = await page.locator("#tracksPanel").boundingBox();
+  await page.mouse.move(panelBox.x + panelBox.width / 2, panelBox.y + panelBox.height / 2);
+  await page.mouse.wheel(0, 400);
+  await page.waitForTimeout(300);
+  const shiftScroll = await page.evaluate(() => {
+    const p = document.getElementById("tracksPanel");
+    return { top: p.scrollTop, sh: p.scrollHeight, ch: p.clientHeight };
+  });
+  await page.keyboard.up("Shift");
+  check("UI: Shift + molette scrolle les pistes",
+    shiftScroll.sh > shiftScroll.ch && shiftScroll.top > 0,
+    `top=${Math.round(shiftScroll.top)} sh=${shiftScroll.sh} ch=${shiftScroll.ch}`);
+
   check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return initial;

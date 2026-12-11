@@ -948,6 +948,16 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (e.key === "Shift") setTrackTech(false);
   });
   window.addEventListener("blur", () => setTrackTech(false));
+  // Firefox maps Shift+wheel to horizontal scrolling, which leaves the
+  // vertically scrollable tracks panel stuck while Shift reveals details.
+  // Translate the gesture to scrollTop ourselves.
+  tracksPanel?.addEventListener("wheel", (e) => {
+    if (!e.shiftKey) return;
+    const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!delta) return;
+    e.preventDefault();
+    tracksPanel.scrollTop += delta;
+  }, { passive: false });
 
   contextMenu?.addEventListener("click", (e) => {
     const action = e.target.closest?.("[data-action]")?.dataset.action;
