@@ -1211,14 +1211,15 @@ class MediaWorker {
     // Large remote files: skip the full scan (it doubles the download and can
     // take minutes). Progressive cues are collected from the playback reads;
     // cues for regions never played may be missing until read.
-    let remote = false;
-    try {
-      remote = new URL(this._openUrl, self.location.href).origin !== self.location.origin;
-    } catch {}
     const sizeBytes = Number(this._openCache?.sizeBytes ?? 0);
-    if (remote && sizeBytes > 200 * 1024 * 1024) {
+    // Full subtitle scans download the whole file. Skip them for any large
+    // source (local or remote): progressive cues arrive with playback reads,
+    // and scanning a 4 GB movie in a second worker doubles I/O/memory for no
+    // practical benefit. (This was part of the long-file Firefox memory
+    // investigation.)
+    if (sizeBytes > 200 * 1024 * 1024) {
       console.info(
-        `[sub] progressive only (remote ${(sizeBytes / 1048576) | 0} MiB): full scan skipped`,
+        `[sub] progressive only (${(sizeBytes / 1048576) | 0} MiB): full scan skipped`,
       );
       return;
     }
