@@ -1014,6 +1014,7 @@ dom.media.webcodecs.h265.enabled = true</span></div>
                         const option = document.createElement("option");
                         option.value = sample.path;
                         option.textContent = sample.name;
+                        if (sample.storyboard) option.dataset.storyboard = sample.storyboard;
                         if (sample.selected) {
                             option.selected = true;
                             document.getElementById("credit").textContent =

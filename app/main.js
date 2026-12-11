@@ -493,11 +493,15 @@ document.addEventListener("DOMContentLoaded", async function () {
     document.getElementById("storyboardThumb")?.classList.remove("show");
     if (!src || /^blob:/.test(src)) return;
     try {
+      const params = new URLSearchParams(location.search);
+      const opt = document.getElementById("video")?.selectedOptions?.[0];
+      const optSidecar = opt?.dataset?.storyboard || "";
+      const param = params.get("storyboard") || "";
+      if (param !== "1" && !param && !optSidecar) return;
       const u = new URL(src, location.href);
-      // Same-origin only by default: a cross-origin sidecar probe would add
-      // noisy CORS errors for sources that simply have no storyboard.
       if (u.origin !== location.origin) return;
-      const sbUrl = new URL(u.pathname.replace(/\.[^./]+$/, "") + ".storyboard.json", u);
+      const custom = param && param !== "1" ? new URL(param, location.href) : null;
+      const sbUrl = custom ?? new URL(u.pathname.replace(/\.[^./]+$/, "") + ".storyboard.json", u);
       const res = await fetch(sbUrl.href, { cache: "no-cache" });
       if (!res.ok) return;
       const data = await res.json();

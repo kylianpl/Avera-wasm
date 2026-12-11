@@ -459,7 +459,7 @@ async function scenarioUi(browser, name) {
     // The deliberate CORS probe below is expected to fail in the browser.
     if (/Cross-Origin Request Blocked|CORS request did not succeed|ERR_CONNECTION_REFUSED/i.test(m.text())) return;
     // Optional storyboard sidecars are probed for every source; 404 is normal.
-    if (/404 \(Not Found\)/.test(m.text())) return;
+
     errors.push(m.text());
   });
   await openPlayer(page, MEDIA("beta-60s.mkv"), "&capture=1");
@@ -653,7 +653,7 @@ async function scenarioUi(browser, name) {
   await page.keyboard.press("Escape");
 
   // Optional storyboard sidecar: av-sync-10s.storyboard.json/png.
-  await openPlayer(page, FIX("av-sync-10s.mkv"), "&capture=1");
+  await openPlayer(page, FIX("av-sync-10s.mkv"), "&capture=1&storyboard=1");
   const sbBar = await page.locator("#progressBar").boundingBox();
   await page.mouse.move(sbBar.x + sbBar.width * 0.6, sbBar.y + sbBar.height / 2);
   await page.waitForTimeout(300);
