@@ -448,6 +448,46 @@ async function scenarioNoSab(browser, name) {
   return r;
 }
 
+async function scenarioUi(browser, name) {
+  console.log(`\n== [${name}] UI overlay / réglages`);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await openPlayer(page, MEDIA("beta-60s.mkv"), "&capture=1");
+  const initial = await page.evaluate(() => ({
+    volume: document.getElementById("volumeControl").value,
+    current: document.getElementById("currentTime").textContent,
+    duration: document.getElementById("duration").textContent,
+    sourceOutside: !document.getElementById("video").closest(".player-shell"),
+    tracksInside: !!document.getElementById("tracksPanel")?.closest(".player-stage"),
+    statsDisabled: [...document.querySelectorAll("#settingsPanel .menu-button")].some(
+      (b) => /Stats for nerds/i.test(b.textContent) && b.disabled,
+    ),
+  }));
+  check("UI: volume par défaut à 100 %", initial.volume === "1", initial.volume);
+  check("UI: pas de texte Loading", !/Loading/i.test(initial.current + initial.duration),
+    `${initial.current}/${initial.duration}`);
+  check("UI: source hors du lecteur", initial.sourceOutside === true, "");
+  check("UI: pistes dans l'overlay", initial.tracksInside === true, "");
+  check("UI: stats for nerds réservé au menu", initial.statsDisabled === true, "");
+
+  await page.click("#centerPlayButton");
+  await page.waitForTimeout(700);
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(3000);
+  const hidden = await page.evaluate(() => {
+    const o = document.getElementById("playerOverlay");
+    return { op: getComputedStyle(o).opacity, vis: getComputedStyle(o).visibility };
+  });
+  check("UI: contrôles masqués après inactivité", hidden.op === "0" && hidden.vis === "hidden",
+    `${hidden.op}/${hidden.vis}`);
+  check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return initial;
+}
+
 async function scenarioTroubleshoot(browser, name) {
   console.log(`\n== [${name}] page de dépannage navigateur`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 720 } });
@@ -725,6 +765,7 @@ for (const name of BROWSERS) {
     if (SCENARIO === "all" || SCENARIO === "switch") entry.switch = await scenarioSwitch(browser, name);
     if (SCENARIO === "all" || SCENARIO === "troubleshoot") entry.troubleshoot = await scenarioTroubleshoot(browser, name);
     if (SCENARIO === "all" || SCENARIO === "nosab") entry.nosab = await scenarioNoSab(browser, name);
+    if (SCENARIO === "all" || SCENARIO === "ui") entry.ui = await scenarioUi(browser, name);
     if (SCENARIO === "all" || SCENARIO === "playback") entry.playback = await scenarioPlayback(browser, name);
     if (SCENARIO === "all" || SCENARIO === "hdr") entry.hdr = await scenarioHdr(browser, name);
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);

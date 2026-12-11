@@ -50,8 +50,9 @@
                 margin: 0;
                 min-height: 100vh;
                 display: flex;
-                justify-content: center;
-                align-items: flex-start;
+                flex-direction: column;
+                align-items: center;
+                justify-content: flex-start;
                 padding: clamp(12px, 2.5vw, 32px);
                 background:
                     radial-gradient(1200px 600px at 50% -10%, #141a2a 0%, transparent 60%),
@@ -99,6 +100,8 @@
             .player-stage {
                 position: relative;
                 overflow: hidden;
+                width: 100%;
+                aspect-ratio: 16 / 9;
                 background: #000;
                 border: 1px solid var(--av-border);
                 border-radius: var(--av-r-lg);
@@ -107,7 +110,8 @@
             #videoCanvas {
                 display: block;
                 width: 100%;
-                height: auto;
+                height: 100%;
+                object-fit: contain;
                 background: #000;
             }
             .loader {
@@ -376,6 +380,191 @@
                 box-shadow: var(--av-focus);
             }
             @keyframes spin { to { transform: rotate(360deg); } }
+
+            #videoCanvas { cursor: pointer; }
+            .player-overlay {
+                position: absolute;
+                inset: 0;
+                opacity: 0;
+                visibility: hidden;
+                pointer-events: none;
+                transition: opacity var(--av-dur-2) var(--av-ease), visibility var(--av-dur-2);
+            }
+            .player-shell:not(.is-playing) .player-overlay,
+            .player-shell.controls-visible .player-overlay,
+            .player-stage:hover .player-overlay,
+            .player-stage:focus-within .player-overlay {
+                opacity: 1;
+                visibility: visible;
+            }
+            .overlay-scrim {
+                position: absolute;
+                inset: 0;
+                background: linear-gradient(to top, rgba(0,0,0,.86) 0%, rgba(0,0,0,.25) 32%, transparent 60%);
+                pointer-events: none;
+            }
+            .center-play {
+                position: absolute;
+                left: 50%;
+                top: 50%;
+                transform: translate(-50%, -50%);
+                width: 64px;
+                height: 64px;
+                border: 1px solid rgba(255,255,255,.25);
+                border-radius: 50%;
+                background: rgba(10,12,18,.65);
+                color: #fff;
+                font-size: 24px;
+                line-height: 1;
+                padding-left: 4px;
+                cursor: pointer;
+                pointer-events: auto;
+                backdrop-filter: blur(8px);
+                transition: background var(--av-dur-1) var(--av-ease), transform var(--av-dur-1) var(--av-ease);
+            }
+            .center-play:hover { background: var(--av-accent); color: #05060a; transform: translate(-50%, -50%) scale(1.04); }
+            .player-shell.is-playing .center-play { display: none; }
+            .overlay-controls {
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                padding: 10px 14px 12px;
+                pointer-events: auto;
+            }
+            .control-row {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                min-height: 38px;
+            }
+            .control-row .control-button { height: 34px; min-width: 66px; padding: 0 13px; font-size: 12px; }
+            .control-row .timecode { color: rgba(255,255,255,.78); }
+            .control-row .timecode #currentTime { color: #fff; }
+            .control-row .volume { min-width: 130px; margin-left: 0; }
+            .control-row .volume-label { color: rgba(255,255,255,.55); }
+            .control-row #volumeControl { width: 88px; }
+            .control-spacer { flex: 1; }
+            .icon-button {
+                height: 34px;
+                padding: 0 10px;
+                border: 1px solid rgba(255,255,255,.14);
+                border-radius: var(--av-r-sm);
+                background: rgba(16,18,24,.55);
+                color: rgba(255,255,255,.9);
+                font: inherit;
+                font-size: 12px;
+                cursor: pointer;
+                backdrop-filter: blur(8px);
+            }
+            .icon-button:hover, .icon-button[aria-expanded="true"] { background: rgba(111,140,255,.22); border-color: var(--av-accent); color: #fff; }
+            .overlay-popover {
+                position: absolute;
+                right: 12px;
+                bottom: 88px;
+                width: min(340px, calc(100% - 24px));
+                display: none;
+                flex-direction: column;
+                gap: 10px;
+                padding: 14px;
+                border: 1px solid var(--av-border-strong);
+                border-radius: var(--av-r-md);
+                background: rgba(15,17,23,.97);
+                box-shadow: 0 18px 45px rgba(0,0,0,.55);
+                pointer-events: auto;
+                backdrop-filter: blur(16px);
+            }
+            .overlay-popover.open { display: flex; }
+            .popover-title { color: var(--av-text-3); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+            .overlay-popover .track { gap: 4px; }
+            .overlay-popover .track > span { color: rgba(255,255,255,.5); }
+            .overlay-popover select { background: #090b10; border-color: rgba(255,255,255,.14); color: #fff; }
+            .menu-row {
+                display: flex;
+                align-items: center;
+                gap: 9px;
+                width: 100%;
+                padding: 8px 0;
+                border: 0;
+                border-top: 1px solid rgba(255,255,255,.08);
+                background: transparent;
+                color: var(--av-text-2);
+                font: inherit;
+                font-size: 13px;
+                text-align: left;
+                text-decoration: none;
+                cursor: pointer;
+            }
+            .menu-row:first-of-type { border-top: 0; }
+            .menu-row input { accent-color: var(--av-accent); }
+            .menu-link:hover { color: var(--av-accent-hover); }
+            .menu-button:disabled { color: var(--av-text-3); cursor: default; }
+            .demo-panel {
+                width: 100%;
+                margin-top: var(--av-space-3);
+                padding: var(--av-space-3) var(--av-space-4);
+                border: 1px solid var(--av-border);
+                border-radius: var(--av-r-md);
+                background: var(--av-surface);
+                display: flex;
+                flex-direction: column;
+                gap: var(--av-space-3);
+            }
+            .demo-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--av-space-3); }
+            .demo-kicker { color: var(--av-text-3); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+            .demo-title { margin: 2px 0 0; font-size: 18px; font-weight: 650; }
+            .demo-help { color: var(--av-text-2); font-size: 12px; text-decoration: none; white-space: nowrap; }
+            .demo-help:hover { color: var(--av-accent-hover); }
+            .demo-panel .source-row { display: flex; flex-direction: row; align-items: center; gap: var(--av-space-3); }
+            .demo-panel .source-row label { color: var(--av-text-3); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+            .demo-panel .source-row select { flex: 1 1 auto; max-width: none; height: 34px; min-height: 34px; }
+            #credit { color: var(--av-text-3); }
+            #lagStats { display: none !important; }
+            .context-menu {
+                position: fixed;
+                z-index: 3000;
+                display: none;
+                min-width: 210px;
+                padding: 6px;
+                border: 1px solid var(--av-border-strong);
+                border-radius: var(--av-r-sm);
+                background: rgba(15,17,23,.98);
+                box-shadow: 0 18px 45px rgba(0,0,0,.55);
+                backdrop-filter: blur(16px);
+            }
+            .context-menu.open { display: flex; flex-direction: column; }
+            .context-menu button, .context-menu a {
+                padding: 8px 10px;
+                border: 0;
+                border-radius: 4px;
+                background: transparent;
+                color: var(--av-text);
+                font: inherit;
+                font-size: 13px;
+                text-align: left;
+                text-decoration: none;
+                cursor: pointer;
+            }
+            .context-menu button:hover, .context-menu a:hover { background: var(--av-surface-2); }
+            .context-menu button:disabled { color: var(--av-text-3); cursor: default; background: transparent; }
+            .player-shell:fullscreen {
+                width: 100vw;
+                height: 100vh;
+                padding: 0;
+                background: #000;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+            }
+            .player-shell:fullscreen .player-topbar,
+            .player-shell:fullscreen .notice,
+            .player-shell:fullscreen .demo-panel { display: none; }
+            .player-shell:fullscreen .player-stage { border: 0; border-radius: 0; }
+            .player-shell:fullscreen #videoCanvas { width: auto; max-width: 100vw; max-height: 100vh; margin: 0 auto; }
+
             @container (max-width: 760px) {
                 .transport { gap: var(--av-space-2); }
                 .volume { margin-left: 0; width: 100%; }
@@ -386,9 +575,29 @@
             }
             @container (max-width: 480px) {
                 .player-topbar { margin-bottom: var(--av-space-1); }
-                .control-button { height: var(--av-btn-mobile); min-width: 70px; }
+                .control-button { height: var(--av-btn-mobile); min-width: 64px; }
                 .source-row label { display: none; }
                 #lagStats { display: none; }
+                .control-row {
+                    display: grid;
+                    grid-template-columns: auto 1fr auto auto auto;
+                    grid-template-areas:
+                        "play time tracks settings full"
+                        "volume volume volume volume volume";
+                    gap: 6px;
+                    min-height: 0;
+                }
+                .control-row > #playStopButton { grid-area: play; }
+                .control-row > .timecode { grid-area: time; justify-self: start; font-size: 10px; }
+                .control-row > .volume { grid-area: volume; min-width: 0; width: 100%; }
+                .control-row > #volumeControl { width: auto; flex: 1; }
+                .control-row > #tracksButton { grid-area: tracks; }
+                .control-row > #settingsButton { grid-area: settings; }
+                .control-row > #fullscreenButton { grid-area: full; }
+                .control-row > .control-spacer { display: none; }
+                .control-row .icon-button { padding: 0 7px; font-size: 11px; }
+                .volume-label { display: none; }
+                .overlay-popover { right: 8px; bottom: 92px; width: calc(100% - 16px); }
             }
             @media (max-width: 1000px) {
                 #lagStats { display: none; }
@@ -413,13 +622,49 @@
         <main class="player-shell">
             <header class="player-topbar">
                 <div class="brand"><span class="brand-dot"></span><span>AVera <b>Player</b></span></div>
-                <nav class="top-actions"><a href="./troubleshoot.html">Troubleshooting</a></nav>
+                <nav class="top-actions">
+                    <a href="./troubleshoot.html">Troubleshooting</a>
+                </nav>
             </header>
-            <section class="player-stage" aria-label="Video player">
+            <section class="player-stage" id="playerStage" aria-label="Video player">
                 <canvas id="videoCanvas" width="400" height="300"></canvas>
                 <div class="loader" id="buffering"></div>
                 <div id="noVideoOverlay">No Video</div>
                 <div id="subtitleOverlay"></div>
+                <div class="player-overlay" id="playerOverlay">
+                    <div class="overlay-scrim"></div>
+                    <button id="centerPlayButton" class="center-play" type="button" aria-label="Play">▶</button>
+                    <div class="overlay-controls">
+                        <div class="timeline-row"><div id="progressBar"><div id="progress"></div></div></div>
+                        <div class="control-row">
+                            <button id="playStopButton" class="control-button paused" disabled>Play</button>
+                            <div class="timecode"><a id="currentTime">--:--</a><span class="sep">/</span><a id="duration">--:--</a></div>
+                            <div class="volume">
+                                <span class="volume-label">Vol</span>
+                                <input type="range" id="volumeControl" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
+                            </div>
+                            <div class="control-spacer"></div>
+                            <button id="tracksButton" class="icon-button" type="button" aria-expanded="false">Tracks</button>
+                            <button id="settingsButton" class="icon-button" type="button" aria-expanded="false">Settings</button>
+                            <button id="fullscreenButton" class="icon-button" type="button" aria-label="Toggle fullscreen">Full</button>
+                        </div>
+                    </div>
+                    <div id="tracksPanel" class="overlay-popover" role="dialog" aria-label="Tracks">
+                        <div class="popover-title">Tracks</div>
+                        <label class="track"><span>Video</span><select id="videoStream"><option disabled selected>Loading...</option></select></label>
+                        <label class="track"><span>Audio</span><select id="audioStream"><option disabled selected>Loading...</option></select></label>
+                        <label class="track"><span>Subtitles</span><select id="subtitleStream"><option disabled selected>Loading...</option></select></label>
+                    </div>
+                    <div id="settingsPanel" class="overlay-popover" role="dialog" aria-label="Settings">
+                        <div class="popover-title">Settings</div>
+                        <label class="menu-row" title="Force software (CPU) decoding instead of GPU. Workaround for the Firefox &lt;157 padded-H264/VA-API stretch bug.">
+                            <input type="checkbox" id="forceSW" />
+                            Software decoding
+                        </label>
+                        <a class="menu-row menu-link" href="./troubleshoot.html" target="_blank" rel="noopener">Browser troubleshooting</a>
+                        <button class="menu-row menu-button" type="button" disabled>Stats for nerds (soon)</button>
+                    </div>
+                </div>
             </section>
             <div id="codecNotice" class="notice" role="status">
                 <span id="codecNoticeText"></span>
@@ -430,7 +675,7 @@
                 <span id="audioNoticeText"></span>
                 <button id="audioNoticeClose" type="button">Dismiss</button>
             </div>
-            <dialog id="codecFixDialog">
+        </main><dialog id="codecFixDialog">
             <h2>Enable HEVC decoding</h2>
             <p>
                 This browser is decoding HEVC in software because WebCodecs does
@@ -489,40 +734,25 @@ dom.media.webcodecs.h265.enabled = true</span></div>
                 for distribution-specific codec packages and automatic detection.
             </p>
             <button id="codecFixClose" type="button">Close</button>
-        </dialog>
-            <div class="player-toolbar">
-                <div class="timeline-row">
-                    <div id="progressBar"><div id="progress"></div></div>
+        </dialog><section class="demo-panel" aria-label="Demo source">
+            <div class="demo-head">
+                <div>
+                    <h1 class="demo-title">Demo</h1>
                 </div>
-                <div class="transport">
-                    <button id="playStopButton" class="control-button paused" disabled>Play</button>
-                    <div class="timecode"><a id="currentTime">Loading...</a><span class="sep">/</span><a id="duration">Loading...</a></div>
-                    <div class="volume">
-                        <span class="volume-label">Volume</span>
-                        <input type="range" id="volumeControl" min="0" max="1" step="0.01" value="0.01" aria-label="Volume" />
-                    </div>
-                </div>
-                <div class="source-row">
-                    <label for="video">Source</label>
-                    <select id="video"><option disabled selected>Loading samples...</option></select>
-                </div>
-                <div class="tracks">
-                    <label class="track"><span>Video</span><select id="videoStream"><option disabled selected>Loading...</option></select></label>
-                    <label class="track"><span>Audio</span><select id="audioStream"><option disabled selected>Loading...</option></select></label>
-                    <label class="track"><span>Subtitles</span><select id="subtitleStream"><option disabled selected>Loading...</option></select></label>
-                </div>
-                <div class="options-row">
-                    <label title="Force software (CPU) decoding instead of GPU. Workaround for the Firefox &lt;157 padded-H264/VA-API stretch bug; no effect once fixed.">
-                        <input type="checkbox" id="forceSW" />
-                        Software decoding (Firefox #2054811 workaround)
-                    </label>
-                </div>
-                <footer class="player-footer">
-                    <p id="credit"></p>
-                    <a href="./troubleshoot.html">Browser troubleshooting — codecs, distro packages, HEVC</a>
-                </footer>
+                <a class="demo-help" href="./troubleshoot.html">Browser troubleshooting →</a>
             </div>
-        </main>
+            <div class="source-row">
+                <label for="video">Source</label>
+                <select id="video"><option disabled selected>Loading samples...</option></select>
+            </div>
+            <p id="credit"></p>
+        </section>
+        <div id="contextMenu" class="context-menu" role="menu">
+            <button type="button" data-action="tracks">Tracks</button>
+            <button type="button" data-action="settings">Settings</button>
+            <a href="./troubleshoot.html" role="menuitem">Browser troubleshooting</a>
+            <button type="button" disabled>Stats for nerds (soon)</button>
+        </div>
         <div id="lagStats">
             <div>Lag monitor <span id="lagStatus" class="lag-normal">Running...</span></div>
             <div>FPS <span id="fpsCounter">--</span></div>

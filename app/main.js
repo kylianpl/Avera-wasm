@@ -542,7 +542,128 @@ document.addEventListener("DOMContentLoaded", async function () {
       playStopButton.textContent = "Play";
       playStopButton.classList.add("paused");
     }
+    document.querySelector(".player-shell")?.classList.toggle("is-playing", isPlaying);
+    showOverlay();
   }
+
+  // --- embedded overlay controls ------------------------------------------
+  const playerShell = document.querySelector(".player-shell");
+  const playerStage = document.getElementById("playerStage");
+  const centerPlayButton = document.getElementById("centerPlayButton");
+  const tracksButton = document.getElementById("tracksButton");
+  const settingsButton = document.getElementById("settingsButton");
+  const fullscreenButton = document.getElementById("fullscreenButton");
+  const tracksPanel = document.getElementById("tracksPanel");
+  const settingsPanel = document.getElementById("settingsPanel");
+  const contextMenu = document.getElementById("contextMenu");
+  let overlayTimer = null;
+
+  function openPanel(panel) {
+    for (const p of [tracksPanel, settingsPanel]) {
+      if (p && p !== panel) {
+        p.classList.remove("open");
+      }
+    }
+    if (!panel) return;
+    panel.classList.add("open");
+    showOverlay();
+  }
+  function closePanels() {
+    for (const p of [tracksPanel, settingsPanel]) {
+      p?.classList.remove("open");
+    }
+    tracksButton?.setAttribute("aria-expanded", "false");
+    settingsButton?.setAttribute("aria-expanded", "false");
+  }
+  function togglePanel(panel, button) {
+    const open = !!panel && !panel.classList.contains("open");
+    closePanels();
+    if (open) {
+      panel.classList.add("open");
+      button?.setAttribute("aria-expanded", "true");
+      showOverlay();
+    }
+  }
+  function showOverlay() {
+    if (!playerShell) return;
+    playerShell.classList.add("controls-visible");
+    clearTimeout(overlayTimer);
+    if (isPlaying && !document.querySelector(".overlay-popover.open")) {
+      overlayTimer = setTimeout(() => {
+        if (!document.querySelector(".overlay-popover.open") &&
+            !document.activeElement?.closest(".player-overlay")) {
+          playerShell.classList.remove("controls-visible");
+        }
+      }, 2400);
+    }
+  }
+  function hideOverlaySoon() {
+    if (!isPlaying) return;
+    clearTimeout(overlayTimer);
+    overlayTimer = setTimeout(() => {
+      if (!document.querySelector(".overlay-popover.open") &&
+          !document.activeElement?.closest(".player-overlay")) {
+        playerShell.classList.remove("controls-visible");
+      }
+    }, 500);
+  }
+  playerStage?.addEventListener("pointermove", (e) => {
+    showOverlay();
+  });
+  playerStage?.addEventListener("pointerdown", showOverlay);
+  playerStage?.addEventListener("mouseleave", hideOverlaySoon);
+  document.addEventListener("keydown", showOverlay);
+  centerPlayButton?.addEventListener("click", () => playStopButton.click());
+  tracksButton?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePanel(tracksPanel, tracksButton);
+  });
+  settingsButton?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePanel(settingsPanel, settingsButton);
+  });
+  fullscreenButton?.addEventListener("click", async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await playerShell?.requestFullscreen?.();
+    } catch (e) {
+      console.warn("[ui] fullscreen unavailable:", e?.message ?? e);
+    }
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (fullscreenButton) fullscreenButton.textContent = document.fullscreenElement ? "Exit" : "Full";
+  });
+  playerStage?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showOverlay();
+    if (!contextMenu) return;
+    const x = Math.min(e.clientX, window.innerWidth - 220);
+    const y = Math.min(e.clientY, window.innerHeight - 180);
+    contextMenu.style.left = `${Math.max(8, x)}px`;
+    contextMenu.style.top = `${Math.max(8, y)}px`;
+    contextMenu.classList.add("open");
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest?.(".overlay-popover") &&
+        !e.target.closest?.("#tracksButton") &&
+        !e.target.closest?.("#settingsButton")) {
+      closePanels();
+    }
+    if (!e.target.closest?.("#contextMenu")) contextMenu?.classList.remove("open");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closePanels();
+      contextMenu?.classList.remove("open");
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    }
+  });
+  contextMenu?.addEventListener("click", (e) => {
+    const action = e.target.closest?.("[data-action]")?.dataset.action;
+    if (action === "tracks") togglePanel(tracksPanel, tracksButton);
+    if (action === "settings") togglePanel(settingsPanel, settingsButton);
+    contextMenu.classList.remove("open");
+  });
 
   /////////////////////////
   // Video configuration //

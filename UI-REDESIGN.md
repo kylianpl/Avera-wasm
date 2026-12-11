@@ -1,6 +1,6 @@
 # UI redesign
 
-Status: design brief for issue #27. Slice 1 (tokens, shell, toolbar, responsive/focus) implemented; slices 2–7 pending.
+Status: design brief for issue #27. Slices 1–3 partially implemented (tokens/shell, overlay controls, tracks/settings popovers, fullscreen, context menu, 100% default volume); timeline drag/PiP/subtitle settings/mobile audit remain.
 
 Reference: [movi-player](https://github.com/MrUjjwalG/movi-player).
 

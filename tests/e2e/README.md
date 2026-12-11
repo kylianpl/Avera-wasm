@@ -19,6 +19,7 @@ Voir aussi la matrice conteneur/codec/audio/sous-titres et les résultats distan
 | `sw` | `hevc-sample.mkv` | décodage logiciel libde265, image visible et contrastée, notice « HEVC software » affichée/fermable, `vDec=wasm` |
 | `troubleshoot` | `app/troubleshoot.html` | détection navigateur/distro, verdicts (Ladybird bloqué, vieux Chromium, préf HEVC Firefox), guide Fedora/RPM Fusion, liens upstream |
 | `nosab` | `media/beta-60s-video.mkv` | SharedArrayBuffer absent → audio désactivé, notice, sélecteur audio désactivé, vidéo toujours décodée |
+| `ui` | `media/beta-60s.mkv` | volume 100 %, pas de « Loading… », source hors lecteur, pistes dans l'overlay, stats réservées au menu, contrôles masqués après inactivité |
 
 ## Comment ça marche
 
