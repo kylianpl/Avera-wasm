@@ -43,6 +43,12 @@ describe("sub-decode", () => {
     assert.ok(p.runs.some((r) => r.text.includes("under") && r.style.underline === true));
   });
 
+  it("ASS styled: taille et alignement conservés", () => {
+    const p = parseAssStyledPacket(enc("0,0,Default,,0,0,0,,{\\fs24\\an7}Top"));
+    assert.equal(p.runs[0].style.fontSize, 24);
+    assert.equal(p.runs[0].style.align, 7);
+  });
+
   it("ASS styled: dessin/vectoriel ignoré", () => {
     assert.equal(parseAssStyledPacket(enc("0,0,Default,,0,0,0,,{\\p1}m 1 2 l 3 4{\\p0}")), "");
   });

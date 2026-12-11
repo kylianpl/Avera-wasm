@@ -100,6 +100,10 @@ export function parseAssStyledPacket(data) {
     if (/\\i0(?!\d)/.test(tags)) style.italic = false;
     if (/\\u1(?!\d)/.test(tags)) style.underline = true;
     if (/\\u0(?!\d)/.test(tags)) style.underline = false;
+    const fs = tags.match(/\\fs(\d+)/);
+    if (fs) style.fontSize = Number(fs[1]);
+    const an = tags.match(/\\an([1-9])/);
+    if (an) style.align = Number(an[1]);
   };
   for (const part of rawText.split(/(\{[^}]*\})/)) {
     if (!part) continue;

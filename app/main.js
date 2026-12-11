@@ -387,6 +387,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         ov.style.fontWeight = "";
         ov.style.fontStyle = "";
         ov.style.textDecoration = "";
+        ov.style.textAlign = "";
         delete ov.dataset.cueKey;
       }
       return;
@@ -405,6 +406,7 @@ document.addEventListener("DOMContentLoaded", async function () {
           if (st.bold) span.style.fontWeight = "700";
           if (st.italic) span.style.fontStyle = "italic";
           if (st.underline) span.style.textDecoration = "underline";
+          if (st.fontSize) span.style.fontSize = `${st.fontSize / 48}em`;
           frag.appendChild(span);
         }
         ov.replaceChildren(frag);
@@ -416,6 +418,9 @@ document.addEventListener("DOMContentLoaded", async function () {
     ov.style.fontWeight = style.bold ? "700" : "";
     ov.style.fontStyle = style.italic ? "italic" : "";
     ov.style.textDecoration = style.underline ? "underline" : "";
+    ov.style.textAlign = style.align
+      ? (style.align % 3 === 1 ? "left" : style.align % 3 === 0 ? "right" : "center")
+      : "center";
     if (ov.style.display !== "block") ov.style.display = "block";
   }
   // Changement de source : l'horloge audio doit repartir de 0 sur le
