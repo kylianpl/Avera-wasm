@@ -472,6 +472,48 @@ document.addEventListener("DOMContentLoaded", async function () {
   let scrubRatio = 0;
   let timelinePreviewUntil = 0;
 
+  async function loadStoryboardFor(src) {
+    const token = ++storyboardToken;
+    storyboard = null;
+    document.getElementById("storyboardThumb")?.classList.remove("show");
+    if (!src || /^blob:/.test(src)) return;
+    try {
+      const u = new URL(src, location.href);
+      // Same-origin only by default: a cross-origin sidecar probe would add
+      // noisy CORS errors for sources that simply have no storyboard.
+      if (u.origin !== location.origin) return;
+      const sbUrl = new URL(u.pathname.replace(/\.[^./]+$/, "") + ".storyboard.json", u);
+      const res = await fetch(sbUrl.href, { cache: "no-cache" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (token !== storyboardToken) return;
+      if (!data?.image || !(data.tileWidth > 0) || !(data.tileHeight > 0) ||
+          !(data.columns > 0) || !(data.rows > 0) || !(data.interval > 0) || !(data.count > 0)) return;
+      storyboard = {
+        ...data,
+        imageUrl: new URL(data.image, sbUrl.href).href,
+      };
+    } catch {}
+  }
+  function updateStoryboardPreview(seconds, ratio) {
+    const thumb = document.getElementById("storyboardThumb");
+    if (!storyboard || !thumb) {
+      thumb?.classList.remove("show");
+      return;
+    }
+    const index = Math.min(storyboard.count - 1, Math.max(0, Math.floor(seconds / storyboard.interval)));
+    const col = index % storyboard.columns;
+    const row = Math.floor(index / storyboard.columns);
+    thumb.style.width = `${storyboard.tileWidth}px`;
+    thumb.style.height = `${storyboard.tileHeight}px`;
+    thumb.style.backgroundImage = `url("${storyboard.imageUrl}")`;
+    thumb.style.backgroundSize =
+      `${storyboard.columns * storyboard.tileWidth}px ${storyboard.rows * storyboard.tileHeight}px`;
+    thumb.style.backgroundPosition =
+      `-${col * storyboard.tileWidth}px -${row * storyboard.tileHeight}px`;
+    thumb.style.left = `${ratio * 100}%`;
+    thumb.classList.add("show");
+  }
   function previewTimeline(seconds, ratio) {
     timelinePreviewUntil = performance.now() + 1500;
     const currentTimeEl = document.getElementById("currentTime");
@@ -544,6 +586,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     event.preventDefault();
     seekTimeline(target, target / totalTime);
   });
+  let storyboard = null;
+  let storyboardToken = 0;
   const localSourceFiles = new Map();
   document.getElementById("video").addEventListener("change", async (event) => {
     // Les blob: URLs ne survivent pas au rechargement ; ne pas les persister.
@@ -583,6 +627,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       wasm: new URLSearchParams(location.search).get("nowasm") !== "1",
     });
   renderWorker.postMessage({ type: "clear" });
+  void loadStoryboardFor(event.target.value);
   });
 
   // --- demo input: file picker, drag & drop, manual URL --------------------
@@ -1365,8 +1410,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
     timeTooltip.style.left = `${ratio * 100}%`;
     timeTooltip.classList.add("show");
+    updateStoryboardPreview(t, ratio);
   });
-  progressBarEl?.addEventListener("pointerleave", () => timeTooltip?.classList.remove("show"));
+  progressBarEl?.addEventListener("pointerleave", () => {
+    timeTooltip?.classList.remove("show");
+    document.getElementById("storyboardThumb")?.classList.remove("show");
+  });
 
   playerStage?.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -1510,6 +1559,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       document.getElementById("videoCanvas"),
     );
   } catch {}
+  void loadStoryboardFor(document.getElementById("video").value);
   worker.postMessage(
     {
       type: "init",

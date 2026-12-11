@@ -631,6 +631,16 @@
                 box-shadow: 0 4px 12px rgba(0,0,0,.5);
             }
             #timeTooltip.show { display: block; }
+            #storyboardThumb {
+                position: absolute; bottom: 18px; left: 0; z-index: 4;
+                width: 160px; height: 90px; display: none;
+                transform: translateX(-50%);
+                border: 1px solid var(--av-border-strong); border-radius: 5px;
+                background-color: #000; background-repeat: no-repeat;
+                box-shadow: 0 8px 24px rgba(0,0,0,.55);
+                pointer-events: none;
+            }
+            #storyboardThumb.show { display: block; }
             #timeTooltip .chapter { color: var(--av-text-3); font-family: var(--av-font); margin-left: 5px; }
             #progress { z-index: 1; }
             #progressBar { overflow: visible; touch-action: none; cursor: pointer; }
@@ -776,6 +786,7 @@
                                 <div id="chapterMarkers"></div>
                                 <div id="progress"></div>
                                 <div id="timeTooltip"></div>
+                                <div id="storyboardThumb"></div>
                             </div>
                         </div>
                         <div class="control-row">

@@ -1,0 +1,9 @@
+{
+  "image": "av-sync-10s.storyboard.png",
+  "tileWidth": 160,
+  "tileHeight": 90,
+  "columns": 2,
+  "rows": 2,
+  "interval": 2.5,
+  "count": 4
+}
