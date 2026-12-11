@@ -10,7 +10,7 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 ## Features
 
 - **Streaming playback** via HTTP Range requests (no full download) — 1 MiB block-based read
-- **WebCodecs** hardware decoding with LibAV.js software fallback
+- **WebCodecs** hardware decoding with WASM software fallbacks (HEVC, H.264, AAC, Opus and more)
 - **Three renderers** chosen dynamically: WebGPU → WebGL2 → WebGL → Canvas2D
 - **Synchronized A/V** with WebAudio clock + drift correction
 - **Seeking** with audio/video preroll and frame-accurate display
