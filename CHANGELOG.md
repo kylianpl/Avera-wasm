@@ -4,6 +4,25 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.1.1] — 2026-12-11
+
+### Fixed
+
+- **4K-class sources no longer switch to the WASM software decoder after a
+  hardware stall.** The hardware decoder is reset and kept, the stall window
+  is longer (10 s first, 8 s afterwards) and the last frame stays on screen
+  (no black flash). A notice explains why the automatic software fallback is
+  disabled at this resolution; `?fallback=1` still forces it.
+- **Bare demo URL.** `index.html` redirects `/` to `/app/` (query and hash
+  preserved), so `https://…/` works without the `/app` suffix.
+- **No more `samples.local.json` 404** on the demo: the artifact ships an
+  empty list unless `samples.demo.json` provides one.
+
+### Tests
+
+- 150 unit tests (decoder-stall policy cases added), 247 E2E checks
+  (+3 skips).
+
 ## [0.1.0] — 2026-12-11
 
 First public beta. The focus is Chromium and Firefox on desktop; other
@@ -51,4 +70,5 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.1.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.1
 [0.1.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.0

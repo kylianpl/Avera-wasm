@@ -5,6 +5,7 @@
 //   dist/
 //     app/            player UI, workers, fonts, flags, public samples.json
 //     packages/       JS demuxers + WASM vendors (libass, bitmap, FFmpeg, ...)
+//     index.html      redirects / to /app/ (so the bare origin works)
 //     server.mjs      tiny static + Range + COOP/COEP server (dev/demo)
 //     version.json    {version, commit, builtAt}
 //     README.md, BROWSERS.md, LICENSE, THIRD_PARTY_NOTICES.md, CHANGELOG.md
@@ -12,7 +13,7 @@
 //
 // Not included: tests/, media/ (large/private), crates/, target/, .git,
 // server/certs (the reverse proxy owns TLS), app/samples/samples.local.json
-// (the demo host can provide its own).
+// (an empty list is written unless samples.demo.json exists).
 //
 // Usage:
 //   node tools/build-dist.mjs            # VERSION from `git describe`
@@ -80,7 +81,7 @@ await cp(join(ROOT, "packages"), join(DIST, "packages"), {
   recursive: true,
   filter: (src) => !/[\\/]demux-wasm[\\/]nodejs(?:[\\/]|$)/.test(src),
 });
-for (const file of ["server.mjs", "README.md", "BROWSERS.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"]) {
+for (const file of ["index.html", "server.mjs", "README.md", "BROWSERS.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"]) {
   await cp(join(ROOT, file), join(DIST, file));
 }
 await cp(join(ROOT, "LICENSES"), join(DIST, "LICENSES"), { recursive: true });
@@ -89,6 +90,9 @@ await cp(join(ROOT, "LICENSES"), join(DIST, "LICENSES"), { recursive: true });
 const demoSamples = join(ROOT, "samples.demo.json");
 if (await exists(demoSamples)) {
   await cp(demoSamples, join(DIST, "app", "samples", "samples.local.json"));
+} else {
+  // Keep the app's optional local-samples fetch quiet on the demo (no 404).
+  await writeFile(join(DIST, "app", "samples", "samples.local.json"), "[]\n");
 }
 await writeFile(join(DIST, "version.json"), JSON.stringify({
   version,

@@ -2356,6 +2356,21 @@ document.addEventListener("DOMContentLoaded", async function () {
           notice.style.display = "none";
         }
       }
+    } else if (e.data.type === "videoStallNotice") {
+      const notice = byId("codecNotice");
+      const text = byId("codecNoticeText");
+      if (notice && text) {
+        const res = e.data.width && e.data.height
+          ? ` (${e.data.width}x${e.data.height})` : "";
+        text.textContent =
+          `Hardware decoding stalled${res}. Automatic software fallback is ` +
+          "disabled for this resolution because it would be slower. Reload, " +
+          "update the GPU driver, or force software decoding from the Decoder " +
+          "menu if you want to try it.";
+        const fixButton = byId("codecFixButton");
+        if (fixButton) fixButton.style.display = "none";
+        notice.style.display = "flex";
+      }
     } else if (e.data.type === "videoStatus") {
       // Update animation state
       isPlaying = e.data.isPlaying;

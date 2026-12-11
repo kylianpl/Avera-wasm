@@ -1,4 +1,5 @@
 import { RingBuffer } from "./libs/ringbuf.js";
+import { canAutoSoftwareFallback, isHeavyVideoSource, stallWindowMs } from "./video-fallback-policy.js";
 import * as LibAVJSWebCodecs from "../packages/wc-bridge/src/bridge.js";
 import { parseSrtPacket, parseAssPacket, parseAssStyledPacket, parseTx3gSample, packetToCue, sanitizeAssHeader } from "../packages/sub-decode/src/index.js";
 import { hdrMode, toWebCodecsColorSpace } from "../packages/color-meta/src/index.js";
@@ -114,6 +115,8 @@ class MediaWorker {
     this._lastStallAt = 0;
     this._stallFallback = false;
     this._stallRecovering = false;
+    this._heavyVideo = false;
+    this._heavyStallNotified = false;
     // User A/V calibration (ms): negative shows video earlier, positive later.
     this.avOffsetMs = 0;
     // Fallback FIFO for decoded samples that do not fit in
@@ -413,6 +416,8 @@ class MediaWorker {
     this._lastStallAt = 0;
     this._stallFallback = false;
     this._stallRecovering = false;
+    this._heavyVideo = false;
+    this._heavyStallNotified = false;
     this.clearPacketQueues();
     this.audioPrerollTargetSeconds = null;
     this.pausedVideoTime = 0;
@@ -1630,6 +1635,9 @@ class MediaWorker {
     const vs = this.availableStreams.video.find(
       (v) => v.index === this.videoStreamIndex,
     );
+    // 4K-class sources are too heavy for the WASM software decoders: never
+    // switch to them automatically on a stall (the user can force it).
+    this._heavyVideo = isHeavyVideoSource(vs?.width, vs?.height);
     const forceFallbackVideo = this._forceFallback &&
       /^(avc1|avc3|hvc1|hev1|mp4v|h263|mjpeg|mpeg2video)/i.test(videoConfig.codec || "");
     if (webCodecsSupported && !forceFallbackVideo) {
@@ -1640,13 +1648,12 @@ class MediaWorker {
       });
       this.WCVideoDecoder.configure(videoConfig);
       this.announceVideoDecoder("webcodecs", videoConfig, vs);
-      const px = Number(vs?.width ?? 0) * Number(vs?.height ?? 0);
       console.info(
         `[video] ${videoConfig.codec} ${vs?.width ?? "?"}x${vs?.height ?? "?"}` +
           ` → WebCodecs (${this._forceSW ? "software forced" : "HW preferred"}),` +
           ` frame max ${this.frameBufferMax()}, decQ max ${this.decoderQueueMax()}`,
       );
-      if (px >= 3840 * 2160 * 0.9 && !this._forceSW) {
+      if (this._heavyVideo && !this._forceSW) {
         console.warn(
           `[video] source ${vs?.width}x${vs?.height}: heavy decode + upload` +
             " — late frames will be dropped (audio stays in sync)",
@@ -2461,8 +2468,9 @@ class MediaWorker {
   /**
    * A wedged WebCodecs hardware decoder used to freeze the picture forever
    * (4K H.264 on some drivers, seen on Helium/Chromium). Reset it once and
-   * wait for the next keyframe; if it stalls again, switch to the WASM H.264
-   * / HEVC decoder (slower, but recovers instead of freezing).
+   * wait for the next keyframe; if it stalls again, smaller sources switch
+   * to the WASM H.264 / HEVC decoder. 4K-class sources keep hardware
+   * decoding: WASM would be much slower and turn a stall into stutter.
    */
   async recoverVideoStall() {
     if (this._stallRecovering || this.isSeeking) return;
@@ -2476,29 +2484,47 @@ class MediaWorker {
       this._lastSentPts = null;
       this.videoFrameBuffer.forEach((f) => { try { f.close(); } catch {} });
       this.videoFrameBuffer = [];
-      this.postRenderClear();
 
+      const vs = this.availableStreams.video.find((v) => v.index === this.videoStreamIndex);
       const family = this.streams?.[this.videoStreamIndex]?.codecpar?.family;
-      const canSoftware = family === "h264" || family === "hevc";
+      // 4K-class sources cannot run in WASM software decoding: a stall there
+      // would turn into permanent stutter. Keep the hardware decoder and
+      // reset it; the user can still force software explicitly (?fallback=1).
+      const heavy = !!this._heavyVideo;
+      const canSoftware = canAutoSoftwareFallback({
+        family,
+        width: vs?.width,
+        height: vs?.height,
+      });
       if (this._stallCount >= 2 && canSoftware && this.videoUseWebCodecs && !this._stallFallback) {
         this._stallFallback = true;
         console.warn(`[video] repeated stall (${family}) → WASM software decoder`);
         try {
           await this.setupFallbackVideoDecoder();
-          const vs = this.availableStreams.video.find((v) => v.index === this.videoStreamIndex);
           this.announceVideoDecoder("wasm", this.videoConfig, vs);
         } catch (e) {
           console.warn("[video] software fallback failed:", e?.message ?? e);
         }
-      } else if (this.WCVideoDecoder) {
-        try {
-          if (this.WCVideoDecoder.state === "configured") this.WCVideoDecoder.reset();
-          this.WCVideoDecoder.configure(this.videoConfig);
-        } catch (e) {
-          console.warn("[video] reset failed:", e?.message ?? e);
+      } else {
+        if (heavy && this._stallCount >= 2 && !this._heavyStallNotified) {
+          this._heavyStallNotified = true;
+          self.postMessage({
+            type: "videoStallNotice",
+            width: vs?.width ?? null,
+            height: vs?.height ?? null,
+            attempts: this._stallCount,
+          });
         }
-      } else if (this.VideoDecoderCodecContext) {
-        try { await this.libav.avcodec_flush_buffers(this.VideoDecoderCodecContext); } catch {}
+        if (this.WCVideoDecoder) {
+          try {
+            if (this.WCVideoDecoder.state === "configured") this.WCVideoDecoder.reset();
+            this.WCVideoDecoder.configure(this.videoConfig);
+          } catch (e) {
+            console.warn("[video] reset failed:", e?.message ?? e);
+          }
+        } else if (this.VideoDecoderCodecContext) {
+          try { await this.libav.avcodec_flush_buffers(this.VideoDecoderCodecContext); } catch {}
+        }
       }
       this.schedulePipelinePump();
     } finally {
@@ -2569,12 +2595,17 @@ class MediaWorker {
     try {
       // First stall: 6 s (reset + next keyframe). Subsequent stalls: 4 s so
       // a wedged hardware decoder reaches the software fallback quickly.
-      const stallWindow = (this._stallCount ?? 0) > 0 ? 4000 : 6000;
+      // 4K-class sources get a longer window and keep hardware decoding, so
+      // a slow burst is not mistaken for a wedged decoder.
+      const stallWindow = stallWindowMs({
+        heavy: this._heavyVideo,
+        previousStalls: this._stallCount ?? 0,
+      });
       const stalled = (this._vOut ?? 0) > 0 &&
         performance.now() - (this._lastVOutT ?? 0) > stallWindow &&
         (this.videoPacketQueue.length > 0 || (this.videoFrameBuffer?.length ?? 0) > 0);
       if (stalled) {
-        console.warn("[decode] video stall 10s — recovering");
+        console.warn(`[decode] video stall ${Math.round(stallWindow / 1000)}s — recovering`);
         this._lastVOutT = performance.now(); // 10s reprieve before next report
         void this.recoverVideoStall();
       }
