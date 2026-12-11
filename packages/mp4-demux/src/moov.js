@@ -409,8 +409,18 @@ function parseStbl(buf, start, end, kind) {
 /** Parse un trak → descripteur de piste (sans les échantillons). */
 export function parseTrak(buf, start, end) {
   let tkhd = null, mdhd = null, hdlr = "....", elst = null, stbl = null;
+  let chapterRefs = [];
   for (const b of children(buf, start, end)) {
     if (b.type === "tkhd") tkhd = parseTkhd(buf, b.start, b.end);
+    else if (b.type === "tref") {
+      // Références `chap` : la piste cible est une piste de chapitres
+      // QuickTime, pas un vrai sous-titre. On la retire des streams.
+      const chap = findChild(buf, b.start, b.end, "chap");
+      if (chap) {
+        const r = new BR(buf, chap.start);
+        while (r.p + 4 <= chap.end) chapterRefs.push(r.u32());
+      }
+    }
     else if (b.type === "edts") {
       const e = findChild(buf, b.start, b.end, "elst");
       if (e) elst = parseElst(buf, e.start, e.end);
@@ -429,7 +439,7 @@ export function parseTrak(buf, start, end) {
     }
   }
   if (!tkhd || !mdhd) throw new Error("trak incomplet (tkhd/mdhd manquant)");
-  return { tkhd, mdhd, hdlr, elst, stbl };
+  return { tkhd, mdhd, hdlr, elst, stbl, chapterRefs };
 }
 
 /**

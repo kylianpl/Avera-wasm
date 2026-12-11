@@ -4,6 +4,7 @@
 //   mp4-moov-tail.mp4 : idem, moov-at-end
 //   mp4-frag.mp4      : h264+aac fragmenté (empty_moov, 3 moofs)
 //   mp4-hevc-eac3.mp4 : hevc+eac3 (fallback SW audio via MP4)
+//   mp4-avc-aac-chapters.mp4 : idem + chpl Nero (3 chapitres) et piste `chap`
 // Comptes ffprobe : 75v + 142a (aac) / 75v + 94a (eac3).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -14,6 +15,7 @@ import {
   ff_init_decoder, ff_decode_multi, ff_free_decoder,
   AVMEDIA_TYPE_VIDEO, AVMEDIA_TYPE_AUDIO, AVERROR_EOF,
 } from "../packages/demux-compat/src/compat.js";
+import { parseChpl } from "../packages/mp4-demux/src/index.js";
 
 const FIX = (n) => new URL(`./fixtures/${n}`, import.meta.url);
 
@@ -44,6 +46,38 @@ async function readAll(session, vIdx, aIdx) {
 }
 
 describe("mp4-demux", () => {
+  it("chpl → chapitres Nero (100 ns, titres UTF-8)", () => {
+    const titles = ["Intro", "Milieu", "Fin"];
+    const starts = [0n, 10_000_000n, 25_000_000n]; // 0 s, 1 s, 2,5 s
+    const enc = titles.map((t) => Buffer.from(t, "utf8"));
+    const size = 4 + 1 + 4 + starts.reduce((n, _, i) => n + 8 + 1 + enc[i].length, 0);
+    const buf = Buffer.alloc(size);
+    let p = 0;
+    buf.writeUInt8(1, p); p += 4; // version 1 + flags
+    buf.writeUInt8(0, p); p += 1; // reserved
+    buf.writeUInt32BE(titles.length, p); p += 4;
+    for (let i = 0; i < titles.length; i++) {
+      buf.writeBigUInt64BE(starts[i], p); p += 8;
+      buf.writeUInt8(enc[i].length, p); p += 1;
+      enc[i].copy(buf, p); p += enc[i].length;
+    }
+    const ch = parseChpl(new Uint8Array(buf), 0, buf.length);
+    assert.deepEqual(ch.map((c) => c.title), titles);
+    assert.deepEqual(ch.map((c) => c.startNs), [0n, 1_000_000_000n, 2_500_000_000n]);
+    assert.ok(ch.every((c) => c.endNs === -1n));
+  });
+
+  it("mp4 chpl → 3 chapitres, piste chap masquée", async () => {
+    const { session, streams } = await openFile(FIX("mp4-avc-aac-chapters.mp4"));
+    assert.equal(session.kind, "mp4");
+    assert.equal(streams.length, 2);
+    assert.deepEqual(session.chapters.map((c) => c.title), ["Intro", "Middle", "End"]);
+    assert.deepEqual(
+      session.chapters.map((c) => Number(c.startNs) / 1e9),
+      [0.6, 1.2, 1.8],
+    );
+  });
+
   it("open progressif → streams, codecpar, durée", async () => {
     const { session, streams } = await openFile(FIX("mp4-avc-aac.mp4"));
     assert.equal(session.kind, "mp4");

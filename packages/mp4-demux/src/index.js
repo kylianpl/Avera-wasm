@@ -11,7 +11,7 @@
 // valeurs brutes (délais d'édition soustraits via elst mono-segment, comme
 // ffprobe — premiers pts/dts souvent négatifs, le worker les tolère).
 
-import { BR, children, readBoxHeader } from "./boxes.js";
+import { BR, children, findChild, readBoxHeader } from "./boxes.js";
 import {
   parseMvhd, parseTrak, parseEsds, buildProgressiveSamples, applySingleEdit, ESDS_AUDIO,
 } from "./moov.js";
@@ -108,6 +108,28 @@ function mapEntryToCodec(entry, kind) {
   return { family: "unknown", id: 0, type: T_UNKNOWN };
 }
 
+/**
+ * Chapitres Nero (`moov/udta/chpl`, version 1) : liste { startNs, endNs:-1,
+ * title }. Les timestamps sont en 100 ns. Utilisé par les MP4 produits par
+ * ffmpeg/HandBrake, qui exposent aussi une piste texte `chap` ; on préfère le
+ * chpl, plus simple et indépendant du découpage des échantillons.
+ */
+export function parseChpl(buf, start, end) {
+  const r = new BR(buf, start);
+  const { version } = r.fullbox();
+  if (version !== 1) return [];
+  r.u8(); // reserved
+  const count = r.u32();
+  const out = [];
+  for (let i = 0; i < count && r.left > 0; i++) {
+    const start100ns = r.u64();
+    const len = r.u8();
+    const title = new TextDecoder().decode(r.bytes(len));
+    out.push({ startNs: start100ns * 100n, endNs: -1n, title });
+  }
+  return out;
+}
+
 export async function openMp4(source) {
   const size = BigInt(await source.getSize());
   if (size < 8n) throw new Error("fichier trop petit pour MP4");
@@ -127,6 +149,14 @@ export async function openMp4(source) {
     else if (b.type === "trak") trakPayloads.push(moov.subarray(s, e));
     else if (b.type === "mvex") trex = parseMvex(moov, s, e);
   }
+  let chapters = [];
+  const udta = findChild(moov, 0, moov.length, "udta");
+  if (udta) {
+    const chpl = findChild(moov, udta.start, udta.end, "chpl");
+    if (chpl) {
+      try { chapters = parseChpl(moov, chpl.start, chpl.end); } catch {}
+    }
+  }
   if (!trakPayloads.length) throw new Error("moov sans trak");
   // Fragments : lit tous les moofs (payloads seuls, pas les mdat).
   const moofs = [];
@@ -136,9 +166,14 @@ export async function openMp4(source) {
     const buf = await source.read(t.payload, Number(t.size) - t.hdr);
     moofs.push({ buf, off: t.off }); // off = début du moof (base par défaut)
   }
+  const parsedTraks = trakPayloads.map((tp) => parseTrak(tp, 0, tp.length));
+  const chapterTrackIds = new Set();
+  for (const tr of parsedTraks) {
+    for (const id of tr.chapterRefs ?? []) chapterTrackIds.add(id);
+  }
   const tracks = [];
-  for (const tp of trakPayloads) {
-    const tr = parseTrak(tp, 0, tp.length);
+  for (const tr of parsedTraks) {
+    if (chapterTrackIds.has(tr.tkhd.id)) continue; // piste de chapitres QT
     const kind = tr.hdlr === "vide" ? "video"
       : tr.hdlr === "soun" ? "audio"
       : (tr.hdlr === "text" || tr.hdlr === "sbtl" || tr.hdlr === "subt") ? "subtitle"
@@ -278,6 +313,7 @@ export async function openMp4(source) {
     kind: "mp4",
     tracks,
     durationNs,
+    chapters,
     mp4readPos: readPos,
     fileSize: size,
     fragmented: moofs.length > 0,

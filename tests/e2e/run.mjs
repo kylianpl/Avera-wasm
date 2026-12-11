@@ -549,6 +549,23 @@ async function scenarioUi(browser, name) {
   check("UI: chapitres sur la timeline", chapterUi.markers === 3, `${chapterUi.markers} marqueurs`);
   check("UI: bulle timestamp + chapitre", chapterUi.show && /Middle/.test(chapterUi.tip), chapterUi.tip);
 
+  // MP4 (chpl Nero) : mêmes marqueurs, et la piste texte `chap` ne doit pas
+  // apparaître comme un sous-titre.
+  await openPlayer(page, FIX("mp4-avc-aac-chapters.mp4"), "&capture=1");
+  const mp4bar = await page.locator("#progressBar").boundingBox();
+  await page.mouse.move(mp4bar.x + mp4bar.width * 0.55, mp4bar.y + 3);
+  await page.waitForTimeout(200);
+  const mp4Ui = await page.evaluate(() => ({
+    markers: document.querySelectorAll(".chapter-marker").length,
+    tip: document.getElementById("timeTooltip")?.textContent ?? "",
+    subs: document.querySelectorAll("#subtitleTracks .track-row").length,
+    tracks: document.querySelectorAll("#audioTracks .track-row").length,
+  }));
+  check("UI: chapitres MP4 (chpl)", mp4Ui.markers === 3 && /Middle/.test(mp4Ui.tip),
+    `${mp4Ui.markers} marqueurs · ${mp4Ui.tip}`);
+  check("UI: piste chap MP4 masquée", mp4Ui.subs === 1 && mp4Ui.tracks === 1,
+    `subs=${mp4Ui.subs} audio=${mp4Ui.tracks}`);
+
   check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return initial;

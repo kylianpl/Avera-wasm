@@ -333,7 +333,7 @@ export async function ff_init_demuxer_file(lib, name) {
       kind: "mp4",
       lib, name, size: v.size, segOff: 0n, segEnd: v.size,
       timecodeScale: 1000000n, durationNs: opened.durationNs,
-      tracks: opened.tracks, chapters: [],
+      tracks: opened.tracks, chapters: opened.chapters ?? [],
       cues: null, cuesScanned: true, seekEntries: [],
       readPos: opened.mp4readPos, firstClusterOff: opened.mp4readPos,
       eof: false, mp4: opened,
