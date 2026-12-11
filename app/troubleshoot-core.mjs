@@ -516,3 +516,184 @@ export function diagnose(input) {
     links: [],
   };
 }
+
+// --- interactive Linux HEVC wizard -----------------------------------------
+export const GPUS = [
+  ["auto", "Auto-detect / not sure"],
+  ["intel", "Intel (iGPU)"],
+  ["amd", "AMD (Radeon)"],
+  ["nvidia", "NVIDIA"],
+  ["software", "Software / llvmpipe"],
+  ["other", "Other / unknown"],
+];
+
+export const SESSIONS = [
+  ["auto", "Auto / not sure"],
+  ["wayland", "Wayland"],
+  ["x11", "X11"],
+];
+
+export function detectGpu(renderer = "") {
+  const s = String(renderer).toLowerCase();
+  if (/llvmpipe|softpipe|swiftshader|software/i.test(s)) return "software";
+  if (/nvidia|nouveau|geforce|quadro|rtx/i.test(s)) return "nvidia";
+  if (/amd|radeon|ati |gcn|rdna/i.test(s)) return "amd";
+  if (/intel|mesa intel|iris|uhd|hd graphics/i.test(s)) return "intel";
+  return "other";
+}
+
+function linuxPackages(distro, gpu) {
+  const p = {
+    arch: {
+      intel: "sudo pacman -S libva-utils intel-media-driver\n# older Intel (Gen7/8): libva-intel-driver",
+      amd: "sudo pacman -S libva-utils libva-mesa-driver",
+      nvidia: "sudo pacman -S libva-utils libva-nvidia-driver",
+      software: "sudo pacman -S libva-utils mesa",
+    },
+    fedora: {
+      intel: "sudo dnf install libva-utils intel-media-driver",
+      amd: "sudo dnf install libva-utils mesa-va-drivers",
+      nvidia: "sudo dnf install libva-utils libva-nvidia-driver\n# libva-nvidia-driver is in RPM Fusion; enable it first if needed.",
+      software: "sudo dnf install libva-utils mesa-dri-drivers",
+    },
+    debian: {
+      intel: "sudo apt install vainfo intel-media-va-driver-non-free\n# older Intel: intel-media-va-driver or i965-va-driver",
+      amd: "sudo apt install vainfo mesa-va-drivers",
+      nvidia: "sudo apt install vainfo libnvidia-vaapi-driver\n# package name can be libva-nvidia-driver on some releases",
+      software: "sudo apt install vainfo mesa-va-drivers",
+    },
+    ubuntu: {
+      intel: "sudo apt install vainfo intel-media-va-driver-non-free\n# older Intel: intel-media-va-driver or i965-va-driver",
+      amd: "sudo apt install vainfo mesa-va-drivers",
+      nvidia: "sudo apt install vainfo libnvidia-vaapi-driver\n# package name can be libva-nvidia-driver on some releases",
+      software: "sudo apt install vainfo mesa-va-drivers",
+    },
+    opensuse: {
+      intel: "sudo zypper install libva-utils intel-media-driver",
+      amd: "sudo zypper install libva-utils libva-vdpau-driver",
+      nvidia: "sudo zypper install libva-utils nvidia-vaapi-driver\n# enable the NVIDIA/Packman repository if the package is missing",
+      software: "sudo zypper install libva-utils Mesa",
+    },
+  };
+  return p[distro]?.[gpu] ?? [
+    "# Package names vary by distribution. Search for:",
+    "#   vainfo, libva, intel-media-driver / mesa-va-drivers / nvidia-vaapi-driver",
+  ].join("\n");
+}
+
+function linuxDriverHint(gpu) {
+  if (gpu === "intel") return "LIBVA_DRIVER_NAME=iHD vainfo\n# very old Intel: LIBVA_DRIVER_NAME=i965 vainfo";
+  if (gpu === "amd") return "LIBVA_DRIVER_NAME=radeonsi vainfo";
+  if (gpu === "nvidia") return "LIBVA_DRIVER_NAME=nvidia vainfo\n# nvidia-vaapi-driver may also need: NVD_BACKEND=direct";
+  if (gpu === "software") return "# llvmpipe/SwiftShader: no hardware HEVC; use the WASM fallback.";
+  return "vainfo\n# If it fails, try LIBVA_DRIVER_NAME=iHD / radeonsi / nvidia.";
+}
+
+function chromiumFlags(gpu, session) {
+  const lines = [
+    "# Try ONE line at a time, then restart Chromium. Remove it if it breaks rendering.",
+    "chromium --enable-features=VaapiVideoDecodeLinuxGL",
+    "chromium --enable-features=VaapiVideoDecoder --use-gl=angle --use-angle=gl",
+  ];
+  if (session === "wayland") {
+    lines.push("# Wayland: if the GL path is unstable, try --ozone-platform=wayland with the same feature.");
+  }
+  if (gpu === "nvidia") {
+    lines.push("# NVIDIA: nvidia-vaapi-driver often needs NVD_BACKEND=direct in the environment.");
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Interactive Linux HEVC setup wizard. Returns null outside the useful scope.
+ * Steps use the same shape as diagnose(): kind "command" or "prefs".
+ */
+export function hevcGuide(input = {}) {
+  const browser = input.browser || "other";
+  const distro = input.distro || "linux-other";
+  const gpu = input.gpu && input.gpu !== "auto" ? input.gpu : "other";
+  const session = input.session || "auto";
+  const firefox = ["firefox", "esr", "librewolf", "floorp", "waterfox", "zen"].includes(browser);
+  const chromium = ["chromium", "chrome", "edge", "opera", "vivaldi", "brave", "angelfish"].includes(browser);
+  if (!["arch", "debian", "ubuntu", "fedora", "opensuse", "linux-other"].includes(distro)) return null;
+  if (!firefox && !chromium) return null;
+
+  const steps = [];
+  steps.push({
+    title: "1. Identify the GPU and the driver in use",
+    text: "Run these commands in a terminal. The kernel driver line matters: i915/xe = Intel, amdgpu = AMD, nvidia/nouveau = NVIDIA.",
+    kind: "command",
+    value: "lspci -nnk | grep -A3 -E 'VGA|3D|Display'\necho \"session: $XDG_SESSION_TYPE\"\nglxinfo -B 2>/dev/null | head -20",
+  });
+
+  if (gpu === "other") {
+    steps.push({
+      title: "2. Choose your GPU above",
+      text: "The wizard needs the vendor to pick the VA-API package. If you are unsure, paste the `lspci` output into a search or use the auto-detected value.",
+    });
+  } else {
+    steps.push({
+      title: `2. Install the VA-API driver (${gpu})`,
+      text: "This is the piece that exposes HEVC decoding to the browser. Package names differ slightly by release; nothing here changes your media files.",
+      kind: "command",
+      value: linuxPackages(distro, gpu),
+    });
+    steps.push({
+      title: "3. Verify that VA-API exposes HEVC",
+      text: "Expected: VAProfileHEVCMain and/or VAProfileHEVCMain10. If vainfo fails, try the driver hint below.",
+      kind: "command",
+      value: "vainfo\n# expected profiles include VAProfileHEVCMain / VAProfileHEVCMain10\n" + linuxDriverHint(gpu),
+    });
+  }
+
+  if (chromium) {
+    steps.push({
+      title: "4. Check Chromium before changing flags",
+      text: "Open chrome://gpu and search for `Video Acceleration Information`. You want `Decode hevc main` (and main10). Then open chrome://media-internals while playing: the decoder should be `VaapiVideoDecoder`, not `FFmpegVideoDecoder`.",
+      kind: "command",
+      value: "chrome://gpu\nchrome://media-internals",
+    });
+    steps.push({
+      title: "5. Only if chrome://gpu still says software",
+      text: "Chromium on Linux only supports HEVC through VA-API. These flags are version-dependent; test one at a time and keep a note of what you changed.",
+      kind: "command",
+      value: chromiumFlags(gpu, session),
+    });
+    steps.push({
+      title: "6. If it still fails",
+      text: "Copy these values into a bug report: GPU model, kernel driver, `vainfo` output, the `Decode hevc` line from chrome://gpu, Chromium version and session type. That is enough to tell driver vs browser gating apart.",
+      kind: "command",
+      value: "chromium --version\nuname -r\nvainfo | grep -i hevc",
+    });
+  } else {
+    steps.push({
+      title: "4. Enable HEVC in Firefox",
+      text: "Firefox 137+ enables HEVC playback on Linux by default, but WebCodecs HEVC is behind a second pref. Open about:config, accept the risk, search each key, set it to true, then reload the player.",
+      kind: "prefs",
+      value: "media.hevc.enabled = true\ndom.media.webcodecs.h265.enabled = true",
+    });
+    steps.push({
+      title: "5. Verify in about:support",
+      text: "Open about:support → Media → Codec Support. HEVC should report hardware decoding supported when VA-API is working. If the pref is missing entirely, the Firefox build is too old or a fork hid it.",
+      kind: "command",
+      value: "about:support\n# Media → Codec Support → HEVC: Hardware Decoding",
+    });
+    steps.push({
+      title: "6. Forks (LibreWolf, Floorp, Waterfox, Zen)",
+      text: "They share the Firefox keys, but RFP/FPP can hide WebCodecs or reset prefs. Exempt only the player hostname, or select the fork above for the exact keys.",
+    });
+  }
+
+  steps.push({
+    title: "Nothing is permanent",
+    text: "Remove the package or the flag and set the pref back to false to undo everything. A software fallback is still available in the player, so a failed attempt does not break playback.",
+  });
+
+  return {
+    title: firefox ? "Firefox HEVC checklist (Linux)" : "Chromium HEVC checklist (Linux)",
+    summary: "Follow the steps in order. Each command is copy/paste; stop as soon as the player reports hardware HEVC.",
+    steps,
+    animation: firefox ? "./hevc-about-config.webp" : null,
+    links: [["Chromium HEVC guide", "https://github.com/StaZhu/enable-chromium-hevc-hardware-decoding"]],
+  };
+}

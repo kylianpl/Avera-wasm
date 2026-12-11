@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   detectBrowser, detectOs, compareVersions, normalizeFeatures, diagnose,
+  detectGpu, hevcGuide,
 } from "../app/troubleshoot-core.mjs";
 
 const FEATURES = (over = {}) => ({
@@ -164,4 +165,34 @@ test("unknown browser without WebCodecs is blocked", () => {
   const r = run("other", { videoDecoder: false, videoFrame: false, h264: false }, { version: "1" });
   assert.equal(r.severity, "blocked");
   assert.match(r.title, /WebCodecs/i);
+});
+
+test("detectGpu: vendor strings", () => {
+  assert.equal(detectGpu("ANGLE (Intel, Mesa Intel(R) UHD Graphics 620, OpenGL 4.6)"), "intel");
+  assert.equal(detectGpu("AMD Radeon RX 6800 (radeonsi, navi21)"), "amd");
+  assert.equal(detectGpu("NVIDIA GeForce RTX 4070/PCIe/SSE2"), "nvidia");
+  assert.equal(detectGpu("llvmpipe (LLVM 18.1, 256 bits)"), "software");
+  assert.equal(detectGpu(""), "other");
+});
+
+test("hevcGuide: Chromium Linux gets packages, verification and flags", () => {
+  const g = hevcGuide({ browser: "chromium", distro: "arch", gpu: "amd", session: "wayland" });
+  assert.match(g.title, /Chromium HEVC/i);
+  assert.ok(g.steps.some((s) => s.kind === "command" && /libva-mesa-driver/.test(s.value)));
+  assert.ok(g.steps.some((s) => s.kind === "command" && /VAProfileHEVCMain/.test(s.value)));
+  assert.ok(g.steps.some((s) => s.kind === "command" && /VaapiVideoDecodeLinuxGL/.test(s.value)));
+  assert.ok(g.steps.some((s) => /chrome:\/\/gpu/.test(s.value || "")));
+});
+
+test("hevcGuide: Firefox Linux gets the pref and animation", () => {
+  const g = hevcGuide({ browser: "firefox", distro: "fedora", gpu: "intel" });
+  assert.match(g.title, /Firefox HEVC/i);
+  assert.ok(g.steps.some((s) => s.kind === "prefs" && /media\.hevc\.enabled/.test(s.value)));
+  assert.ok(g.steps.some((s) => s.kind === "prefs" && /dom\.media\.webcodecs\.h265\.enabled/.test(s.value)));
+  assert.equal(g.animation, "./hevc-about-config.webp");
+});
+
+test("hevcGuide: outside Linux/browser scope returns null", () => {
+  assert.equal(hevcGuide({ browser: "chromium", distro: "windows", gpu: "intel" }), null);
+  assert.equal(hevcGuide({ browser: "safari", distro: "macos", gpu: "other" }), null);
 });

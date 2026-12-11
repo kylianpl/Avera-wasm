@@ -738,6 +738,30 @@ async function scenarioTroubleshoot(browser, name) {
   v = await verdict();
   check("dépannage: Firefox HEVC -> préf", v.badge === "Warning" && /dom\.media\.webcodecs\.h265\.enabled/.test(v.text), `${v.badge} ${v.title}`);
 
+  await open("browser=chromium&distro=arch&gpu=amd&session=wayland");
+  const guide = await page.evaluate(() => ({
+    hidden: document.getElementById("hevcGuideCard").classList.contains("hidden"),
+    title: document.getElementById("guideTitle").textContent,
+    steps: document.querySelectorAll("#guideSteps .step").length,
+    text: document.getElementById("guideSteps").innerText,
+    anim: document.getElementById("guideAnimation").classList.contains("hidden"),
+  }));
+  check("dépannage: guide Chromium HEVC interactif",
+    !guide.hidden && /Chromium HEVC/i.test(guide.title) && guide.steps >= 6 &&
+      /VaapiVideoDecodeLinuxGL/.test(guide.text) && guide.anim === true,
+    `${guide.title} steps=${guide.steps}`);
+  await open("browser=firefox&distro=arch&gpu=intel");
+  const fguide = await page.evaluate(() => ({
+    hidden: document.getElementById("hevcGuideCard").classList.contains("hidden"),
+    anim: document.getElementById("guideAnimation").classList.contains("hidden"),
+    img: document.getElementById("guideImage").naturalWidth,
+    text: document.getElementById("guideSteps").innerText,
+  }));
+  check("dépannage: guide Firefox + WebP animé",
+    !fguide.hidden && fguide.anim === false && fguide.img > 0 &&
+      /dom\.media\.webcodecs\.h265\.enabled/.test(fguide.text),
+    `anim=${fguide.anim} img=${fguide.img}`);
+
   await page.goto(`${BASE}/app/webkitgtk-sab.html`, { waitUntil: "load", timeout: 30000 });
   const tutorial = await page.evaluate(() => document.body.innerText);
   check("tuto WebKitGTK SAB: commande JSC", tutorial.includes("JSC_useSharedArrayBuffer=true") && /epiphany/i.test(tutorial), "");

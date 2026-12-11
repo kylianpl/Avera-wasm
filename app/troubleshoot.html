@@ -57,6 +57,9 @@
   details { margin-top: 12px; color: #9a9a9a; font-size: 13px; }
   .links a { display: inline-block; margin-right: 14px; }
   .muted { color: #8a8a8a; font-size: 13px; }
+  .guide-anim { margin: 14px 0 0; }
+  .guide-anim img { display: block; width: 100%; max-width: 760px; border: 1px solid #303030; border-radius: 8px; background: #0b0b0b; }
+  .guide-anim figcaption { color: #8a8a8a; font-size: 12px; margin-top: 6px; }
   .hidden { display: none !important; }
   @media (max-width: 640px) { body { padding: 14px; } }
 </style>
@@ -92,6 +95,14 @@
         <label for="distro">Distribution / OS</label>
         <select id="distro"></select>
       </div>
+      <div style="flex:0 1 180px">
+        <label for="gpu">GPU</label>
+        <select id="gpu"></select>
+      </div>
+      <div style="flex:0 1 150px">
+        <label for="session">Session</label>
+        <select id="session"></select>
+      </div>
       <div style="flex:0 1 160px">
         <label for="version">Version (if known)</label>
         <input id="version" placeholder="e.g. 153.0" />
@@ -111,6 +122,16 @@
     <div class="links" id="links"></div>
   </div>
 
+  <div class="card hidden" id="hevcGuideCard" aria-live="polite">
+    <h2 id="guideTitle" style="margin-top:0">HEVC hardware checklist</h2>
+    <p class="muted" id="guideSummary"></p>
+    <div id="guideSteps"></div>
+    <figure class="guide-anim hidden" id="guideAnimation">
+      <img id="guideImage" src="./hevc-about-config.webp" alt="Animated guide: open about:config, search dom.media.webcodecs.h265.enabled, toggle it to true and reload the player." />
+      <figcaption>Illustration: Firefox about:config → <code>dom.media.webcodecs.h265.enabled</code> → true → reload. Nothing here is permanent.</figcaption>
+    </figure>
+  </div>
+
   <p class="muted">
     Full matrix and verified notes: <a href="https://git.kytech.fr/Kylian/avera-wasm/src/branch/main/BROWSERS.md">BROWSERS.md</a>.
     Preferences are changed in <code>about:config</code> (Firefox family) or the browser settings; commands are copy/paste only.
@@ -119,7 +140,8 @@
 
 <script type="module">
 import {
-  BROWSERS, DISTROS, detectBrowser, detectOs, normalizeFeatures, diagnose,
+  BROWSERS, DISTROS, GPUS, SESSIONS, detectBrowser, detectOs, detectGpu,
+  normalizeFeatures, diagnose, hevcGuide,
 } from "./troubleshoot-core.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -139,6 +161,8 @@ function fillSelect(el, options, value) {
 
 fillSelect($("browser"), BROWSERS, forcedBrowser || "auto");
 fillSelect($("distro"), DISTROS, forcedDistro || "auto");
+fillSelect($("gpu"), GPUS, params.get("gpu") || "auto");
+fillSelect($("session"), SESSIONS, params.get("session") || "auto");
 if (forcedVersion) $("version").value = forcedVersion;
 
 let detected = { browser: "other", engine: "unknown", version: "", os: "unknown" };
@@ -169,9 +193,17 @@ async function detectFeatures() {
     offscreenCanvas: typeof OffscreenCanvas,
   };
   let webgl2 = false;
+  let renderer = "";
   try {
     const c = document.createElement("canvas");
-    webgl2 = !!c.getContext("webgl2");
+    const gl = c.getContext("webgl2");
+    webgl2 = !!gl;
+    if (gl) {
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      renderer = ext
+        ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+        : gl.getParameter(gl.RENDERER);
+    }
   } catch {}
   const h264 = await canVideo("avc1.42E01E");
   const hevc = await canVideo("hvc1.1.6.L93.B0");
@@ -186,6 +218,7 @@ async function detectFeatures() {
     } catch (e) { audioAac = String(e?.message ?? e); }
   }
   raw.webgl2 = webgl2;
+  raw.renderer = renderer;
   raw.h264 = h264;
   raw.hevc = hevc;
   raw.av1 = av1;
@@ -214,6 +247,7 @@ function renderDetected(raw) {
     fact("SharedArrayBuffer", f.sab ? "available" : "missing", f.sab),
     fact("Cross-origin isolated", f.coi ? "yes" : "no", f.coi),
     fact("WebGL2", f.webgl2 ? "yes" : "no", f.webgl2),
+    fact("GPU renderer", raw.renderer || "unknown"),
   ];
   $("features").innerHTML = items.join("");
   $("detectedSummary").textContent =
@@ -261,6 +295,52 @@ function renderVerdict(result) {
   });
 }
 
+function renderGuide(guide) {
+  const card = $("hevcGuideCard");
+  if (!guide) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  $("guideTitle").textContent = guide.title;
+  $("guideSummary").textContent = guide.summary || "";
+  const steps = [];
+  for (const step of guide.steps || []) {
+    const heading = `${step.title ? `<div class="step-title">${esc(step.title)}</div>` : ""}${step.text ? `<div>${esc(step.text)}</div>` : ""}`;
+    if (step.kind === "prefs" || step.kind === "command") {
+      steps.push(`<div class="step">${heading}<div class="prewrap"><button type="button" data-copy>Copy</button><pre>${esc(step.value)}</pre></div></div>`);
+    } else {
+      steps.push(`<div class="step">${heading}</div>`);
+    }
+  }
+  $("guideSteps").innerHTML = steps.join("");
+  $("guideSteps").querySelectorAll("[data-copy]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const pre = button.parentElement.querySelector("pre");
+      try {
+        await navigator.clipboard.writeText(pre.textContent);
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 1500);
+      } catch {
+        button.textContent = "Select manually";
+      }
+    });
+  });
+  const fig = $("guideAnimation");
+  if (guide.animation) {
+    $("guideImage").src = guide.animation;
+    fig.classList.remove("hidden");
+  } else {
+    fig.classList.add("hidden");
+  }
+  const links = $("links");
+  if (guide.links?.length) {
+    links.insertAdjacentHTML("beforeend", guide.links
+      .map(([label, href]) => `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a>`)
+      .join(""));
+  }
+}
+
 function run() {
   if (!features) return;
   const selectedBrowser = $("browser").value;
@@ -277,8 +357,17 @@ function run() {
   $("selectionNote").textContent = note.join(" ");
   const result = diagnose({ browser, distro, version, os: detected.os, features });
   renderVerdict(result);
+  renderGuide(hevcGuide({
+    browser,
+    distro,
+    gpu: $("gpu").value,
+    session: $("session").value,
+    version,
+  }));
   params.set("browser", selectedBrowser);
   params.set("distro", $("distro").value);
+  params.set("gpu", $("gpu").value);
+  params.set("session", $("session").value);
   if ($("version").value.trim()) params.set("version", $("version").value.trim());
   else params.delete("version");
   history.replaceState(null, "", `?${params.toString()}`);
@@ -300,11 +389,17 @@ async function init() {
 
   features = await detectFeatures();
   renderDetected(features);
+  if (!params.get("gpu") && features.renderer) {
+    const gpu = detectGpu(features.renderer);
+    if (gpu !== "other") $("gpu").value = gpu;
+  }
   run();
 }
 
 $("browser").addEventListener("change", run);
 $("distro").addEventListener("change", run);
+$("gpu").addEventListener("change", run);
+$("session").addEventListener("change", run);
 $("version").addEventListener("input", run);
 $("redetect").addEventListener("click", async () => {
   features = await detectFeatures();
