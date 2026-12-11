@@ -1,6 +1,6 @@
 # UI redesign
 
-Status: design brief for issue #27. Slices 1–3 largely implemented (tokens/shell, overlay controls, SVG icons, click/double-click, wheel volume, rich track list with preloaded flags/quality labels, Shift-only technical details, chapters/timestamp tooltip, settings/context menu, fullscreen, 100% default volume); timeline drag/PiP/subtitle settings/storyboard/mobile audit remain.
+Status: implemented. Tokens/shell, overlay controls, SVG icons, click/double-click, wheel volume, rich tracks with preloaded flags and Shift-only details, chapters/tooltip, timeline drag + keyboard + ARIA, subtitle size/position and ASS per-run styles, PiP, stats for nerds, demo input (drop/picker/URL + CORS help), optional storyboard sidecar, and the mobile grid are in place. Remaining work is tracked in separate issues.
 
 Reference: [movi-player](https://github.com/MrUjjwalG/movi-player).
 
