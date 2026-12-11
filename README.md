@@ -19,6 +19,8 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 - **Packet queue** with byte budget (60 packets / 16 MiB max)
 - **`queueMicrotask`-based pipeline pump** — no `setTimeout(fn, 0)` in hot paths
 - Dynamic stream switching (video/audio track selection)
+- **ASS/SSA** via libass/WASM (fonts, colours, positioning, vector drawing)
+- **Bitmap subtitles** PGS and VobSub via FFmpeg/WASM
 - In-player browser help for HEVC/software decoding (Firefox, LibreWolf)
 - Browser troubleshooting page (`app/troubleshoot.html`): detects the
   browser/codecs, asks for the distro, and gives steps (Fedora RPM Fusion,

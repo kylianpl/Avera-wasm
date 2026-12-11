@@ -990,20 +990,85 @@ async function scenarioSubs(browser, name) {
     s.value = "3"; s.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await page.waitForTimeout(900);
-  await seekTo(page, 0.3);
-  await page.waitForTimeout(500);
-  const txt2 = await page.evaluate(() => document.getElementById("subtitleOverlay").innerText);
-  check("cue ASS affichée (override retiré)", txt2.includes("Hello bold world"), JSON.stringify(txt2));
-  const assStyle = await page.evaluate(() =>
-    [...document.querySelectorAll("#subtitleOverlay span")].map((s) => ({
-      text: s.textContent,
-      weight: s.style.fontWeight,
-    })));
-  check("styles ASS appliqués par segment",
-    assStyle.some((r) => /bold/.test(r.text) && r.weight === "700"),
-    JSON.stringify(assStyle).slice(0, 160));
+  await seekTo(page, 0.5);
+  await page.waitForTimeout(1500);
+  const assUi = await page.evaluate(() => ({
+    canvas: document.getElementById("subtitleCanvas").classList.contains("show"),
+    text: getComputedStyle(document.getElementById("subtitleOverlay")).display,
+    ink: window.__advancedSubtitleInk ?? 0,
+    mode: window.__advancedSubtitleInkMode ?? null,
+  }));
+  check("ASS: renderer libass actif", assUi.canvas && assUi.mode === "ass",
+    `ink=${assUi.ink} mode=${assUi.mode}`);
+  check("ASS: overlay texte masqué", assUi.text === "none", assUi.text);
   await ctx.close();
-  return { txt, txt2 };
+  return { txt, assUi };
+}
+
+async function scenarioAdvancedSubs(browser, name) {
+  console.log(`\n== [${name}] sous-titres ASS (libass) + PGS bitmap`);
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await page.addInitScript(INIT);
+
+  const pickSubtitle = async () => {
+    const idx = await page.evaluate(() =>
+      [...document.querySelectorAll("#subtitleStream option")]
+        .map((o) => Number(o.value)).find((v) => v >= 0));
+    await page.evaluate((i) => {
+      const s = document.getElementById("subtitleStream");
+      s.value = String(i);
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    }, idx);
+    return idx;
+  };
+
+  await openPlayer(page, FIX("mkv-ass-vector.mkv"), "&capture=1");
+  const assIdx = await pickSubtitle();
+  await page.click("#playStopButton");
+  await page.waitForTimeout(1500);
+  await page.waitForFunction(() => window.__advancedSubtitleInk > 0, null, { timeout: 20000 });
+  const assUi = await page.evaluate(() => ({
+    canvas: document.getElementById("subtitleCanvas").classList.contains("show"),
+    text: getComputedStyle(document.getElementById("subtitleOverlay")).display,
+    ink: window.__advancedSubtitleInk,
+    mode: window.__advancedSubtitleInkMode,
+  }));
+  check("ASS: libass rend une frame", assIdx >= 0 && assUi.canvas && assUi.ink > 0 && assUi.mode === "ass",
+    `idx=${assIdx} ink=${assUi.ink} mode=${assUi.mode}`);
+  check("ASS: overlay texte masqué", assUi.text === "none", assUi.text);
+
+  await openPlayer(page, FIX("mkv-pgs.mkv"), "&capture=1");
+  const pgsIdx = await pickSubtitle();
+  await page.click("#playStopButton");
+  await page.waitForTimeout(1500);
+  await page.waitForFunction(() => window.__advancedSubtitleInk > 0, null, { timeout: 20000 });
+  const pgsUi = await page.evaluate(() => ({
+    canvas: document.getElementById("subtitleCanvas").classList.contains("show"),
+    ink: window.__advancedSubtitleInk,
+    mode: window.__advancedSubtitleInkMode,
+  }));
+  check("PGS: bitmap rendu", pgsIdx >= 0 && pgsUi.canvas && pgsUi.ink > 0 && pgsUi.mode === "bitmap",
+    `idx=${pgsIdx} ink=${pgsUi.ink} mode=${pgsUi.mode}`);
+
+  await openPlayer(page, FIX("mkv-vobsub.mkv"), "&capture=1");
+  const vobIdx = await pickSubtitle();
+  await page.click("#playStopButton");
+  await page.waitForTimeout(5500);
+  await page.waitForFunction(() => window.__advancedSubtitleInk > 0, null, { timeout: 20000 });
+  const vobUi = await page.evaluate(() => ({
+    ink: window.__advancedSubtitleInk,
+    mode: window.__advancedSubtitleInkMode,
+  }));
+  check("VobSub: bitmap rendu", vobIdx >= 0 && vobUi.ink > 0 && vobUi.mode === "bitmap",
+    `idx=${vobIdx} ink=${vobUi.ink}`);
+
+  check("sous-titres avancés: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return { assUi, pgsUi };
 }
 
 async function scenarioFallback(browser, name) {
@@ -1141,6 +1206,7 @@ for (const name of BROWSERS) {
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);
     if (SCENARIO === "all" || SCENARIO === "sw") entry.sw = await scenarioSw(browser, name);
     if (SCENARIO === "all" || SCENARIO === "fallback") entry.fallback = await scenarioFallback(browser, name);
+    if (SCENARIO === "all" || SCENARIO === "advanced") entry.advanced = await scenarioAdvancedSubs(browser, name);
   } catch (e) {
     check(`scénario ${name}`, false, e.message.split("\n")[0]);
   } finally {

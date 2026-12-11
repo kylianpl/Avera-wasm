@@ -88,6 +88,17 @@
 - The controller watchdog remains at 6 GB; large subtitle scans (>200 MiB)
   are skipped.
 
+## Advanced subtitles (2026-12-11)
+
+- ASS/SSA now renders through libass/WASM in a dedicated worker on an
+  OffscreenCanvas: fonts, colours, positioning, vector drawing and karaoke
+  styles. Default font is Liberation Sans; ASS font attachments can be added
+  later.
+- PGS and VobSub render through an FFmpeg/WASM bitmap decoder, including
+  Matroska zlib-compressed packets. Both share the subtitle canvas and are
+  selected automatically from the track family.
+- Text tracks (SRT/WebVTT) keep the lightweight HTML overlay.
+
 ## Next experiments (not backlog issues)
 
 - **WebKit2GTK staging**: try a newer staging build (2.55/2.56) after the

@@ -49,6 +49,7 @@ class MediaWorker {
     this.audioStreamIndex = -1;
     this.subtitleStreamIndex = -1;
     this.subtitleCues = [];
+    this._subMode = "text";
     this.packet = null;
 
     this.availableStreams = [];
@@ -610,6 +611,8 @@ class MediaWorker {
     this._subScanToken = (this._subScanToken ?? 0) + 1;
     this.subtitleCues = [];
     this.subtitleStreamIndex = -1;
+    this._subMode = "text";
+    self.postMessage({ type: "subtitleMode", mode: "text" });
     this._subParser = null;
     this._subProgress = new Map();
     this._subProgressLogged = false;
@@ -1192,23 +1195,49 @@ class MediaWorker {
     try { this._subScan?.terminate(); } catch {}
     this._subScan = null;
     if (streamIndex === -1 || streamIndex == null) {
+      this._subMode = "text";
+      self.postMessage({ type: "subtitleMode", mode: "text" });
       self.postMessage({ type: "subtitleCues", cues: [] });
       return;
     }
     const st = this.streams[streamIndex];
     const family = st?.codecpar?.family ?? "";
-    const parse = family === "srt" ? parseSrtPacket
-      : family === "ass" ? parseAssStyledPacket
-      : family === "tx3g" ? parseTx3gSample : null;
-    if (!parse) {
-      console.warn(`[sub] unsupported family: ${family || "?"} (text only v1)`);
+    const vs = this.availableStreams?.video?.find((v) => v.selected) ?? this.availableStreams?.video?.[0];
+    const advanced = family === "ass" || family === "pgs" || family === "vobsub";
+    let parse = null;
+    if (advanced) {
+      this._subMode = family === "ass" ? "ass" : "bitmap";
+      this._subParser = null;
+      this._subFamily = family;
+      const header = st.codecpar?.extradata ?? st.codecpar?.codecPrivate ?? null;
+      self.postMessage({
+        type: "subtitleMode",
+        mode: this._subMode,
+        family,
+        header,
+        width: family === "ass"
+          ? (Number(vs?.width ?? 0) || 1920)
+          : (Number(st.codecpar?.width ?? 0) || Number(vs?.width ?? 0) || 1920),
+        height: family === "ass"
+          ? (Number(vs?.height ?? 0) || 1080)
+          : (Number(st.codecpar?.height ?? 0) || Number(vs?.height ?? 0) || 1080),
+      });
       self.postMessage({ type: "subtitleCues", cues: [] });
-      return;
+      console.info(`[sub] ${family} → ${this._subMode} renderer`);
+    } else {
+      this._subMode = "text";
+      self.postMessage({ type: "subtitleMode", mode: "text" });
+      parse = family === "srt" ? parseSrtPacket
+        : family === "ass" ? parseAssStyledPacket
+        : family === "tx3g" ? parseTx3gSample : null;
+      if (!parse) {
+        console.warn(`[sub] unsupported family: ${family || "?"} (text only v1)`);
+        self.postMessage({ type: "subtitleCues", cues: [] });
+        return;
+      }
+      this._subParser = parse;
+      this._subFamily = family;
     }
-    // Progressive cues: the normal playback reads return subtitle packets too,
-    // so cues appear while the full scan is still downloading the file.
-    this._subParser = parse;
-    this._subFamily = family;
 
     // Large remote files: skip the full scan (it doubles the download and can
     // take minutes). Progressive cues are collected from the playback reads;
@@ -1237,16 +1266,28 @@ class MediaWorker {
         const d = e.data;
         if (token !== this._subScanToken || this._subScan !== worker) return;
         if (d?.type === "cues") {
-          const cues = [];
-          for (const p of d.packets ?? []) {
-            const c = packetToCue(p, parse(p.data));
-            if (c) cues.push(c);
+          if (this._subMode === "ass" || this._subMode === "bitmap") {
+            const chunks = [];
+            for (const p of d.packets ?? []) {
+              const tbN = Number(p.time_base_num ?? 1);
+              const tbD = Number(p.time_base_den ?? 1000000000);
+              const ticksToMs = (v) => Number(v ?? 0) * tbN / tbD * 1000;
+              chunks.push({ data: p.data, startMs: ticksToMs(p.pts), durationMs: ticksToMs(p.duration) });
+            }
+            if (chunks.length) self.postMessage({ type: "subtitleChunks", chunks });
+            console.log(`[sub] track ${streamIndex} (${family}): ${chunks.length} bitmap/ASS chunks`);
+          } else {
+            const cues = [];
+            for (const p of d.packets ?? []) {
+              const c = packetToCue(p, parse(p.data));
+              if (c) cues.push(c);
+            }
+            cues.sort((a, b) => a.startNs - b.startNs);
+            this.subtitleCues = cues;
+            this._subProgress = new Map(cues.map((c) => [this.subCueKey(c), c]));
+            console.log(`[sub] track ${streamIndex} (${family}): ${cues.length} cues in ${d.ms} ms`);
+            self.postMessage({ type: "subtitleCues", cues });
           }
-          cues.sort((a, b) => a.startNs - b.startNs);
-          this.subtitleCues = cues;
-          this._subProgress = new Map(cues.map((c) => [this.subCueKey(c), c]));
-          console.log(`[sub] track ${streamIndex} (${family}): ${cues.length} cues in ${d.ms} ms`);
-          self.postMessage({ type: "subtitleCues", cues });
         } else if (d?.type === "error") {
           console.warn("[sub] scan failed:", d.error);
           self.postMessage({ type: "subtitleCues", cues: [] });
@@ -2124,7 +2165,9 @@ class MediaWorker {
         videoIdx: this.videoStreamIndex,
         audioIdx: this.audioStreamIndex,
         audioFirst: !!(opts && opts.audioFirst),
-        subIdx: this.subtitleStreamIndex >= 0 && this._subParser ? this.subtitleStreamIndex : -1,
+        subIdx: this.subtitleStreamIndex >= 0 &&
+          (this._subParser || this._subMode === "ass" || this._subMode === "bitmap")
+          ? this.subtitleStreamIndex : -1,
       });
       this._readRpcMs = performance.now() - tRpc;
       this._readRpcs = (this._readRpcs ?? 0) + 1;
@@ -2152,7 +2195,21 @@ class MediaWorker {
       this.enqueuePacket("audio", packet);
       gotPackets = true;
     }
-    if (r.subtitles?.length && this._subParser && this.subtitleStreamIndex >= 0) {
+    if (r.subtitles?.length && this.subtitleStreamIndex >= 0 &&
+        (this._subMode === "ass" || this._subMode === "bitmap")) {
+      const chunks = [];
+      for (const packet of r.subtitles) {
+        const tbN = Number(packet.time_base_num ?? 1);
+        const tbD = Number(packet.time_base_den ?? 1000000000);
+        const ticksToMs = (v) => Number(v ?? 0) * tbN / tbD * 1000;
+        chunks.push({
+          data: packet.data,
+          startMs: ticksToMs(packet.pts),
+          durationMs: ticksToMs(packet.duration),
+        });
+      }
+      if (chunks.length) self.postMessage({ type: "subtitleChunks", chunks });
+    } else if (r.subtitles?.length && this._subParser && this.subtitleStreamIndex >= 0) {
       let added = false;
       for (const packet of r.subtitles) {
         let cue = null;

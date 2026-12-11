@@ -86,3 +86,15 @@ WebAssembly decode-only de FFmpeg 8.1.2 (`aac`/`opus` et `h264`,
 source <https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz>, non modifiée).
 Les ponts C `bridge.c` sont originaux (ISC). Recettes exactes :
 `vendor/aacopus/BUILD.md` et `vendor/h264/BUILD.md`.
+
+`packages/sw-decode/vendor/bitmap/` est un build WebAssembly decode-only des
+décodeurs de sous-titres bitmap FFmpeg `pgssub` (PGS) et `dvdsub` (VobSub)
+(FFmpeg 8.1.2, **LGPL-2.1-or-later**, source non modifiée). Pont C original
+(ISC) ; recette dans `vendor/bitmap/BUILD.md`.
+
+`packages/sw-decode/vendor/libass/` est un build WebAssembly de libass 0.17.5
+(**ISC**) avec FreeType (FTL/GPLv2), FriBidi 1.0.16 (LGPL-2.1+) et HarfBuzz
+(MIT). Pont C original (ISC) ; recette dans `vendor/libass/BUILD.md`.
+`app/fonts/LiberationSans-*.ttf` viennent de Liberation Fonts (licence SIL
+Open Font License, voir `app/fonts/LICENSE`) et servent de police par défaut
+au rendu ASS ; les polices embarquées du fichier restent prioritaires.

@@ -69,6 +69,8 @@ FFmpeg/WASM decoders:
 | TrueHD | `vendor/truehd` | float32 |
 | MPEG-4 ASP/H.263/DivX/MJPEG | `vendor/mp4v` | I420 |
 | MPEG-2 | `vendor/mpeg2` | I420 |
+| ASS/SSA | `vendor/libass` | libass + FreeType/FriBidi/HarfBuzz, full styles/positioning/vector |
+| PGS / VobSub | `vendor/bitmap` | FFmpeg `pgssub`/`dvdsub`, zlib ContentEncoding |
 | PCM | `vendor/pcm` | integer/float |
 
 `?fallback=1` forces the software path for codecs that have a fallback

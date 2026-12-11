@@ -349,6 +349,10 @@ document.addEventListener("DOMContentLoaded", async function () {
   // Le seek n'a rien à refaire (temps absolus) ; l'overlay suit getMediaTime().
   let subtitleCues = [];
   let chapters = [];
+  let advancedSubtitleWorker = null;
+  let advancedSubtitleMode = "text";
+  let advancedSubtitleTimer = null;
+  const subtitleCanvas = document.getElementById("subtitleCanvas");
 
   function escapeHtml(s) {
     return String(s ?? "")
@@ -356,6 +360,68 @@ document.addEventListener("DOMContentLoaded", async function () {
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function advancedSubtitleDimensions() {
+    const v = availableStreams?.video?.find((s) => s.selected) ?? availableStreams?.video?.[0];
+    return {
+      width: Number(v?.width) || 1920,
+      height: Number(v?.height) || 1080,
+    };
+  }
+  function setAdvancedSubtitle(mode, payload = {}) {
+    advancedSubtitleMode = mode || "text";
+    window.__advancedSubtitleInk = 0;
+    window.__advancedSubtitleInkMode = mode || "text";
+    if (mode && mode !== "text") {
+      subtitleCanvas?.classList.add("show");
+      const dims = advancedSubtitleDimensions();
+      const init = {
+        type: advancedSubtitleWorker ? "setMode" : "init",
+        mode,
+        width: dims.width,
+        height: dims.height,
+        header: payload.header ?? null,
+        family: payload.family ?? null,
+        fonts: ["./fonts/LiberationSans-Regular.ttf", "./fonts/LiberationSans-Bold.ttf"],
+      };
+      if (!advancedSubtitleWorker) {
+        advancedSubtitleWorker = new Worker("subtitle-render-worker.js", { type: "module" });
+        advancedSubtitleWorker.onmessage = (e) => {
+          if (e.data?.type === "ink") {
+            window.__advancedSubtitleInk = e.data.pixels;
+            window.__advancedSubtitleInkMode = e.data.mode;
+          } else if (e.data?.type === "error") {
+            console.warn("[subtitle-render]", e.data.error);
+          }
+        };
+        advancedSubtitleWorker.onerror = (e) => console.warn("[subtitle-render-worker]", e.message ?? e);
+        const off = subtitleCanvas.transferControlToOffscreen();
+        advancedSubtitleWorker.postMessage({ ...init, canvas: off }, [off]);
+      } else {
+        advancedSubtitleWorker.postMessage(init);
+      }
+      if (!advancedSubtitleTimer) {
+        advancedSubtitleTimer = setInterval(() => {
+          if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) return;
+          advancedSubtitleWorker.postMessage({ type: "render", timeMs: getMediaTime() * 1000 });
+        }, 100);
+      }
+    } else {
+      subtitleCanvas?.classList.remove("show");
+      advancedSubtitleWorker?.postMessage({ type: "setMode", mode: "text" });
+    }
+  }
+  function forwardSubtitleChunks(chunks) {
+    if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) return;
+    for (const c of chunks ?? []) {
+      advancedSubtitleWorker.postMessage({
+        type: "chunk",
+        data: c.data,
+        startMs: c.startMs,
+        durationMs: c.durationMs,
+      });
+    }
   }
 
   function subtitleCueKey(c) {
@@ -374,6 +440,10 @@ document.addEventListener("DOMContentLoaded", async function () {
   function updateSubtitleOverlay(currentSeconds) {
     const ov = document.getElementById("subtitleOverlay");
     if (!ov) return;
+    if (advancedSubtitleMode !== "text") {
+      if (ov.style.display !== "none") { ov.style.display = "none"; ov.innerHTML = ""; }
+      return;
+    }
     const tNs = currentSeconds * 1e9;
     let hit = null;
     for (const c of subtitleCues) {
@@ -665,6 +735,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       lastOffsetMediaTime = 0;
     }
 
+    setAdvancedSubtitle("text");
     totalTime = 0;
     mediaClockStartSeconds = 0;
     mediaClockStartTime = performance.now() + performance.timeOrigin;
@@ -1850,7 +1921,13 @@ document.addEventListener("DOMContentLoaded", async function () {
       updateSubtitleOverlay(getMediaTime());
       renderAllTracks();
       renderChapters();
+    } else if (e.data.type === "subtitleMode") {
+      setAdvancedSubtitle(e.data.mode, e.data);
+      updateSubtitleOverlay(getMediaTime());
+    } else if (e.data.type === "subtitleChunks") {
+      forwardSubtitleChunks(e.data.chunks);
     } else if (e.data.type === "subtitleCues") {
+      if (advancedSubtitleMode !== "text") return;
       subtitleCues = e.data.cues ?? [];
       subtitleCues.sort((a, b) => a.startNs - b.startNs);
       updateSubtitleOverlay(getMediaTime());
