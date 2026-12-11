@@ -24,7 +24,8 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
   browser/codecs, asks for the distro, and gives steps (Fedora RPM Fusion,
   ESR updates, LibreWolf/RFP, WebKitGTK SAB, Ladybird)
 
-See [BROWSERS.md](./BROWSERS.md) for WebCodecs/HEVC support, LibreWolf
+See [STREAMING.md](./STREAMING.md) for the direct-Range vs proxy decision,
+and [BROWSERS.md](./BROWSERS.md) for WebCodecs/HEVC support, LibreWolf
 fingerprinting protections, the exact `about:config` settings, and the
 tested browser matrix.
 

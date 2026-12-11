@@ -700,9 +700,9 @@ document.addEventListener("DOMContentLoaded", async function () {
       });
       if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
       try { await res.body?.cancel(); } catch {}
-      return null;
+      return { error: null, status: res.status };
     } catch (e) {
-      return e?.message || String(e);
+      return { error: e?.message || String(e), status: 0 };
     }
   }
   async function loadManualUrl() {
@@ -721,16 +721,18 @@ document.addEventListener("DOMContentLoaded", async function () {
       sourceWarning.textContent = "Only http(s) URLs (or local files) are supported.";
       return;
     }
+    let rangeStatus = 206;
     if (u.origin !== location.origin) {
-      const err = await probeRemote(u);
-      if (err) {
-        showCorsWarning(u, err);
+      const probe = await probeRemote(u);
+      if (probe.error) {
+        showCorsWarning(u, probe.error);
         return;
       }
+      rangeStatus = probe.status;
     }
     sourceWarning.hidden = true;
     addSource(u.href, decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || u.host));
-    setSourceMeta(u.origin);
+    setSourceMeta(`${u.origin} · ${rangeStatus === 206 ? "Range OK" : "Range ignored (seeking may be slow)"}`);
   }
   function clearCurrentSource() {
     const opt = videoSelect.selectedOptions?.[0];
@@ -974,6 +976,10 @@ document.addEventListener("DOMContentLoaded", async function () {
         userAgent: navigator.userAgent,
         platform: navigator.platform ?? null,
         sharedArrayBuffer: HAS_SAB,
+        heap: (() => {
+          const m = performance.memory;
+          return m ? { used: m.usedJSHeapSize, limit: m.jsHeapSizeLimit } : null;
+        })(),
       },
     };
   }
@@ -1053,6 +1059,9 @@ document.addEventListener("DOMContentLoaded", async function () {
         statRow("SAB", s.browser.sharedArrayBuffer ? "yes" : "no", s.browser.sharedArrayBuffer ? "ok" : "warn"),
         statRow("Render", `${s.render.backend ?? "?"} · drawn ${s.render.drawn ?? "?"} · replaced ${s.render.replaced ?? "?"}`),
         statRow("FPS", fps ?? "—"),
+        statRow("JS heap", s.browser.heap
+          ? `${fmtBytes(s.browser.heap.used)} / ${fmtBytes(s.browser.heap.limit)}`
+          : "—"),
       ]),
     ];
     statsBody.replaceChildren(...sections);
