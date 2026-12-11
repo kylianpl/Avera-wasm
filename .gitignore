@@ -1,17 +1,17 @@
 node_modules/
 *.log
-# Médias beta locaux (gros binaires, non versionnés ; voir media/ README)
+# Local beta media (large binaries, not versioned; see media/ README)
 /media/*.mkv
 /media/*.mp4
 !/media/.gitkeep
-# Certs TLS locaux (générés, cf. mpv-web server/gencerts.sh)
+# Local TLS certs (generated, see mpv-web server/gencerts.sh)
 /server/certs/*
 !/server/certs/.gitkeep
-# Builds WASM (reproductibles : wasm-pack build crates/mkv-demux)
+# WASM builds (reproducible: wasm-pack build crates/mkv-demux)
 /packages/demux-wasm/web/
 /packages/demux-wasm/nodejs/
 
-# Build Rust local (cache + binaires, non versionné)
+# Local Rust build (cache + binaries, not versioned)
 /target/
 
 # Demo release artifact + demo-only sample list
