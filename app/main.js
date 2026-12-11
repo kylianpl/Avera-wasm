@@ -675,6 +675,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       video: event.target.value || null,
       file: localSourceFiles.get(event.target.value) ?? null,
       wasm: new URLSearchParams(location.search).get("nowasm") !== "1",
+      forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
     });
   renderWorker.postMessage({ type: "clear" });
   void loadStoryboardFor(event.target.value);
@@ -1668,6 +1669,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       video: document.getElementById("video").value || null,
       wasm: wantWasm,
       forceSW,
+      forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
       sabAvailable: HAS_SAB,
       rawFrames: new URLSearchParams(location.search).get("raw") === "1",
       renderPort: avChannel.port1,
@@ -1701,13 +1703,15 @@ document.addEventListener("DOMContentLoaded", async function () {
           const rawCodec = e.data.codec || "video";
           const codec = /^(hvc1|hev1)/i.test(rawCodec)
             ? "HEVC"
-            : rawCodec.toUpperCase();
+            : /^avc[13]/i.test(rawCodec)
+              ? "H.264"
+              : rawCodec.toUpperCase();
           const res = e.data.width && e.data.height
             ? ` (${e.data.width}x${e.data.height})` : "";
           text.textContent =
             `${codec}${res} is decoded in software (WASM) in this browser: ` +
             "playback may be slow, especially above 1080p. " +
-            "A browser with hardware HEVC support, or a lower-resolution source, will play smoother.";
+            "A browser with hardware decoding support for this codec, or a lower-resolution source, will play smoother.";
           notice.style.display = "flex";
         } else {
           notice.style.display = "none";

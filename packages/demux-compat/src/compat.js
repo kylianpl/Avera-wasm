@@ -1049,7 +1049,22 @@ export async function ff_init_decoder(codec_id, codecpar) {
       console.log(`[sw-dec] software decoder ${decoder} enabled (WASM FFmpeg)`);
       return [null, ctx, {}, {}];
     }
-    throw new Error(`SW fallback non migré pour ${name} (Phase 4 : HEVC + (E)AC3/DTS/TrueHD + PCM + MPEG-4/H.263/MJPEG/MPEG-2)`);
+    if (name === "aac") {
+      const ctx = await SW.createAACSession(codecpar);
+      console.log("[sw-dec] software AAC decoder enabled (WASM FFmpeg)");
+      return [null, ctx, {}, {}];
+    }
+    if (name === "opus") {
+      const ctx = await SW.createOpusSession(codecpar);
+      console.log("[sw-dec] software Opus decoder enabled (WASM FFmpeg)");
+      return [null, ctx, {}, {}];
+    }
+    if (name === "h264") {
+      const ctx = await SW.createH264Session(codecpar);
+      console.log("[sw-dec] software H.264 decoder enabled (WASM FFmpeg)");
+      return [null, ctx, {}, {}];
+    }
+    throw new Error(`SW fallback non migré pour ${name} (Phase 4 : HEVC + (E)AC3/DTS/TrueHD + PCM + MPEG-4/H.263/MJPEG/MPEG-2 + AAC/Opus/H.264)`);
   }
   const ctx = await SW.createHEVCSession(codecpar);
   console.log("[sw-dec] libde265: HEVC software decoding enabled (WASM)");

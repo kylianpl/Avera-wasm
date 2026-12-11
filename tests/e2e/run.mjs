@@ -261,6 +261,7 @@ async function statsFrom(page) {
       driftMax: drift.length ? Math.max(...drift.map(Math.abs)) : 0,
       driftSamples: drift.length,
       vFed: last.vFed ?? 0, vOut: last.vOut ?? 0,
+      aFed: last.aFed ?? 0, aOut: last.aOut ?? 0,
       posted: last.posted ?? 0, staleDropped: last.staleDropped ?? 0,
       drawn: lastRender.drawn ?? 0, replaced: lastRender.replaced ?? 0,
       fps: lag.length ? lag[lag.length - 1].fps : null,
@@ -1005,6 +1006,38 @@ async function scenarioSubs(browser, name) {
   return { txt, txt2 };
 }
 
+async function scenarioFallback(browser, name) {
+  console.log(`\n== [${name}] fallbacks logiciels AAC/Opus + H.264`);
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await page.addInitScript(INIT);
+
+  await openPlayer(page, FIX("mp4-avc-aac.mp4"), "&fallback=1&capture=1");
+  await play(page);
+  await page.waitForTimeout(1600);
+  const h264 = await statsFrom(page);
+  check("fallback H.264 WASM: frames", h264.vDec === "wasm" && h264.vOut >= 10,
+    `vDec=${h264.vDec} out=${h264.vOut} fed=${h264.vFed}`);
+  check("fallback AAC WASM: audio", h264.aOut >= 10,
+    `aOut=${h264.aOut} aFed=${h264.aFed}`);
+
+  await openPlayer(page, FIX("mkv-vp9-opus.mkv"), "&fallback=1&capture=1");
+  await play(page);
+  await page.waitForTimeout(1600);
+  const opus = await statsFrom(page);
+  check("fallback Opus WASM: audio", opus.aOut >= 10,
+    `aOut=${opus.aOut} aFed=${opus.aFed}`);
+  check("fallback: VP9 reste WebCodecs", opus.vDec === "webcodecs",
+    `vDec=${opus.vDec}`);
+
+  check("fallback: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return { h264, opus };
+}
+
 async function scenarioSw(browser, name) {
   console.log(`\n== [${name}] décodage logiciel HEVC (hevc-sample.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
@@ -1107,6 +1140,7 @@ for (const name of BROWSERS) {
     if (SCENARIO === "all" || SCENARIO === "hdr") entry.hdr = await scenarioHdr(browser, name);
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);
     if (SCENARIO === "all" || SCENARIO === "sw") entry.sw = await scenarioSw(browser, name);
+    if (SCENARIO === "all" || SCENARIO === "fallback") entry.fallback = await scenarioFallback(browser, name);
   } catch (e) {
     check(`scénario ${name}`, false, e.message.split("\n")[0]);
   } finally {

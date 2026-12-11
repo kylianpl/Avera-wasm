@@ -323,6 +323,7 @@ class MediaWorker {
   async init(data) {
     if (data && data.wasm !== undefined) this._wantWasm = !!data.wasm;
     if (data && data.forceSW !== undefined) this._forceSW = !!data.forceSW;
+    if (data && data.forceFallback !== undefined) this._forceFallback = !!data.forceFallback;
     if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
     if (data && data.demuxPort) this.demuxPort = data.demuxPort;
     if (data && data.renderPort) {
@@ -349,6 +350,7 @@ class MediaWorker {
       this.libav = null; // force la réinit (change de backend parse)
     }
     if (data && data.forceSW !== undefined) this._forceSW = !!data.forceSW;
+    if (data && data.forceFallback !== undefined) this._forceFallback = !!data.forceFallback;
     if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
     this.cancelRenderLoop();
     this.isPlaying = false;
@@ -1330,7 +1332,9 @@ class MediaWorker {
     } else {
       console.info("[audio] AudioDecoder unavailable → LibAV.js fallback");
     }
-    if (audioWebCodecsSupported) {
+    const forceFallbackAudio = this._forceFallback &&
+      /^(mp4a|opus|ac-3|ec-3|dts|pcm)/i.test(audioConfig.codec || "");
+    if (audioWebCodecsSupported && !forceFallbackAudio) {
       this.audioUseWebCodecs = true;
       this.WCAudioDecoder = new AudioDecoder({
         output: this.bufferAudioSamples.bind(this),
@@ -1347,6 +1351,7 @@ class MediaWorker {
       });
       this.WCAudioDecoder.configure(audioConfig);
     } else {
+      if (forceFallbackAudio) console.log("[audio] fallback forced (?fallback=1)");
       await this.setupFallbackAudioDecoder();
     }
     self.postMessage({
@@ -1458,7 +1463,9 @@ class MediaWorker {
     const vs = this.availableStreams.video.find(
       (v) => v.index === this.videoStreamIndex,
     );
-    if (webCodecsSupported) {
+    const forceFallbackVideo = this._forceFallback &&
+      /^(avc1|avc3|hvc1|hev1|mp4v|h263|mjpeg|mpeg2video)/i.test(videoConfig.codec || "");
+    if (webCodecsSupported && !forceFallbackVideo) {
       this.videoUseWebCodecs = true;
       this.WCVideoDecoder = new VideoDecoder({
         output: this.bufferVideoFrame.bind(this),
@@ -1479,6 +1486,7 @@ class MediaWorker {
         );
       }
     } else {
+      if (forceFallbackVideo) console.log("[video] fallback forced (?fallback=1)");
       console.warn(
         `[video] ${videoConfig.codec} not supported by WebCodecs → WASM software decoder (slow)`,
       );
@@ -2236,6 +2244,7 @@ class MediaWorker {
           this._vFed = (this._vFed ?? 0) + 1;
           this.WCVideoDecoder.decode(new EncodedVideoChunk(chunk));
         } else {
+          this._vFed = (this._vFed ?? 0) + 1;
           const frames = await this.libav.ff_decode_multi(
             this.VideoDecoderCodecContext,
             this.VideoDecoderPacket,
@@ -2553,6 +2562,7 @@ class MediaWorker {
           this.WCAudioDecoder.decode(new EncodedAudioChunk(chunk));
         } else {
           if (!this.AudioDecoderCodecContext) return;
+          this._aFed = (this._aFed ?? 0) + 1;
           var frames = await this.libav.ff_decode_multi(
             this.AudioDecoderCodecContext,
             this.AudioDecoderPacket,

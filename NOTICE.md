@@ -79,3 +79,10 @@ acceptés). Utilisé comme décodeur logiciel de secours TrueHD
 Panayiotis Lipiridis, voir `app/flags/LICENSE`). Utilisés uniquement comme
 petits indicateurs de langue dans la liste des pistes ; aucune autre
 dépendance au projet.
+
+`packages/sw-decode/vendor/aacopus/` et `vendor/h264/` embarquent des builds
+WebAssembly decode-only de FFmpeg 8.1.2 (`aac`/`opus` et `h264`,
+`libavcodec` + `libavutil` + `libswresample`, licence **LGPL-2.1-or-later** ;
+source <https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz>, non modifiée).
+Les ponts C `bridge.c` sont originaux (ISC). Recettes exactes :
+`vendor/aacopus/BUILD.md` et `vendor/h264/BUILD.md`.
