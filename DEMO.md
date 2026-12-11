@@ -13,6 +13,12 @@ une dépendance compromise donne donc de l'exécution de code sur l'hôte :
 défacement, minage, scan réseau, lecture de fichiers lisibles, usage du token
 du runner. Même avec des tags protégés, c'est une surface d'attaque inutile.
 
+Un runner **Docker** (`docker://node:current-trixie`, label `ubuntu-latest`)
+est déjà mieux : le job tourne dans un conteneur, pas directement sur l'hôte.
+Il voit son workspace et le réseau, mais pas `/srv/avera` si tu ne le montes
+pas. C'est le mode recommandé pour le workflow de **publication** ; la machine
+de démo, elle, ne fait que tirer l'artefact.
+
 Le modèle propre :
 
 - le runner CI (séparé, idéalement éphémère/en conteneur) **ne touche jamais**
@@ -102,15 +108,21 @@ médias gitignorés).
 `.forgejo/workflows/release.yml` :
 
 - déclenché sur `push` d'un tag `v*` (et manuellement avec un tag) ;
-- `runs-on: self-hosted` : un runner **séparé de la démo** (machine dédiée,
-  conteneur éphémère ou runner hébergé) ;
+- `runs-on: ubuntu-latest` : adapte le label à ton instance. Un runner
+  **Docker** (`docker://node:current-trixie`) exécute le job dans un
+  conteneur : c'est déjà mieux que le mode host. Le conteneur doit avoir
+  Node/git/`tar`/`sha256sum`/`curl` (c'est le cas de `node:current-trixie`).
+  `wasm-pack`/Rust sont optionnels : sans eux, `build-dist.mjs` utilise le
+  fallback JS du démux (avertissement) ; une étape commentée permet de les
+  installer. Le job ne monte pas `/srv/avera` et ne déploie pas : il publie
+  seulement vers Forgejo.
 - `permissions: contents: write` + `RELEASE_TOKEN` = token de job
   (ou secret `FORGEJO_RELEASE_TOKEN` si l'instance ne l'accorde pas) ;
 - tests unitaires, build, `tar` + `sha256`, création de la release Forgejo et
   upload des deux assets. Aucune étape de déploiement.
 
-Prérequis du runner : Node ≥ 22, git, `tar`, `sha256sum`. `wasm-pack` + Rust
-sont optionnels (sinon fallback JS). Le gate E2E complet n'est pas inclus par
+Prérequis du runner : Node ≥ 22, git, `tar`, `sha256sum`, `curl`.
+`wasm-pack` + Rust sont optionnels (sinon fallback JS). Le gate E2E complet n'est pas inclus par
 défaut (médias gitignorés + Playwright) ; les scénarios **fixtures** (`sync`,
 `subs`, `advanced`) peuvent être ajoutés sur un runner qui a Chromium.
 
@@ -123,7 +135,8 @@ la release : pratique en dev, à éviter depuis un runner host sur la démo.
 
 ## Déploiement pull sur la machine de démo
 
-Installe le script et un timer systemd :
+Prérequis de la machine de démo : `curl`, `tar`, `sha256sum`, `python3`
+(parsing JSON). Installe le script et un timer systemd :
 
 ```sh
 install -m 755 tools/demo-pull-deploy.sh /usr/local/bin/avera-demo-pull

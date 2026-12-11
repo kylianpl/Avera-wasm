@@ -27,7 +27,13 @@ permissions:
 
 jobs:
   publish:
-    runs-on: self-hosted
+    # The instance provides an `ubuntu-latest` Docker runner backed by
+    # docker://node:current-trixie. The job runs in that container; Node,
+    # git, tar, sha256sum and curl are present. A Docker job is not "host
+    # mode": it does not see /srv/avera and this workflow only publishes
+    # release assets (the demo host pulls them). If your runner uses another
+    # label, change it here.
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -40,6 +46,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # Optional: rebuild the Rust demux WASM. Without it, build-dist.mjs
+      # warns and the app uses the JS demux fallback. Uncomment if the runner
+      # has Rust or if you want the WASM path in the demo:
+      # - name: Install Rust + wasm-pack
+      #   run: |
+      #     curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
+      #     . "$HOME/.cargo/env"
+      #     rustup target add wasm32-unknown-unknown
+      #     cargo install wasm-pack --locked
 
       - name: Unit tests
         run: node --test tests/
