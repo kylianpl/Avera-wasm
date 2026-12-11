@@ -1,6 +1,6 @@
 # UI redesign
 
-Status: design brief for issue #27. Not implemented yet.
+Status: design brief for issue #27. Slice 1 (tokens, shell, toolbar, responsive/focus) implemented; slices 2–7 pending.
 
 Reference: [movi-player](https://github.com/MrUjjwalG/movi-player).
 

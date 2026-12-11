@@ -6,196 +6,401 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>AVera Player</title>
         <style>
+            :root {
+                color-scheme: dark;
+                --av-bg: #07080b;
+                --av-surface: #12141a;
+                --av-surface-2: #1a1d26;
+                --av-border: rgba(255,255,255,.09);
+                --av-border-strong: rgba(255,255,255,.18);
+                --av-text: #f2f3f5;
+                --av-text-2: #a3a8b3;
+                --av-text-3: #6f7480;
+                --av-accent: #6f8cff;
+                --av-accent-hover: #8fa4ff;
+                --av-accent-soft: rgba(111,140,255,.14);
+                --av-ok: #4ade80;
+                --av-warn: #fbbf24;
+                --av-danger: #f87171;
+                --av-space-1: 4px;
+                --av-space-2: 8px;
+                --av-space-3: 12px;
+                --av-space-4: 16px;
+                --av-space-5: 24px;
+                --av-space-6: 32px;
+                --av-font: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+                --av-mono: ui-monospace, "JetBrains Mono", monospace;
+                --av-text-sm: 12px;
+                --av-text-md: 14px;
+                --av-text-lg: 16px;
+                --av-r-sm: 6px;
+                --av-r-md: 10px;
+                --av-r-lg: 16px;
+                --av-r-pill: 999px;
+                --av-dur-1: 120ms;
+                --av-dur-2: 200ms;
+                --av-ease: cubic-bezier(.2,.9,.25,1);
+                --av-btn: 44px;
+                --av-btn-mobile: 40px;
+                --av-focus: 0 0 0 2px var(--av-bg), 0 0 0 4px var(--av-accent);
+            }
+            * { box-sizing: border-box; }
+            html { min-height: 100%; }
             body {
                 margin: 0;
+                min-height: 100vh;
                 display: flex;
-                flex-direction: column;
-                align-items: center;
-                height: 100vh;
-                background-color: #000;
+                justify-content: center;
+                align-items: flex-start;
+                padding: clamp(12px, 2.5vw, 32px);
+                background:
+                    radial-gradient(1200px 600px at 50% -10%, #141a2a 0%, transparent 60%),
+                    var(--av-bg);
+                color: var(--av-text);
+                font-family: var(--av-font);
+                font-size: var(--av-text-md);
                 overflow-x: hidden;
-                color: white;
             }
-            * {
-                box-sizing: border-box;
+            .player-shell {
+                width: min(1180px, 100%);
+                container-type: inline-size;
             }
-            .control-button {
-                margin-top: 10px;
-                padding: 8px 16px;
-                font-size: 16px;
-                cursor: pointer;
-                background-color: #f44336;
-                color: white;
-                border: none;
-                border-radius: 4px;
+            .player-topbar {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: var(--av-space-3);
+                margin-bottom: var(--av-space-2);
+                padding: 0 var(--av-space-1);
             }
-            .control-button.paused {
-                background-color: #4caf50;
+            .brand {
+                display: flex;
+                align-items: center;
+                gap: 9px;
+                font-size: 15px;
+                font-weight: 600;
+                letter-spacing: .01em;
             }
-            .control-button:disabled {
-                background-color: #888;
-                cursor: not-allowed;
+            .brand b { color: var(--av-text-2); font-weight: 500; }
+            .brand-dot {
+                width: 10px;
+                height: 10px;
+                border-radius: 50%;
+                background: var(--av-accent);
+                box-shadow: 0 0 16px var(--av-accent);
+            }
+            .top-actions a, .player-footer a {
+                color: var(--av-text-2);
+                text-decoration: none;
+                font-size: var(--av-text-sm);
+                border-bottom: 1px solid transparent;
+            }
+            .top-actions a:hover, .player-footer a:hover { color: var(--av-accent-hover); border-bottom-color: var(--av-accent); }
+            .player-stage {
+                position: relative;
+                overflow: hidden;
+                background: #000;
+                border: 1px solid var(--av-border);
+                border-radius: var(--av-r-lg);
+                box-shadow: 0 18px 50px rgba(0,0,0,.45);
             }
             #videoCanvas {
-                border: 1px solid #ff0481;
-                max-width: 100%;
-            }
-            #lagStats {
-                position: fixed;
-                bottom: 10px;
-                right: 10px;
-                padding: 10px;
-                background-color: #f8f8f8;
-                color: #333;
-                border: 1px solid #ddd;
-                border-radius: 5px;
-                font-family: monospace;
-                z-index: 1000;
-                margin-bottom: calc(env(safe-area-inset-bottom) + 20px);
-            }
-            .lag-high {
-                color: red;
-            }
-            .lag-medium {
-                color: orange;
-            }
-            .lag-normal {
-                color: green;
-            }
-            .controls {
-                margin-top: 10px;
-                display: flex;
-                align-items: center;
-                gap: 10px;
-                justify-content: center;
-            }
-            #progressBar {
-                position: relative;
+                display: block;
                 width: 100%;
-                height: 10px;
-                margin: 0 20px;
-                background-color: #555;
-                border-radius: 5px;
-                cursor: pointer;
-                overflow: hidden;
+                height: auto;
+                background: #000;
             }
-            #progress {
-                position: absolute;
-                top: 0;
-                left: 0;
-                height: 100%;
-                width: 0%;
-                background-color: #f44336;
-                border-radius: 5px;
-            }
-
-            #credit {
-                font-size: 14px;
-                font-style: italic;
-                color: #999;
-                max-width: 80%;
-                text-align: center;
-                justify-self: center;
-            }
-
             .loader {
-                border: 8px solid #f3f3f3; /* Light grey */
-                border-top: 8px solid #3498db; /* Blue */
-                border-radius: 50%;
-                width: 60px;
-                height: 60px;
-                animation: spin 2s linear infinite;
+                position: absolute;
                 top: 50%;
                 left: 50%;
-                position: absolute;
+                width: 38px;
+                height: 38px;
+                margin: -19px 0 0 -19px;
+                border: 3px solid rgba(255,255,255,.15);
+                border-top-color: var(--av-accent);
+                border-radius: 50%;
+                animation: spin 900ms linear infinite;
+                display: block;
             }
-
+            #noVideoOverlay, #subtitleOverlay {
+                position: absolute;
+                inset: 0;
+                display: none;
+                align-items: center;
+                justify-content: center;
+            }
+            #noVideoOverlay {
+                background: #090a0d;
+                color: var(--av-text-3);
+                font-size: 20px;
+                letter-spacing: .02em;
+            }
+            #subtitleOverlay {
+                inset: auto 0 6% 0;
+                display: none;
+                padding: 0 6%;
+                text-align: center;
+                pointer-events: none;
+                font-family: var(--av-font);
+                font-size: clamp(15px, 2.1cqw, 24px);
+                line-height: 1.35;
+                color: #fff;
+                text-shadow: 0 1px 2px #000, 0 0 6px #000;
+            }
             .notice {
                 display: none;
                 align-items: center;
-                gap: 12px;
-                margin: 8px 0;
+                gap: var(--av-space-3);
+                margin: var(--av-space-2) 0 0;
                 padding: 10px 14px;
-                border-radius: 6px;
-                background: #3a2d00;
-                border: 1px solid #7a5c00;
+                border-radius: var(--av-r-sm);
+                border: 1px solid rgba(251,191,36,.3);
+                background: rgba(251,191,36,.08);
                 color: #ffe8a3;
-                font-family: sans-serif;
-                font-size: 14px;
+                font-size: 13px;
                 line-height: 1.4;
             }
             .notice button {
                 margin-left: auto;
                 flex: none;
-                background: transparent;
-                border: 1px solid #7a5c00;
-                color: #ffe8a3;
-                border-radius: 4px;
                 padding: 4px 10px;
+                border-radius: var(--av-r-sm);
+                border: 1px solid rgba(251,191,36,.35);
+                background: transparent;
+                color: #ffe8a3;
                 cursor: pointer;
+                font: inherit;
+                font-size: 12px;
             }
-            .notice button:hover { background: #7a5c00; }
+            .notice button:hover { background: rgba(251,191,36,.15); }
+            .player-toolbar {
+                display: flex;
+                flex-direction: column;
+                gap: var(--av-space-3);
+                margin-top: var(--av-space-3);
+                padding: var(--av-space-3) var(--av-space-4);
+                border: 1px solid var(--av-border);
+                border-radius: var(--av-r-md);
+                background: linear-gradient(180deg, rgba(255,255,255,.035), transparent 60%), var(--av-surface);
+            }
+            .timeline-row { display: flex; align-items: center; }
+            #progressBar {
+                position: relative;
+                width: 100%;
+                height: 6px;
+                margin: 0;
+                background: rgba(255,255,255,.12);
+                border-radius: var(--av-r-pill);
+                cursor: pointer;
+                overflow: hidden;
+                transition: height var(--av-dur-1) var(--av-ease);
+            }
+            #progressBar:hover, #progressBar:focus-visible { height: 9px; }
+            #progress {
+                position: absolute;
+                inset: 0 auto 0 0;
+                width: 0%;
+                background: linear-gradient(90deg, var(--av-accent), #9b7bff);
+                border-radius: inherit;
+                transition: width 80ms linear;
+            }
+            .transport {
+                display: flex;
+                align-items: center;
+                gap: var(--av-space-3);
+                flex-wrap: wrap;
+            }
+            .control-button {
+                min-width: 78px;
+                height: var(--av-btn);
+                padding: 0 18px;
+                border: 1px solid transparent;
+                border-radius: var(--av-r-pill);
+                background: var(--av-accent);
+                color: #05060a;
+                font: inherit;
+                font-size: 13px;
+                font-weight: 700;
+                cursor: pointer;
+                transition: background var(--av-dur-1) var(--av-ease), transform var(--av-dur-1) var(--av-ease);
+            }
+            .control-button:hover { background: var(--av-accent-hover); }
+            .control-button:active { transform: translateY(1px); }
+            .control-button:not(.paused) { background: var(--av-surface-2); color: var(--av-text); border-color: var(--av-border-strong); }
+            .control-button:disabled { opacity: .45; cursor: not-allowed; }
+            .timecode {
+                display: flex;
+                align-items: baseline;
+                gap: 5px;
+                color: var(--av-text-2);
+                font-family: var(--av-mono);
+                font-size: 12px;
+                font-variant-numeric: tabular-nums;
+            }
+            #currentTime { color: var(--av-text); }
+            .timecode .sep { color: var(--av-text-3); }
+            #currentTime, #duration { font-family: var(--av-mono) !important; }
+            .volume {
+                display: flex;
+                align-items: center;
+                gap: var(--av-space-2);
+                margin-left: auto;
+                min-width: 160px;
+            }
+            .volume-label { color: var(--av-text-3); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+            #volumeControl { width: 110px; accent-color: var(--av-accent); }
+            .source-row, .tracks, .options-row {
+                display: flex;
+                align-items: center;
+                gap: var(--av-space-3);
+                flex-wrap: wrap;
+            }
+            .source-row label, .track > span {
+                color: var(--av-text-3);
+                font-size: 11px;
+                text-transform: uppercase;
+                letter-spacing: .06em;
+                white-space: nowrap;
+            }
+            .source-row select { flex: 1 1 260px; max-width: 520px; }
+            .tracks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            .track { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+            .track select { width: 100%; }
+            select, input[type="range"] {
+                accent-color: var(--av-accent);
+            }
+            select {
+                min-height: 34px;
+                max-width: 100%;
+                padding: 6px 10px;
+                border: 1px solid var(--av-border);
+                border-radius: var(--av-r-sm);
+                background: var(--av-surface-2);
+                color: var(--av-text);
+                font: inherit;
+                font-size: var(--av-text-sm);
+            }
+            select:disabled { opacity: .55; }
+            .options-row { color: var(--av-text-2); font-size: var(--av-text-sm); }
+            .options-row label { display: inline-flex; align-items: center; gap: 7px; }
+            .options-row input { accent-color: var(--av-accent); }
+            .options-row a, .player-footer a { color: var(--av-text-2); }
+            .player-footer {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: var(--av-space-3);
+                padding-top: var(--av-space-2);
+                padding-right: 175px;
+                border-top: 1px solid var(--av-border);
+                font-size: var(--av-text-sm);
+            }
+            #credit { margin: 0; color: var(--av-text-3); font-style: normal; }
+            #lagStats {
+                position: fixed;
+                right: var(--av-space-4);
+                bottom: var(--av-space-4);
+                padding: 9px 11px;
+                border: 1px solid var(--av-border);
+                border-radius: var(--av-r-sm);
+                background: rgba(18,20,26,.92);
+                color: var(--av-text-2);
+                font-family: var(--av-mono);
+                font-size: 10px;
+                line-height: 1.5;
+                z-index: 1000;
+                backdrop-filter: blur(10px);
+                pointer-events: none;
+            }
+            #lagStats > div:first-child { color: var(--av-text-3); }
+            .lag-high { color: var(--av-danger); }
+            .lag-medium { color: var(--av-warn); }
+            .lag-normal { color: var(--av-ok); }
             #codecFixDialog {
                 max-width: 760px;
                 width: calc(100vw - 40px);
-                background: #1b1b1b;
-                color: #eee;
-                border: 1px solid #444;
-                border-radius: 8px;
+                max-height: calc(100vh - 40px);
+                overflow: auto;
+                background: var(--av-surface);
+                color: var(--av-text);
+                border: 1px solid var(--av-border-strong);
+                border-radius: var(--av-r-md);
                 padding: 20px 24px;
-                font-family: sans-serif;
-                font-size: 14px;
+                font-family: var(--av-font);
+                font-size: var(--av-text-md);
                 line-height: 1.5;
             }
-            #codecFixDialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+            #codecFixDialog::backdrop { background: rgba(0,0,0,.7); }
             #codecFixDialog h2 { margin: 0 0 8px; font-size: 18px; }
-            #codecFixDialog h3 { margin: 18px 0 4px; font-size: 15px; color: #ffd479; }
-            #codecFixDialog p { margin: 6px 0; }
-            #codecFixDialog ul { margin: 6px 0 6px 20px; padding: 0; }
-            #codecFixDialog li { margin: 3px 0; }
-            #codecFixDialog code { background: #2c2c2c; padding: 1px 5px; border-radius: 3px; }
+            #codecFixDialog h3 { margin: 18px 0 4px; font-size: 15px; color: var(--av-warn); }
+            #codecFixDialog p { margin: 6px 0; color: var(--av-text-2); }
+            #codecFixDialog ul { margin: 6px 0 6px 20px; padding: 0; color: var(--av-text-2); }
+            #codecFixDialog code { background: var(--av-surface-2); padding: 1px 5px; border-radius: 3px; color: var(--av-text); }
             .pref-block {
                 position: relative;
                 margin: 8px 0;
-                background: #111;
-                border: 1px solid #333;
-                border-radius: 6px;
                 padding: 10px 12px;
-                white-space: pre-wrap;
-                font-family: monospace;
-                font-size: 13px;
+                border: 1px solid var(--av-border);
+                border-radius: var(--av-r-sm);
+                background: #08090c;
                 color: #b8e6b8;
+                font-family: var(--av-mono);
+                font-size: 12px;
+                white-space: pre-wrap;
             }
             .pref-block .copy-pref {
                 position: absolute;
                 top: 6px;
                 right: 6px;
-                background: #333;
-                border: 1px solid #555;
-                color: #eee;
-                border-radius: 4px;
                 padding: 2px 8px;
+                border: 1px solid var(--av-border-strong);
+                border-radius: 4px;
+                background: var(--av-surface-2);
+                color: var(--av-text);
                 cursor: pointer;
-                font-size: 12px;
+                font-size: 11px;
             }
             #codecFixClose {
                 margin-top: 18px;
-                background: #333;
-                border: 1px solid #555;
-                color: #eee;
-                border-radius: 4px;
                 padding: 6px 14px;
+                border: 1px solid var(--av-border-strong);
+                border-radius: var(--av-r-sm);
+                background: var(--av-surface-2);
+                color: var(--av-text);
                 cursor: pointer;
             }
-            .dialog-note { color: #aaa; font-size: 13px; }
-            @keyframes spin {
-                0% {
-                    transform: translate(-50%, -50%) rotate(0deg);
-                }
-                100% {
-                    transform: translate(-50%, -50%) rotate(360deg);
+            .dialog-note { color: var(--av-text-3); font-size: var(--av-text-sm); }
+            :focus-visible {
+                outline: none;
+                box-shadow: var(--av-focus);
+            }
+            @keyframes spin { to { transform: rotate(360deg); } }
+            @container (max-width: 760px) {
+                .transport { gap: var(--av-space-2); }
+                .volume { margin-left: 0; width: 100%; }
+                #volumeControl { flex: 1; width: auto; }
+                .tracks { grid-template-columns: 1fr; }
+                .player-toolbar { padding: var(--av-space-3); }
+                .player-footer { flex-direction: column; align-items: flex-start; }
+            }
+            @container (max-width: 480px) {
+                .player-topbar { margin-bottom: var(--av-space-1); }
+                .control-button { height: var(--av-btn-mobile); min-width: 70px; }
+                .source-row label { display: none; }
+                #lagStats { display: none; }
+            }
+            @media (max-width: 1000px) {
+                #lagStats { display: none; }
+                .player-footer { padding-right: 0; }
+            }
+            @media (prefers-reduced-motion: reduce) {
+                *, *::before, *::after {
+                    animation-duration: .01ms !important;
+                    transition-duration: .01ms !important;
                 }
             }
+
         </style>
     </head>
     <body>
@@ -205,22 +410,27 @@
             addEventListener("error", (e) => window.__averaErrors.push(String(e.message || e.error || e)));
             addEventListener("unhandledrejection", (e) => window.__averaErrors.push("unhandledrejection: " + String(e.reason?.message || e.reason)));
         </script>
-        <div style="position: relative">
-            <canvas id="videoCanvas" width="400" height="300"></canvas>
-            <div class="loader" id="buffering" style="display: block"></div>
-            <div id="noVideoOverlay" style="display: none; position: absolute; inset: 0; background: #111; color: #888; font-family: sans-serif; font-size: 24px; align-items: center; justify-content: center;">No Video</div>
-            <div id="subtitleOverlay" style="display: none; position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; pointer-events: none; font-family: sans-serif; font-size: 22px; line-height: 1.35; color: #fff; text-shadow: 0 1px 2px #000, 0 0 4px #000;"></div>
-        </div>
-        <div id="codecNotice" class="notice" role="status">
-            <span id="codecNoticeText"></span>
-            <button id="codecFixButton" type="button">How to fix</button>
-            <button id="codecNoticeClose" type="button">Dismiss</button>
-        </div>
-        <div id="audioNotice" class="notice" role="status">
-            <span id="audioNoticeText"></span>
-            <button id="audioNoticeClose" type="button">Dismiss</button>
-        </div>
-        <dialog id="codecFixDialog">
+        <main class="player-shell">
+            <header class="player-topbar">
+                <div class="brand"><span class="brand-dot"></span><span>AVera <b>Player</b></span></div>
+                <nav class="top-actions"><a href="./troubleshoot.html">Troubleshooting</a></nav>
+            </header>
+            <section class="player-stage" aria-label="Video player">
+                <canvas id="videoCanvas" width="400" height="300"></canvas>
+                <div class="loader" id="buffering"></div>
+                <div id="noVideoOverlay">No Video</div>
+                <div id="subtitleOverlay"></div>
+            </section>
+            <div id="codecNotice" class="notice" role="status">
+                <span id="codecNoticeText"></span>
+                <button id="codecFixButton" type="button">How to fix</button>
+                <button id="codecNoticeClose" type="button">Dismiss</button>
+            </div>
+            <div id="audioNotice" class="notice" role="status">
+                <span id="audioNoticeText"></span>
+                <button id="audioNoticeClose" type="button">Dismiss</button>
+            </div>
+            <dialog id="codecFixDialog">
             <h2>Enable HEVC decoding</h2>
             <p>
                 This browser is decoding HEVC in software because WebCodecs does
@@ -280,65 +490,44 @@ dom.media.webcodecs.h265.enabled = true</span></div>
             </p>
             <button id="codecFixClose" type="button">Close</button>
         </dialog>
-        <div class="controls" style="width: 100%">
-            <div id="progressBar">
-                <div id="progress"></div>
+            <div class="player-toolbar">
+                <div class="timeline-row">
+                    <div id="progressBar"><div id="progress"></div></div>
+                </div>
+                <div class="transport">
+                    <button id="playStopButton" class="control-button paused" disabled>Play</button>
+                    <div class="timecode"><a id="currentTime">Loading...</a><span class="sep">/</span><a id="duration">Loading...</a></div>
+                    <div class="volume">
+                        <span class="volume-label">Volume</span>
+                        <input type="range" id="volumeControl" min="0" max="1" step="0.01" value="0.01" aria-label="Volume" />
+                    </div>
+                </div>
+                <div class="source-row">
+                    <label for="video">Source</label>
+                    <select id="video"><option disabled selected>Loading samples...</option></select>
+                </div>
+                <div class="tracks">
+                    <label class="track"><span>Video</span><select id="videoStream"><option disabled selected>Loading...</option></select></label>
+                    <label class="track"><span>Audio</span><select id="audioStream"><option disabled selected>Loading...</option></select></label>
+                    <label class="track"><span>Subtitles</span><select id="subtitleStream"><option disabled selected>Loading...</option></select></label>
+                </div>
+                <div class="options-row">
+                    <label title="Force software (CPU) decoding instead of GPU. Workaround for the Firefox &lt;157 padded-H264/VA-API stretch bug; no effect once fixed.">
+                        <input type="checkbox" id="forceSW" />
+                        Software decoding (Firefox #2054811 workaround)
+                    </label>
+                </div>
+                <footer class="player-footer">
+                    <p id="credit"></p>
+                    <a href="./troubleshoot.html">Browser troubleshooting — codecs, distro packages, HEVC</a>
+                </footer>
             </div>
-        </div>
-        <div class="controls">
-            <a id="currentTime" style="font-family: monospace">Loading...</a>
-            :
-            <a id="duration" style="font-family: monospace">Loading...</a>
-            <button id="playStopButton" class="control-button paused" disabled>
-                Play
-            </button>
-            <input
-                type="range"
-                id="volumeControl"
-                min="0"
-                max="1"
-                step="0.01"
-                value="0.01"
-            />
-        </div>
-        <div class="controls">
-            <select id="video">
-                <option disabled selected>Loading samples...</option>
-            </select>
-        </div>
-        <div class="controls">
-            <select id="videoStream">
-                <option disabled selected>Loading...</option>
-            </select>
-            <select id="audioStream">
-                <option disabled selected>Loading...</option>
-            </select>
-            <select id="subtitleStream">
-                <option disabled selected>Loading...</option>
-            </select>
-        </div>
-        <div class="controls">
-            <label style="font-size: 13px" title="Force le décodage software (CPU) au lieu du GPU. Contournement du bug d'étirement vertical Firefox <157 sur H264 paddé (VA-API). Sans effet une fois corrigé.">
-                <input type="checkbox" id="forceSW" />
-                Décodage software (contourne
-                <a href="https://bugzilla.mozilla.org/show_bug.cgi?id=2054811" target="_blank" rel="noopener">Firefox #2054811</a>)
-            </label>
-        </div>
-        <div class="controls">
-            <p id="credit"></p>
-            <p style="font-size: 13px">
-                <a href="./troubleshoot.html">Browser troubleshooting</a>
-                — check codecs, distro packages and HEVC settings.
-            </p>
-        </div>
+        </main>
         <div id="lagStats">
-            <div>
-                🔍 Lag Monitor:
-                <span id="lagStatus" class="lag-normal">Running...</span>
-            </div>
-            <div>FPS: <span id="fpsCounter">--</span></div>
-            <div>Frame Time: <span id="frameTimeCounter">--</span> ms</div>
-            <div>Lag Events: <span id="lagCounter">0</span></div>
+            <div>Lag monitor <span id="lagStatus" class="lag-normal">Running...</span></div>
+            <div>FPS <span id="fpsCounter">--</span></div>
+            <div>Frame <span id="frameTimeCounter">--</span> ms</div>
+            <div>Events <span id="lagCounter">0</span></div>
         </div>
         <script>
             // Load samples from JSON and populate select

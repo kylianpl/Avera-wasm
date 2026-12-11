@@ -604,8 +604,9 @@ document.addEventListener("DOMContentLoaded", async function () {
     // Le conteneur est un flex-item en colonne (shrink-to-fit) : sa largeur
     // suit le canvas, donc la borner par lui-même est circulaire. On borne
     // par la largeur utile du viewport.
+    const canvasEl = document.getElementById("videoCanvas");
     const cssW =
-      document.documentElement.clientWidth || window.innerWidth || 0;
+      canvasEl?.clientWidth || document.documentElement.clientWidth || window.innerWidth || 0;
     const dpr = window.devicePixelRatio || 1;
     if (cssW > 0) {
       renderWorker.postMessage({
