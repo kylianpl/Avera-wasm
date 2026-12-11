@@ -506,6 +506,14 @@
             .overlay-popover .track { gap: 4px; }
             .overlay-popover .track > span { color: rgba(255,255,255,.5); }
             .overlay-popover select { background: #090b10; border-color: rgba(255,255,255,.14); color: #fff; }
+            .av-offset-row { gap: 8px; }
+            .av-offset-row input[type="range"] {
+                flex: 1 1 auto; min-width: 80px; accent-color: var(--av-accent);
+            }
+            .av-offset-value {
+                min-width: 46px; text-align: right;
+                font-family: var(--av-mono); font-size: 10px; color: var(--av-text-2);
+            }
             .menu-row select {
                 margin-left: auto; max-width: 150px; height: 28px; padding: 0 6px;
                 border: 1px solid var(--av-border); border-radius: 4px;
@@ -933,6 +941,11 @@
                                 <option value="middle">Middle</option>
                                 <option value="top">Top</option>
                             </select>
+                        </label>
+                        <label class="menu-row av-offset-row" title="Negative: show video earlier. Positive: show video later. The clock stays untouched.">
+                            <span>A/V sync</span>
+                            <input type="range" id="avOffset" min="-100" max="100" step="5" value="0" aria-label="A/V sync offset in milliseconds" />
+                            <span id="avOffsetValue" class="av-offset-value">0 ms</span>
                         </label>
                         <a class="menu-row menu-link" href="./troubleshoot.html" target="_blank" rel="noopener">Browser troubleshooting</a>
                         <button id="statsButton" class="menu-row menu-button" type="button">Stats for nerds</button>

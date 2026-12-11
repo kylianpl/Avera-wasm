@@ -1035,6 +1035,8 @@ document.addEventListener("DOMContentLoaded", async function () {
   const contextMenu = byId("contextMenu");
   const subtitleSize = byId("subtitleSize");
   const subtitlePosition = byId("subtitlePosition");
+  const avOffset = byId("avOffset");
+  const avOffsetValue = byId("avOffsetValue");
   let overlayTimer = null;
 
   const SUB_POS = { bottom: "6%", middle: "40%", top: "72%" };
@@ -1045,13 +1047,25 @@ document.addEventListener("DOMContentLoaded", async function () {
     ov.style.setProperty("--subtitle-scale", String(Number.isFinite(scale) ? scale : 1));
     ov.style.setProperty("--subtitle-bottom", SUB_POS[subtitlePosition?.value] ?? SUB_POS.bottom);
   }
+  function applyAvOffset() {
+    const ms = Number(avOffset?.value) || 0;
+    if (avOffsetValue) avOffsetValue.textContent = `${ms > 0 ? "+" : ""}${ms} ms`;
+    try { worker.postMessage({ type: "avOffset", ms }); } catch {}
+  }
   try {
     const savedSize = localStorage.getItem("subtitleSize");
     const savedPos = localStorage.getItem("subtitlePosition");
+    const savedOffset = localStorage.getItem("avOffsetMs");
     if (savedSize && subtitleSize) subtitleSize.value = savedSize;
     if (savedPos && subtitlePosition) subtitlePosition.value = savedPos;
+    if (savedOffset != null && avOffset) avOffset.value = savedOffset;
   } catch {}
   applySubtitlePrefs();
+  applyAvOffset();
+  avOffset?.addEventListener("input", () => {
+    try { localStorage.setItem("avOffsetMs", avOffset.value); } catch {}
+    applyAvOffset();
+  });
   subtitleSize?.addEventListener("change", () => {
     try { localStorage.setItem("subtitleSize", subtitleSize.value); } catch {}
     applySubtitlePrefs();
@@ -1135,6 +1149,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         time: Number.isFinite(totalTime) ? Number(getMediaTime().toFixed(3)) : null,
         duration: totalTime || null,
         playing: !!isPlaying,
+        avOffsetMs: Number(avOffset?.value) || 0,
         page: shortUrl(location.href),
       },
       source: {
@@ -1430,6 +1445,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       statSection("Playback", [
         statRow("Time", `${formatTime(s.app.time ?? 0)} / ${formatTime(s.app.duration ?? 0)}`),
         statRow("State", s.app.playing ? "playing" : "paused", s.app.playing ? "ok" : ""),
+        statRow("A/V offset", `${Number(avOffset?.value) > 0 ? "+" : ""}${Number(avOffset?.value) || 0} ms`),
         statRow("A/V drift",
           drift == null && frameOffset == null
             ? "—"
@@ -2243,6 +2259,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       wasm: wantWasm,
       forceSW,
       forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
+      avOffset: Number(avOffset?.value) || 0,
       sabAvailable: HAS_SAB,
       rawFrames: new URLSearchParams(location.search).get("raw") === "1",
       renderPort: avChannel.port1,

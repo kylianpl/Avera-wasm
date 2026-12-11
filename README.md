@@ -24,8 +24,8 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 - **Bitmap subtitles** PGS and VobSub via FFmpeg/WASM
 - **Overlay controls** with 5 s auto-hide + cursor hiding, a pinned
   Stats-for-nerds HUD with live A/V-drift, memory, queue and download
-  graphs, and **Document Picture-in-Picture** (whole player, or stats-only)
-  with volume/tracks/subtitles intact
+  graphs, an A/V sync calibration slider, and **Document Picture-in-Picture**
+  (whole player, or stats-only) with volume/tracks/subtitles intact
 - In-player browser help for HEVC/software decoding (Firefox, LibreWolf)
 - Browser troubleshooting page (`app/troubleshoot.html`): detects the
   browser/codecs, asks for the distro, and gives steps (Fedora RPM Fusion,

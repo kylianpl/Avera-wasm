@@ -817,6 +817,24 @@ async function scenarioUi(browser, name) {
     subPrefs.scale === "1.5" && subPrefs.bottom === "72%" &&
       subPrefs.stored[0] === "1.5" && subPrefs.stored[1] === "top",
     `${subPrefs.scale} ${subPrefs.bottom} ${subPrefs.stored.join(",")}`);
+  await page.evaluate(() => {
+    const el = document.getElementById("avOffset");
+    el.value = "-20";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const avOffsetUi = await page.evaluate(() => ({
+    value: document.getElementById("avOffset").value,
+    label: document.getElementById("avOffsetValue").textContent,
+    stored: localStorage.getItem("avOffsetMs"),
+  }));
+  check("UI: réglage A/V sync",
+    avOffsetUi.value === "-20" && avOffsetUi.label === "-20 ms" && avOffsetUi.stored === "-20",
+    JSON.stringify(avOffsetUi));
+  await page.evaluate(() => {
+    const el = document.getElementById("avOffset");
+    el.value = "0";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await page.keyboard.press("Escape");
 
   const pipUi = await page.evaluate(() => ({

@@ -6,6 +6,8 @@ import {
   WebGLRenderer,
   WebGPURenderer,
   Canvas2DRenderer,
+  GL_OPTS,
+  CTX2D_OPTS,
 } from "./video-renderer.js";
 
 let renderer = null;
@@ -177,19 +179,19 @@ async function pickRenderer(c, { preferWebGL = false } = {}) {
   // ?render=webgl|canvas2d : diagnostic/contournement GPU (HDR = WebGL).
   if (!preferWebGL && renderPref === "canvas2d") {
     console.log("Canvas2D forced (?render=canvas2d)");
-    const r = new Canvas2DRenderer(c, c.getContext("2d"));
+    const r = new Canvas2DRenderer(c, c.getContext("2d", CTX2D_OPTS));
     r.kind = "2d";
     return r;
   }
   if (!preferWebGL && renderPref === "webgl") {
-    const g2 = c.getContext("webgl2");
+    const g2 = c.getContext("webgl2", GL_OPTS);
     if (g2) {
       console.log("WebGL2 forced (?render=webgl)");
       const r = new WebGLRenderer(c, "webgl2", g2);
       r.kind = "webgl2";
       return r;
     }
-    const g1 = c.getContext("webgl");
+    const g1 = c.getContext("webgl", GL_OPTS);
     if (g1) {
       console.log("WebGL1 forced (?render=webgl)");
       const r = new WebGLRenderer(c, "webgl", g1);
@@ -211,14 +213,14 @@ async function pickRenderer(c, { preferWebGL = false } = {}) {
       console.warn("WebGPU not available, falling back to WebGL:", e);
     }
   }
-  const gl2 = c.getContext("webgl2");
+  const gl2 = c.getContext("webgl2", GL_OPTS);
   if (gl2) {
     console.log("Using WebGL2 renderer");
     const r = new WebGLRenderer(c, "webgl2", gl2);
     r.kind = "webgl2";
     return r;
   }
-  const gl1 = c.getContext("webgl");
+  const gl1 = c.getContext("webgl", GL_OPTS);
   if (gl1) {
     console.log("Using WebGL renderer");
     const r = new WebGLRenderer(c, "webgl", gl1);
@@ -226,7 +228,7 @@ async function pickRenderer(c, { preferWebGL = false } = {}) {
     return r;
   }
   console.log("Falling back to Canvas2D renderer");
-  const r = new Canvas2DRenderer(c, c.getContext("2d"));
+  const r = new Canvas2DRenderer(c, c.getContext("2d", CTX2D_OPTS));
   r.kind = "2d";
   return r;
 }

@@ -105,6 +105,8 @@ class MediaWorker {
     this.sourceName = null; // legacy (I/O côté demux-worker) : gardé, inutilisé
     this.seekSerial = 0;
     this.audioPrerollTargetSeconds = null;
+    // User A/V calibration (ms): negative shows video earlier, positive later.
+    this.avOffsetMs = 0;
     // FIFO de secours pour les échantillons décodés qui ne rentrent pas dans
     // le ring (rafales WebCodecs / décodeur en avance). On les rejoue dès que
     // le consommateur libère de la place : aucune donnée audio n'est perdue,
@@ -281,6 +283,10 @@ class MediaWorker {
       case "subtitle":
         await this.selectSubtitle(e.data.index);
         break;
+      case "avOffset":
+        this.avOffsetMs = Number(e.data.ms) || 0;
+        this._lastSentPts = null; // allow re-posting under the new timing
+        break;
       case "stats": {
         // Debug beta : compteurs instantanés (inaudible en prod).
         let demux = null;
@@ -341,6 +347,7 @@ class MediaWorker {
     if (data && data.wasm !== undefined) this._wantWasm = !!data.wasm;
     if (data && data.forceSW !== undefined) this._forceSW = !!data.forceSW;
     if (data && data.forceFallback !== undefined) this._forceFallback = !!data.forceFallback;
+    if (data && data.avOffset !== undefined) this.avOffsetMs = Number(data.avOffset) || 0;
     if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
     if (data && data.demuxPort) this.demuxPort = data.demuxPort;
     if (data && data.renderPort) {
@@ -2512,7 +2519,8 @@ class MediaWorker {
 
   renderVideo() {
     if (this.videoFrameBuffer.length == 0) return;
-    const currentTime = this.currentVideoTime() * 1000;
+    const currentTime = this.currentVideoTime() * 1000 -
+      (this.avOffsetMs || 0) * 1000;
     // Rattrapage post-switch : jeter les frames antérieures à l'instant de
     // reprise SANS les afficher (évite le fast-forward), puis reprendre.
     if (this._skipVideoBeforeUs != null) {

@@ -2,6 +2,18 @@
 // in files render_2d, render_webgl, render_webgpu
 
 
+// Low-latency hints: the compositor can skip an extra buffering step. Firefox
+// may ignore `desynchronized`; Chromium honours it.
+const GL_OPTS = {
+  desynchronized: true,
+  alpha: false,
+  antialias: false,
+  depth: false,
+  stencil: false,
+  powerPreference: "high-performance",
+};
+const CTX2D_OPTS = { desynchronized: true, alpha: false };
+
 /** Taille de la surface de rendu : bornée à la largeur affichée (CSS × DPR).
  * Une source 4000×2250 affichée dans 960 px n'a aucune raison de peindre 9 Mpx
  * (fill-rate + mémoire) ; le canvas CSS remet à l'échelle. */
@@ -107,7 +119,7 @@ class WebGLRenderer {
     // Réutilise le contexte déjà créé par la sonde : depuis Firefox 159, un
     // second getContext() sur un OffscreenCanvas peut jeter
     // (InvalidStateError). Un seul getContext par canvas, donc.
-    const gl = (this.#ctx = existingCtx ?? canvas.getContext(type));
+    const gl = (this.#ctx = existingCtx ?? canvas.getContext(type, GL_OPTS));
 
     const vertexShader = gl.createShader(gl.VERTEX_SHADER);
     gl.shaderSource(vertexShader, WebGLRenderer.vertexShaderSource);
@@ -397,7 +409,7 @@ class Canvas2DRenderer {
 
   constructor(canvas, existingCtx = null) {
     this.#canvas = canvas;
-    this.#ctx = existingCtx ?? canvas.getContext("2d");
+    this.#ctx = existingCtx ?? canvas.getContext("2d", CTX2D_OPTS);
   }
 
   setMaxDisplayWidth(px) {
@@ -436,4 +448,4 @@ class Canvas2DRenderer {
   }
 }
 
-export { WebGLRenderer, WebGPURenderer, Canvas2DRenderer };
+export { WebGLRenderer, WebGPURenderer, Canvas2DRenderer, GL_OPTS, CTX2D_OPTS };

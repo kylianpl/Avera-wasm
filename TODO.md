@@ -109,6 +109,10 @@
   demux I/O deltas. The panel also shows the audio output latency used for
   the clock compensation. History is 60 s at 2 Hz and resets when the panel
   opens.
+- Settings has an **A/V sync** slider (−100…+100 ms, default 0) that shifts
+  video presentation only; the clock/drift stays untouched. Canvas contexts
+  request `desynchronized: true` to reduce compositor latency where the
+  browser honours it.
 
 ## Advanced subtitles (2026-12-11)
 
