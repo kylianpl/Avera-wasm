@@ -57,6 +57,14 @@ test("sanitizeAssHeader drops the audiov2 base64 line and keeps ASS sections", (
   assert.ok(text.includes("Comment: 1200"), "header events kept");
 });
 
+test("sanitizeAssHeader drops an oversized line without the audiov2 prefix", () => {
+  const huge = "B".repeat(1024 * 1024 + 10);
+  const header = `[Script Info]\npayload: ${huge}\n[Events]\nFormat: Layer\n`;
+  const text = dec(sanitizeAssHeader(enc(header)));
+  assert.ok(!text.includes("BBBB"), "oversized payload removed");
+  assert.ok(text.includes("[Script Info]") && text.includes("[Events]"));
+});
+
 test("sanitizeAssHeader leaves a clean header byte-identical", () => {
   const header = "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer\n";
   const bytes = enc(header);

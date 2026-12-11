@@ -9,7 +9,9 @@
 //     those non-ASS lines and keep every style/event intact.
 
 const AUDIOV2_PREFIX = "audiov2:";
-const MAX_ASS_LINE = 8192;
+// A legitimate ASS event can be long (vector drawings), but not this long;
+// only the polyglot base64 payload exceeds it.
+const MAX_ASS_LINE = 1024 * 1024;
 
 /** True when the buffer starts with a zlib header (0x78 xx). */
 export function looksZlib(bytes) {
