@@ -586,6 +586,32 @@ async function scenarioUi(browser, name) {
     shiftScroll.sh > shiftScroll.ch && shiftScroll.top > 0,
     `top=${Math.round(shiftScroll.top)} sh=${shiftScroll.sh} ch=${shiftScroll.ch}`);
 
+  // Seek après EOF : le worker seek bien, mais l'UI ne tourne plus quand la
+  // lecture est arrêtée ; le clic doit refléter la position immédiatement.
+  await openPlayer(page, FIX("mp4-avc-aac.mp4"), "&capture=1");
+  await page.click("#playStopButton");
+  await page.waitForTimeout(3800);
+  const stage2 = await page.locator("#playerStage").boundingBox();
+  await page.mouse.move(stage2.x + stage2.width / 2, stage2.y + stage2.height / 2);
+  await page.waitForTimeout(200);
+  const eofBar = await page.locator("#progressBar").boundingBox();
+  await page.mouse.click(eofBar.x + eofBar.width * 0.5, eofBar.y + eofBar.height / 2);
+  await page.waitForTimeout(500);
+  const eofSeek = await page.evaluate(() => ({
+    time: document.getElementById("currentTime")?.textContent ?? "",
+    playing: document.querySelector(".player-shell").classList.contains("is-playing"),
+  }));
+  check("UI: seek après EOF affiche la position", /^00:0[12]$/.test(eofSeek.time),
+    `${eofSeek.time} playing=${eofSeek.playing}`);
+  await page.click("#playStopButton");
+  await page.waitForTimeout(700);
+  const eofPlay = await page.evaluate(() => ({
+    time: document.getElementById("currentTime")?.textContent ?? "",
+    playing: document.querySelector(".player-shell").classList.contains("is-playing"),
+  }));
+  check("UI: lecture reprend après seek EOF", eofPlay.playing && eofPlay.time !== "00:00",
+    `${eofPlay.time} playing=${eofPlay.playing}`);
+
   check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return initial;

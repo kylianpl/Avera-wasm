@@ -475,6 +475,13 @@ document.addEventListener("DOMContentLoaded", async function () {
         seconds: seekTime,
         videoTimeStart: performance.now() + performance.timeOrigin,
       });
+      // Retour visuel immédiat, même en pause / après EOF : l'intervalle UI
+      // ne tourne que pendant la lecture, donc sans ça le temps restait à la
+      // fin du flux jusqu'à Play.
+      const currentTimeEl = document.getElementById("currentTime");
+      if (currentTimeEl) currentTimeEl.textContent = formatTime(seekTime);
+      const progressEl = document.getElementById("progress");
+      if (progressEl) progressEl.style.width = `${Math.min(100, Math.max(0, clickRatio * 100))}%`;
       updateSubtitleOverlay(seekTime); // synchro immédiate (même en pause)
     }
   });

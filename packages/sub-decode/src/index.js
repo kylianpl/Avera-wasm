@@ -37,7 +37,10 @@ export function stripAssOverrides(text) {
 }
 
 /** Paquet ASS (MKV : 8 virgules d'en-tête puis texte) → texte brut.
- * Tolérant : moins de 8 virgules → tout le paquet (sans overrides). */
+ * Un vrai paquet ASS/SSA a toujours 8 champs avant le texte. Les paquets
+ * sans en-tête sont ignorés : certains fichiers « polyglotte » (ASS + audio
+ * base64, scripts shell, etc.) stockent des lignes arbitraires dans la piste
+ * et les afficher produisait du binaire illisible. */
 export function parseAssPacket(data) {
   const raw = bytesToText(data);
   let commas = 0, cut = -1;
@@ -47,7 +50,14 @@ export function parseAssPacket(data) {
       if (commas === 8) cut = i + 1;
     }
   }
-  const text = cut < 0 ? raw : raw.slice(cut);
+  if (cut < 0) return "";
+  const text = raw.slice(cut);
+  // Refuse les charges binaires/contrôles qui ne sont pas du texte ASS.
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]/.test(text)) return "";
+  // Mode dessin ASS ({\p1}...) : ce sont des commandes vectorielles, pas du
+  // texte. Sans moteur libass complet, les afficher donnerait « m 240.9
+  // 151.7 b ... ». On les ignore (le rendu vectoriel reste dans #24).
+  if (/^\s*\{[^}]*\\p[1-9]/.test(text)) return "";
   return stripAssOverrides(text);
 }
 

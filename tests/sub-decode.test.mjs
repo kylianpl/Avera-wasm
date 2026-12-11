@@ -26,7 +26,10 @@ describe("sub-decode", () => {
     // Texte avec virgules : seules les 8 premières séparent.
     assert.equal(parseAssPacket(enc("0,0,Default,,0,0,0,,a, b, c")), "a, b, c");
     // Tolérant : pas d'en-tête → tout le texte.
-    assert.equal(parseAssPacket(enc("sans en-tête")), "sans en-tête");
+    assert.equal(parseAssPacket(enc("sans en-tête")), "");
+    assert.equal(parseAssPacket(enc("audiov2: ZkxhQwAAACIQABAA")), "");
+    assert.equal(parseAssPacket(enc("SELF_PATH=\"$(realpath \"$0\")\"; exit 0")), "");
+    assert.equal(parseAssPacket(enc("0,0,Default,,0,0,0,,{\\p1}m 240.9 151.7 b 240.2 152.7{\\p0}")), "");
     assert.equal(stripAssOverrides("a\\h\\nb"), "a \nb");
   });
 
