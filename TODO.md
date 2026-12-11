@@ -75,6 +75,18 @@
 - Diagnostics: `[stats]` now shows `retries N` (Range retries/stream
   timeouts) to distinguish server stalls from CPU contention.
 
+## Memory profiling (2026-12-11)
+
+- `tools/profile-memory.mjs` samples the browser tree RSS, writes a CSV and
+  kills it above `--limit-mb`. Use it for long-file regressions.
+- Root cause of the 4 GB Star Wars test: the demux sequential stream used an
+  open-ended `Range: bytes=N-`, and Firefox/Necko buffered the whole remaining
+  file in the parent process (~1.4 GB/s, >10 GB in seconds). Bounded 8 MiB
+  prefetch windows (`dff8df8`) fixed it: headed Firefox ~1.45–1.50 GB over
+  85 s; headless ~2.7 GB total including browser baseline over 146 s.
+- The controller watchdog remains at 6 GB; large subtitle scans (>200 MiB)
+  are skipped.
+
 ## Next experiments (not backlog issues)
 
 - **WebKit2GTK staging**: try a newer staging build (2.55/2.56) after the
