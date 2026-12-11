@@ -772,6 +772,22 @@ async function scenarioUi(browser, name) {
   const dropUi = await page.evaluate(() => document.getElementById("sourceMeta").textContent);
   check("UI: drag & drop fichier local", /drop-test\.mkv/.test(dropUi), dropUi);
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
+  const mobile = await page.evaluate(() => {
+    const stage = document.getElementById("playerStage").getBoundingClientRect();
+    const row = document.querySelector(".control-row").getBoundingClientRect();
+    return {
+      scroll: document.documentElement.scrollWidth,
+      width: innerWidth,
+      rowBottom: Math.round(row.bottom),
+      stageBottom: Math.round(stage.bottom),
+    };
+  });
+  check("UI: mobile sans débordement",
+    mobile.scroll <= mobile.width && mobile.rowBottom <= mobile.stageBottom + 1,
+    `scroll=${mobile.scroll}/${mobile.width} controls=${mobile.rowBottom}/${mobile.stageBottom}`);
+
   check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return initial;

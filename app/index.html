@@ -724,10 +724,10 @@
                 #lagStats { display: none; }
                 .control-row {
                     display: grid;
-                    grid-template-columns: auto 1fr auto auto auto;
+                    grid-template-columns: auto 1fr auto auto auto auto;
                     grid-template-areas:
-                        "play time tracks settings full"
-                        "volume volume volume volume volume";
+                        "play time pip tracks settings full"
+                        "volume volume volume volume volume volume";
                     gap: 6px;
                     min-height: 0;
                 }
@@ -735,6 +735,7 @@
                 .control-row > .timecode { grid-area: time; justify-self: start; font-size: 10px; }
                 .control-row > .volume { grid-area: volume; min-width: 0; width: 100%; }
                 .control-row > #volumeControl { width: auto; flex: 1; }
+                .control-row > #pipButton { grid-area: pip; }
                 .control-row > #tracksButton { grid-area: tracks; }
                 .control-row > #settingsButton { grid-area: settings; }
                 .control-row > #fullscreenButton { grid-area: full; }
