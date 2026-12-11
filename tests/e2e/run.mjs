@@ -711,6 +711,22 @@ async function scenarioUi(browser, name) {
     `${subPrefs.scale} ${subPrefs.bottom} ${subPrefs.stored.join(",")}`);
   await page.keyboard.press("Escape");
 
+  const pipUi = await page.evaluate(() => ({
+    supported: !!document.pictureInPictureEnabled,
+    hidden: document.getElementById("pipButton").hidden,
+  }));
+  check("UI: bouton Picture-in-Picture cohérent",
+    pipUi.supported ? pipUi.hidden === false : pipUi.hidden === true,
+    `supported=${pipUi.supported} hidden=${pipUi.hidden}`);
+  if (pipUi.supported) {
+    await page.click("#pipButton");
+    await page.waitForTimeout(800);
+    const pipOn = await page.evaluate(() => !!document.pictureInPictureElement);
+    check("UI: Picture-in-Picture actif", pipOn, String(pipOn));
+    await page.evaluate(() => document.exitPictureInPicture?.().catch(() => {}));
+    await page.waitForTimeout(400);
+  }
+
   // Demo input: file picker, manual URL CORS warning, drag & drop.
   const localFixture = join(ROOT, "tests/fixtures/av-sync-10s.mkv");
   await page.setInputFiles("#fileInput", localFixture);

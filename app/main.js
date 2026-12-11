@@ -825,6 +825,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   const tracksButton = document.getElementById("tracksButton");
   const settingsButton = document.getElementById("settingsButton");
   const fullscreenButton = document.getElementById("fullscreenButton");
+  const pipButton = document.getElementById("pipButton");
   const tracksPanel = document.getElementById("tracksPanel");
   const settingsPanel = document.getElementById("settingsPanel");
   const statsPanel = document.getElementById("statsPanel");
@@ -1147,6 +1148,48 @@ document.addEventListener("DOMContentLoaded", async function () {
     fullscreenButton.classList.toggle("is-fullscreen", !!document.fullscreenElement);
     fullscreenButton.setAttribute("aria-label", document.fullscreenElement ? "Exit fullscreen" : "Enter fullscreen");
   });
+  let pipVideo = null;
+  async function togglePiP() {
+    if (!document.pictureInPictureEnabled || typeof HTMLCanvasElement === "undefined") return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+      const canvas = document.getElementById("videoCanvas");
+      const stream = canvas.captureStream(30);
+      if (!pipVideo) {
+        pipVideo = document.createElement("video");
+        pipVideo.playsInline = true;
+        pipVideo.muted = true;
+        pipVideo.setAttribute("aria-hidden", "true");
+        pipVideo.style.cssText =
+          "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
+        document.body.appendChild(pipVideo);
+      }
+      pipVideo.srcObject = stream;
+      await pipVideo.play();
+      await pipVideo.requestPictureInPicture();
+    } catch (e) {
+      console.warn("[ui] picture-in-picture unavailable:", e?.message ?? e);
+    }
+  }
+  if (pipButton && document.pictureInPictureEnabled) pipButton.hidden = false;
+  pipButton?.addEventListener("click", togglePiP);
+  document.addEventListener("enterpictureinpicture", () => {
+    pipButton?.classList.add("is-pip");
+    pipButton?.setAttribute("aria-label", "Exit picture in picture");
+  });
+  document.addEventListener("leavepictureinpicture", () => {
+    pipButton?.classList.remove("is-pip");
+    pipButton?.setAttribute("aria-label", "Picture in picture");
+    try {
+      const stream = pipVideo?.srcObject;
+      stream?.getTracks?.().forEach((t) => t.stop());
+    } catch {}
+    if (pipVideo) pipVideo.srcObject = null;
+  });
+
   // Single click toggles playback, double-click fullscreen. Do nothing when
   // the click is on player chrome or while a menu is open.
   let videoClickTimer = null;
