@@ -73,3 +73,9 @@ Même recette que `vendor/dca` (voir `vendor/truehd/BUILD.md`) ; pont C
 `bridge.c` original (slots, float entrelacé ; FLTP + S32P + S32 packé
 acceptés). Utilisé comme décodeur logiciel de secours TrueHD
 (WebCodecs ne l'expose pas).
+
+`app/flags/*.svg` sont issus de **flag-icons**
+(https://github.com/lipis/flag-icons, licence MIT — Copyright (c) 2013
+Panayiotis Lipiridis, voir `app/flags/LICENSE`). Utilisés uniquement comme
+petits indicateurs de langue dans la liste des pistes ; aucune autre
+dépendance au projet.
