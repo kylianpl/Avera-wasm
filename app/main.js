@@ -388,6 +388,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         ov.style.fontStyle = "";
         ov.style.textDecoration = "";
         ov.style.textAlign = "";
+        ov.style.bottom = "";
         delete ov.dataset.cueKey;
       }
       return;
@@ -421,6 +422,12 @@ document.addEventListener("DOMContentLoaded", async function () {
     ov.style.textAlign = style.align
       ? (style.align % 3 === 1 ? "left" : style.align % 3 === 0 ? "right" : "center")
       : "center";
+    if (style.align) {
+      const vertical = Math.ceil(style.align / 3);
+      ov.style.bottom = vertical === 3 ? "72%" : vertical === 2 ? "40%" : "6%";
+    } else {
+      ov.style.bottom = "";
+    }
     if (ov.style.display !== "block") ov.style.display = "block";
   }
   // Changement de source : l'horloge audio doit repartir de 0 sur le
