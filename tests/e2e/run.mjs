@@ -650,6 +650,47 @@ async function scenarioUi(browser, name) {
     `esc=${statsClosed} s=${statsShortcut}`);
   await page.keyboard.press("Escape");
 
+  // Timeline drag + subtitle size/position settings.
+  await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
+  await page.click("#playStopButton");
+  await page.waitForTimeout(800);
+  const dragBar = await page.locator("#progressBar").boundingBox();
+  await page.mouse.move(dragBar.x + dragBar.width * 0.1, dragBar.y + dragBar.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dragBar.x + dragBar.width * 0.4, dragBar.y + dragBar.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  const dragUi = await page.evaluate(() => {
+    const [m, s] = (document.getElementById("currentTime").textContent || "0:0").split(":").map(Number);
+    return {
+      seconds: m * 60 + s,
+      aria: Number(document.getElementById("progressBar").getAttribute("aria-valuenow")),
+      playing: document.querySelector(".player-shell").classList.contains("is-playing"),
+    };
+  });
+  check("UI: drag timeline seek", dragUi.playing && dragUi.seconds >= 45 && dragUi.seconds <= 55,
+    `${dragUi.seconds}s aria=${dragUi.aria}`);
+
+  await page.mouse.move(500, 300);
+  await page.waitForTimeout(150);
+  await page.click("#settingsButton");
+  await page.waitForTimeout(150);
+  await page.selectOption("#subtitleSize", "1.5");
+  await page.selectOption("#subtitlePosition", "top");
+  const subPrefs = await page.evaluate(() => {
+    const ov = document.getElementById("subtitleOverlay");
+    return {
+      scale: ov.style.getPropertyValue("--subtitle-scale"),
+      bottom: ov.style.getPropertyValue("--subtitle-bottom"),
+      stored: [localStorage.getItem("subtitleSize"), localStorage.getItem("subtitlePosition")],
+    };
+  });
+  check("UI: taille/position des sous-titres",
+    subPrefs.scale === "1.5" && subPrefs.bottom === "72%" &&
+      subPrefs.stored[0] === "1.5" && subPrefs.stored[1] === "top",
+    `${subPrefs.scale} ${subPrefs.bottom} ${subPrefs.stored.join(",")}`);
+  await page.keyboard.press("Escape");
+
   // Demo input: file picker, manual URL CORS warning, drag & drop.
   const localFixture = join(ROOT, "tests/fixtures/av-sync-10s.mkv");
   await page.setInputFiles("#fileInput", localFixture);

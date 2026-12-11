@@ -141,13 +141,13 @@
                 letter-spacing: .02em;
             }
             #subtitleOverlay {
-                inset: auto 0 6% 0;
+                inset: auto 0 var(--subtitle-bottom, 6%) 0;
                 display: none;
                 padding: 0 6%;
                 text-align: center;
                 pointer-events: none;
                 font-family: var(--av-font);
-                font-size: clamp(15px, 2.1cqw, 24px);
+                font-size: calc(clamp(15px, 2.1cqw, 24px) * var(--subtitle-scale, 1));
                 line-height: 1.35;
                 color: #fff;
                 text-shadow: 0 1px 2px #000, 0 0 6px #000;
@@ -491,6 +491,11 @@
             .overlay-popover .track { gap: 4px; }
             .overlay-popover .track > span { color: rgba(255,255,255,.5); }
             .overlay-popover select { background: #090b10; border-color: rgba(255,255,255,.14); color: #fff; }
+            .menu-row select {
+                margin-left: auto; max-width: 150px; height: 28px; padding: 0 6px;
+                border: 1px solid var(--av-border); border-radius: 4px;
+                background: #090b10; color: var(--av-text); font: inherit; font-size: 11px;
+            }
             .menu-row {
                 display: flex;
                 align-items: center;
@@ -628,7 +633,8 @@
             #timeTooltip.show { display: block; }
             #timeTooltip .chapter { color: var(--av-text-3); font-family: var(--av-font); margin-left: 5px; }
             #progress { z-index: 1; }
-            #progressBar { overflow: visible; }
+            #progressBar { overflow: visible; touch-action: none; cursor: pointer; }
+            #progressBar:focus-visible { outline: 2px solid var(--av-accent); outline-offset: 4px; }
 
 
             .stats-panel { width: min(460px, calc(100% - 24px)); }
@@ -766,7 +772,7 @@
                     </button>
                     <div class="overlay-controls">
                         <div class="timeline-row">
-                            <div id="progressBar">
+                            <div id="progressBar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
                                 <div id="chapterMarkers"></div>
                                 <div id="progress"></div>
                                 <div id="timeTooltip"></div>
@@ -822,6 +828,21 @@
                         <label class="menu-row" title="Force software (CPU) decoding instead of GPU. Workaround for the Firefox &lt;157 padded-H264/VA-API stretch bug.">
                             <input type="checkbox" id="forceSW" />
                             Software decoding
+                        </label>
+                        <label class="menu-row">Subtitle size
+                            <select id="subtitleSize">
+                                <option value="0.85">Small</option>
+                                <option value="1" selected>Normal</option>
+                                <option value="1.25">Large</option>
+                                <option value="1.5">Extra large</option>
+                            </select>
+                        </label>
+                        <label class="menu-row">Subtitle position
+                            <select id="subtitlePosition">
+                                <option value="bottom" selected>Bottom</option>
+                                <option value="middle">Middle</option>
+                                <option value="top">Top</option>
+                            </select>
                         </label>
                         <a class="menu-row menu-link" href="./troubleshoot.html" target="_blank" rel="noopener">Browser troubleshooting</a>
                         <button id="statsButton" class="menu-row menu-button" type="button">Stats for nerds</button>

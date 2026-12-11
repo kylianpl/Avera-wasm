@@ -466,26 +466,83 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
   });
 
-  document.getElementById("progressBar").addEventListener("click", (event) => {
-    if (totalTime > 0) {
-      const rect = event.currentTarget.getBoundingClientRect();
-      const clickPosition = event.clientX - rect.left;
-      const clickRatio = clickPosition / rect.width;
-      const seekTime = clickRatio * totalTime;
-      worker.postMessage({
-        type: "seek",
-        seconds: seekTime,
-        videoTimeStart: performance.now() + performance.timeOrigin,
-      });
-      // Retour visuel immédiat, même en pause / après EOF : l'intervalle UI
-      // ne tourne que pendant la lecture, donc sans ça le temps restait à la
-      // fin du flux jusqu'à Play.
-      const currentTimeEl = document.getElementById("currentTime");
-      if (currentTimeEl) currentTimeEl.textContent = formatTime(seekTime);
-      const progressEl = document.getElementById("progress");
-      if (progressEl) progressEl.style.width = `${Math.min(100, Math.max(0, clickRatio * 100))}%`;
-      updateSubtitleOverlay(seekTime); // synchro immédiate (même en pause)
+  const timelineBar = document.getElementById("progressBar");
+  let suppressTimelineClick = false;
+  let scrubbing = false;
+  let scrubRatio = 0;
+  let timelinePreviewUntil = 0;
+
+  function previewTimeline(seconds, ratio) {
+    timelinePreviewUntil = performance.now() + 1500;
+    const currentTimeEl = document.getElementById("currentTime");
+    if (currentTimeEl) currentTimeEl.textContent = formatTime(seconds);
+    const progressEl = document.getElementById("progress");
+    if (progressEl) progressEl.style.width = `${Math.min(100, Math.max(0, ratio * 100))}%`;
+    timelineBar?.setAttribute("aria-valuenow", seconds.toFixed(1));
+    updateSubtitleOverlay(seconds);
+  }
+  function seekTimeline(seconds, ratio) {
+    if (!(totalTime > 0)) return;
+    timelinePreviewUntil = performance.now() + 1500;
+    const target = Math.min(totalTime, Math.max(0, seconds));
+    worker.postMessage({
+      type: "seek",
+      seconds: target,
+      videoTimeStart: performance.now() + performance.timeOrigin,
+    });
+    previewTimeline(target, ratio);
+    timelineBar?.setAttribute("aria-valuemax", totalTime.toFixed(1));
+  }
+  function ratioAt(event) {
+    const rect = timelineBar.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+  }
+
+  timelineBar?.addEventListener("click", (event) => {
+    if (suppressTimelineClick) {
+      suppressTimelineClick = false;
+      return;
     }
+    const ratio = ratioAt(event);
+    seekTimeline(ratio * totalTime, ratio);
+  });
+  timelineBar?.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !(totalTime > 0)) return;
+    event.preventDefault();
+    scrubbing = true;
+    scrubRatio = ratioAt(event);
+    timelineBar.setPointerCapture?.(event.pointerId);
+    previewTimeline(scrubRatio * totalTime, scrubRatio);
+    showOverlay();
+  });
+  timelineBar?.addEventListener("pointermove", (event) => {
+    if (!scrubbing) return;
+    event.preventDefault();
+    scrubRatio = ratioAt(event);
+    previewTimeline(scrubRatio * totalTime, scrubRatio);
+  });
+  timelineBar?.addEventListener("pointerup", (event) => {
+    if (!scrubbing) return;
+    scrubbing = false;
+    scrubRatio = ratioAt(event);
+    suppressTimelineClick = true;
+    seekTimeline(scrubRatio * totalTime, scrubRatio);
+    try { timelineBar.releasePointerCapture?.(event.pointerId); } catch {}
+  });
+  timelineBar?.addEventListener("pointercancel", () => {
+    scrubbing = false;
+  });
+  timelineBar?.addEventListener("keydown", (event) => {
+    if (!(totalTime > 0)) return;
+    const current = Math.min(totalTime, Math.max(0, getMediaTime()));
+    let target = null;
+    if (event.key === "ArrowLeft") target = current - 5;
+    else if (event.key === "ArrowRight") target = current + 5;
+    else if (event.key === "Home") target = 0;
+    else if (event.key === "End") target = totalTime;
+    if (target == null) return;
+    event.preventDefault();
+    seekTimeline(target, target / totalTime);
   });
   const localSourceFiles = new Map();
   document.getElementById("video").addEventListener("change", async (event) => {
@@ -719,7 +776,33 @@ document.addEventListener("DOMContentLoaded", async function () {
   const statsCopy = document.getElementById("statsCopy");
   const statsDownload = document.getElementById("statsDownload");
   const contextMenu = document.getElementById("contextMenu");
+  const subtitleSize = document.getElementById("subtitleSize");
+  const subtitlePosition = document.getElementById("subtitlePosition");
   let overlayTimer = null;
+
+  const SUB_POS = { bottom: "6%", middle: "40%", top: "72%" };
+  function applySubtitlePrefs() {
+    const ov = document.getElementById("subtitleOverlay");
+    if (!ov) return;
+    const scale = Number(subtitleSize?.value || 1);
+    ov.style.setProperty("--subtitle-scale", String(Number.isFinite(scale) ? scale : 1));
+    ov.style.setProperty("--subtitle-bottom", SUB_POS[subtitlePosition?.value] ?? SUB_POS.bottom);
+  }
+  try {
+    const savedSize = localStorage.getItem("subtitleSize");
+    const savedPos = localStorage.getItem("subtitlePosition");
+    if (savedSize && subtitleSize) subtitleSize.value = savedSize;
+    if (savedPos && subtitlePosition) subtitlePosition.value = savedPos;
+  } catch {}
+  applySubtitlePrefs();
+  subtitleSize?.addEventListener("change", () => {
+    try { localStorage.setItem("subtitleSize", subtitleSize.value); } catch {}
+    applySubtitlePrefs();
+  });
+  subtitlePosition?.addEventListener("change", () => {
+    try { localStorage.setItem("subtitlePosition", subtitlePosition.value); } catch {}
+    applySubtitlePrefs();
+  });
 
   function openPanel(panel) {
     for (const p of [tracksPanel, settingsPanel, statsPanel]) {
@@ -1512,6 +1595,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       document.getElementById("playStopButton").disabled = false;
       startStatsTimer();
       totalTime = e.data.duration;
+      document.getElementById("progressBar")?.setAttribute("aria-valuemax", totalTime.toFixed(1));
       chapters = e.data.chapters ?? [];
       mediaClockStartSeconds = 0;
       mediaClockStartTime = performance.now() + performance.timeOrigin;
@@ -1619,6 +1703,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       }
       mediaClockStartSeconds = e.data.mediaTime;
       mediaClockStartTime = performance.now() + performance.timeOrigin;
+      timelinePreviewUntil = 0;
       if (isPlaying) await startAudio();
     } else if (e.data.type === "avDrift") {
       // Diagnostic seul : on NE recale plus l'horloge sur la dérive (la boucle
@@ -1763,7 +1848,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (enabled) {
       const UPDATE_INTERVAL = 200;
       function renderUi() {
-        if (isPlaying && totalTime > 0) {
+        if (isPlaying && totalTime > 0 && performance.now() >= timelinePreviewUntil) {
           var currentTime = getMediaTime();
           document.getElementById("progress").style.width =
             `${(currentTime / totalTime) * 100}%`;
