@@ -476,8 +476,17 @@
                 box-shadow: 0 18px 45px rgba(0,0,0,.55);
                 pointer-events: auto;
                 backdrop-filter: blur(16px);
+                max-height: 80%;
+                overflow-y: auto;
+                overscroll-behavior: contain;
             }
             .overlay-popover.open { display: flex; }
+            .track-hint {
+                color: var(--av-text-3);
+                font-size: 10px;
+                border-top: 1px solid rgba(255,255,255,.08);
+                padding-top: 7px;
+            }
             .popover-title { color: var(--av-text-3); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
             .overlay-popover .track { gap: 4px; }
             .overlay-popover .track > span { color: rgba(255,255,255,.5); }
@@ -603,7 +612,7 @@
             .track-name { color: var(--av-text); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
             .track-sub { color: var(--av-text-3); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
             .track-tech { display: none; color: var(--av-text-3); font-family: var(--av-mono); font-size: 9.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-            .track-row:hover .track-tech, .track-row:focus-visible .track-tech { display: block; }
+            .player-shell.show-track-tech .track-tech { display: block; }
             .track-check { width: 8px; height: 8px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); flex: none; }
             .track-row.selected .track-check { background: var(--av-accent); border-color: var(--av-accent); }
             #chapterMarkers { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
@@ -712,7 +721,7 @@
                             </div>
                             <div class="control-spacer"></div>
                             <button id="tracksButton" class="icon-button" type="button" aria-expanded="false" aria-label="Tracks" title="Tracks">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM6 8h5v3H6zm7 0h5v2h-5zm-7 5h5v2H6zm7 0h5v2h-5z"/></svg>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5zm0 11l9-5v2l-9 5-9-5v-2l9 5zm0 4l9-5v2l-9 5-9-5v-2l9 5z"/></svg>
                                 <span class="sr-only">Tracks</span>
                             </button>
                             <button id="settingsButton" class="icon-button" type="button" aria-expanded="false" aria-label="Settings" title="Settings">
@@ -743,6 +752,7 @@
                             <div id="subtitleTracks" class="track-list" role="radiogroup" aria-label="Subtitle tracks"></div>
                             <select id="subtitleStream" hidden><option disabled selected>Loading...</option></select>
                         </div>
+                        <div class="track-hint">Hold Shift for technical details</div>
                     </div>
                     <div id="settingsPanel" class="overlay-popover" role="dialog" aria-label="Settings">
                         <div class="popover-title">Settings</div>

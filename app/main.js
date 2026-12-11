@@ -849,8 +849,27 @@ document.addEventListener("DOMContentLoaded", async function () {
       }));
     }
   }
+  const preloadedFlags = new Set();
+  function preloadFlag(lang) {
+    const one = langOne(lang);
+    const code = one && LANG_FLAG[one];
+    if (!code || preloadedFlags.has(code)) return;
+    preloadedFlags.add(code);
+    const img = new Image();
+    img.decoding = "async";
+    img.src = `./flags/${code}.svg`;
+  }
+  function preloadTrackFlags() {
+    if (!availableStreams) return;
+    for (const group of ["video", "audio", "subtitle"]) {
+      for (const stream of availableStreams[group] ?? []) {
+        preloadFlag(stream.language ?? stream.metadata?.language);
+      }
+    }
+  }
   function renderAllTracks() {
     if (!availableStreams) return;
+    preloadTrackFlags();
     renderTrackList("videoTracks", "videoStream", availableStreams.video, "video");
     renderTrackList("audioTracks", "audioStream", availableStreams.audio, "audio");
     renderTrackList("subtitleTracks", "subtitleStream", availableStreams.subtitle, "subtitle");
@@ -921,6 +940,15 @@ document.addEventListener("DOMContentLoaded", async function () {
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     }
   });
+  const setTrackTech = (on) => playerShell?.classList.toggle("show-track-tech", !!on);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Shift") setTrackTech(true);
+  });
+  document.addEventListener("keyup", (e) => {
+    if (e.key === "Shift") setTrackTech(false);
+  });
+  window.addEventListener("blur", () => setTrackTech(false));
+
   contextMenu?.addEventListener("click", (e) => {
     const action = e.target.closest?.("[data-action]")?.dataset.action;
     if (action === "tracks") togglePanel(tracksPanel, tracksButton);

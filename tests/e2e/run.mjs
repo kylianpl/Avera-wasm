@@ -520,6 +520,7 @@ async function scenarioUi(browser, name) {
     audio: document.getElementById("audioTracks")?.innerText ?? "",
     subs: document.getElementById("subtitleTracks")?.innerText ?? "",
     flags: [...document.querySelectorAll("#audioTracks img.track-flag")].map((i) => i.getAttribute("src")),
+    flagWidths: [...document.querySelectorAll("#audioTracks img.track-flag")].map((i) => i.naturalWidth),
     techDisplay: (() => {
       const t = document.querySelector("#videoTracks .track-tech");
       return t ? getComputedStyle(t).display : null;
@@ -528,9 +529,13 @@ async function scenarioUi(browser, name) {
   }));
   check("UI: qualité vidéo simplifiée", /720p/.test(tracks.video) && !/Video Stream/i.test(tracks.video), tracks.video.slice(0, 80));
   check("UI: audio simplifié + langues", /5\.1 surround/.test(tracks.audio) && /English/.test(tracks.audio) && /French/.test(tracks.audio), tracks.audio.slice(0, 120));
-  check("UI: drapeaux audio en image", tracks.flags.includes("./flags/gb.svg") && tracks.flags.includes("./flags/fr.svg"), tracks.flags.join(", "));
+  check("UI: drapeaux audio en image", tracks.flags.includes("./flags/gb.svg") && tracks.flags.includes("./flags/fr.svg") && tracks.flagWidths.every((w) => w > 0), `${tracks.flags.join(", ")} (${tracks.flagWidths.join(",")})`);
   check("UI: sous-titre forcé typé", /Forced/.test(tracks.subs), tracks.subs.slice(0, 120));
   check("UI: infos techniques cachées", tracks.techDisplay === "none", String(tracks.techDisplay));
+  await page.keyboard.down("Shift");
+  const techShift = await page.evaluate(() => getComputedStyle(document.querySelector("#videoTracks .track-tech")).display);
+  await page.keyboard.up("Shift");
+  check("UI: Shift affiche les détails", techShift === "block", String(techShift));
 
   await openPlayer(page, FIX("av-sync-chapters.mkv"), "&capture=1");
   const barBox = await page.locator("#progressBar").boundingBox();

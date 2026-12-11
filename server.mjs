@@ -19,7 +19,7 @@ const MIME = {
   ".mp4": "video/mp4", ".m4v": "video/x-m4v", ".mov": "video/quicktime",
   ".m4a": "audio/mp4", ".m4s": "video/iso.segment", ".mp3": "audio/mpeg",
   ".avi": "video/x-msvideo", ".ac3": "audio/ac3", ".ec3": "audio/eac3",
-  ".wasm": "application/wasm",
+  ".wasm": "application/wasm", ".svg": "image/svg+xml",
 };
 
 const handler = (req, res) => {

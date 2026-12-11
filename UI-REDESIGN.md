@@ -1,6 +1,6 @@
 # UI redesign
 
-Status: design brief for issue #27. Slices 1–3 largely implemented (tokens/shell, overlay controls, SVG icons, click/double-click, wheel volume, rich track list with flags/quality labels, chapters/timestamp tooltip, settings/context menu, fullscreen, 100% default volume); timeline drag/PiP/subtitle settings/storyboard/mobile audit remain.
+Status: design brief for issue #27. Slices 1–3 largely implemented (tokens/shell, overlay controls, SVG icons, click/double-click, wheel volume, rich track list with preloaded flags/quality labels, Shift-only technical details, chapters/timestamp tooltip, settings/context menu, fullscreen, 100% default volume); timeline drag/PiP/subtitle settings/storyboard/mobile audit remain.
 
 Reference: [movi-player](https://github.com/MrUjjwalG/movi-player).
 
