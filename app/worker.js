@@ -1217,10 +1217,10 @@ class MediaWorker {
         header,
         width: family === "ass"
           ? (Number(vs?.width ?? 0) || 1920)
-          : (Number(st.codecpar?.width ?? 0) || Number(vs?.width ?? 0) || 1920),
+          : (Number(st.codecpar?.width ?? 0) || 1920),
         height: family === "ass"
           ? (Number(vs?.height ?? 0) || 1080)
-          : (Number(st.codecpar?.height ?? 0) || Number(vs?.height ?? 0) || 1080),
+          : (Number(st.codecpar?.height ?? 0) || 1080),
       });
       self.postMessage({ type: "subtitleCues", cues: [] });
       console.info(`[sub] ${family} → ${this._subMode} renderer`);
