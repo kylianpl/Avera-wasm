@@ -86,9 +86,9 @@ class MediaWorker {
     this.FRAME_BUFFER_TARGET_SIZE = 5;
     // Read-ahead target. 60 packets (~2 s of video) was too small for a
     // remote read that stalls for seconds (Bad Apple: readRpc 3.3 s, queues
-    // dropped to 0, video fell 4.6 s behind audio). The byte cap below still
-    // bounds 4K memory; small/low-bitrate files get ~8-20 s of buffer.
-    this.PACKET_QUEUE_MIN_SIZE = 240;
+    // dropped to 0, video fell 4.6 s behind audio). 480 packets gives ~8 s
+    // at 60 fps / ~16 s at 30 fps; the byte cap below still bounds 4K memory.
+    this.PACKET_QUEUE_MIN_SIZE = 480;
     this.PACKET_QUEUE_MAX_BYTES = 16 * 1024 * 1024;
     this.PACKET_QUEUE_BYTES_VIDEO = 0;
     this.PACKET_QUEUE_BYTES_AUDIO = 0;
@@ -109,6 +109,11 @@ class MediaWorker {
     this.sourceName = null; // legacy (I/O côté demux-worker) : gardé, inutilisé
     this.seekSerial = 0;
     this.audioPrerollTargetSeconds = null;
+    this._waitingKeyframe = false;
+    this._stallCount = 0;
+    this._lastStallAt = 0;
+    this._stallFallback = false;
+    this._stallRecovering = false;
     // User A/V calibration (ms): negative shows video earlier, positive later.
     this.avOffsetMs = 0;
     // FIFO de secours pour les échantillons décodés qui ne rentrent pas dans
@@ -403,6 +408,11 @@ class MediaWorker {
 
     this.formatContext = null;
     this.fileEnded = false;
+    this._waitingKeyframe = false;
+    this._stallCount = 0;
+    this._lastStallAt = 0;
+    this._stallFallback = false;
+    this._stallRecovering = false;
     this.clearPacketQueues();
     this.audioPrerollTargetSeconds = null;
     this.pausedVideoTime = 0;
@@ -2413,6 +2423,13 @@ class MediaWorker {
           }
         }
         packet = this.dequeuePacket("video");
+        if (this._waitingKeyframe) {
+          // After a decoder reset the bitstream must restart on a keyframe.
+          // Drop deltas (the audio clock keeps running) until the next one.
+          if (!packet.key) continue;
+          this._waitingKeyframe = false;
+          console.info("[video] keyframe after stall — resuming");
+        }
         if (this.videoUseWebCodecs && this.WCVideoDecoder) {
           if (this.WCVideoDecoder.state !== "configured") break;
           const chunk = LibAVJSWebCodecs.packetToEncodedVideoChunk(
@@ -2438,6 +2455,54 @@ class MediaWorker {
       }
     } catch (e) {
       console.error("Error decoding video data:", e);
+    }
+  }
+
+  /**
+   * A wedged WebCodecs hardware decoder used to freeze the picture forever
+   * (4K H.264 on some drivers, seen on Helium/Chromium). Reset it once and
+   * wait for the next keyframe; if it stalls again, switch to the WASM H.264
+   * / HEVC decoder (slower, but recovers instead of freezing).
+   */
+  async recoverVideoStall() {
+    if (this._stallRecovering || this.isSeeking) return;
+    this._stallRecovering = true;
+    try {
+      const now = performance.now();
+      if (!this._lastStallAt || now - this._lastStallAt > 60000) this._stallCount = 0;
+      this._lastStallAt = now;
+      this._stallCount = (this._stallCount ?? 0) + 1;
+      this._waitingKeyframe = true;
+      this._lastSentPts = null;
+      this.videoFrameBuffer.forEach((f) => { try { f.close(); } catch {} });
+      this.videoFrameBuffer = [];
+      this.postRenderClear();
+
+      const family = this.streams?.[this.videoStreamIndex]?.codecpar?.family;
+      const canSoftware = family === "h264" || family === "hevc";
+      if (this._stallCount >= 2 && canSoftware && this.videoUseWebCodecs && !this._stallFallback) {
+        this._stallFallback = true;
+        console.warn(`[video] repeated stall (${family}) → WASM software decoder`);
+        try {
+          await this.setupFallbackVideoDecoder();
+          const vs = this.availableStreams.video.find((v) => v.index === this.videoStreamIndex);
+          this.announceVideoDecoder("wasm", this.videoConfig, vs);
+        } catch (e) {
+          console.warn("[video] software fallback failed:", e?.message ?? e);
+        }
+      } else if (this.WCVideoDecoder) {
+        try {
+          if (this.WCVideoDecoder.state === "configured") this.WCVideoDecoder.reset();
+          this.WCVideoDecoder.configure(this.videoConfig);
+        } catch (e) {
+          console.warn("[video] reset failed:", e?.message ?? e);
+        }
+      } else if (this.VideoDecoderCodecContext) {
+        try { await this.libav.avcodec_flush_buffers(this.VideoDecoderCodecContext); } catch {}
+      }
+      this.schedulePipelinePump();
+    } finally {
+      this._stallRecovering = false;
     }
   }
 
@@ -2502,13 +2567,16 @@ class MediaWorker {
     // + reconfigure + vide les files (périmées de toute façon). Sans ça, un
     // décodeur coincé fige l'image pour toujours (vu en beta).
     try {
+      // First stall: 6 s (reset + next keyframe). Subsequent stalls: 4 s so
+      // a wedged hardware decoder reaches the software fallback quickly.
+      const stallWindow = (this._stallCount ?? 0) > 0 ? 4000 : 6000;
       const stalled = (this._vOut ?? 0) > 0 &&
-        performance.now() - (this._lastVOutT ?? 0) > 10000 &&
+        performance.now() - (this._lastVOutT ?? 0) > stallWindow &&
         (this.videoPacketQueue.length > 0 || (this.videoFrameBuffer?.length ?? 0) > 0);
       if (stalled) {
-        console.warn("[decode] video stall 10s DETECTED (reset disabled in diagnostic mode)");
+        console.warn("[decode] video stall 10s — recovering");
         this._lastVOutT = performance.now(); // répit 10s avant prochain signalement
-        this.schedulePipelinePump();
+        void this.recoverVideoStall();
       }
     } catch {}
     const now = performance.now();

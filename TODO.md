@@ -139,6 +139,12 @@
   240 packets (byte-capped) so a multi-second remote read stall does not
   empty the video/audio queues. Stats for nerds exposes the subtitle worker
   backlog.
+- Video stall recovery: after 6 s without decoder output the WebCodecs
+  decoder is reset and the feed waits for the next keyframe; if it stalls
+  again within 60 s, H.264/HEVC switch to the WASM software decoder (the
+  audio clock keeps running). This fixes wedged hardware decoders (observed
+  on Helium/Chromium for Ice Age and 4K H.264). Read-ahead target is now
+  480 packets (~8 s at 60 fps) to ride out multi-second remote reads.
 
 ## Advanced subtitles (2026-12-11)
 
