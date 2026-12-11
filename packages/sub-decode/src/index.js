@@ -62,7 +62,8 @@ export function parseAssPacket(data) {
 }
 
 /** Variante ASS qui conserve les styles simples (couleur, gras, italique,
- * souligné) pour l'UI. Les positions/vectoriel restent hors périmètre. */
+ * souligné) par segment de texte. Les positions/vectoriel restent hors
+ * périmètre. */
 export function parseAssStyledPacket(data) {
   const raw = bytesToText(data);
   let commas = 0, cut = -1;
@@ -75,31 +76,47 @@ export function parseAssStyledPacket(data) {
   if (cut < 0) return "";
   const rawText = raw.slice(cut);
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]/.test(rawText)) return "";
-  if (/^\s*\{[^}]*\\p[1-9]/.test(rawText)) return "";
-  const style = {};
-  const text = rawText
-    .replace(/\{([^}]*)\}/g, (_m, tags) => {
-      for (const m of tags.matchAll(/\\1?c&H([0-9a-fA-F]{6,8})&/g)) {
-        const hex = m[1].slice(-6);
-        const b = parseInt(hex.slice(0, 2), 16);
-        const g = parseInt(hex.slice(2, 4), 16);
-        const r = parseInt(hex.slice(4, 6), 16);
-        style.color = `rgb(${r}, ${g}, ${b})`;
-      }
-      if (/\\b1(?!\d)/.test(tags)) style.bold = true;
-      if (/\\b0(?!\d)/.test(tags)) style.bold = false;
-      if (/\\i1(?!\d)/.test(tags)) style.italic = true;
-      if (/\\i0(?!\d)/.test(tags)) style.italic = false;
-      if (/\\u1(?!\d)/.test(tags)) style.underline = true;
-      if (/\\u0(?!\d)/.test(tags)) style.underline = false;
-      return "";
-    })
-    .replace(/\\N/g, "\n")
-    .replace(/\\n/g, "\n")
-    .replace(/\\h/g, " ")
-    .trim();
+  if (/\\p[1-9]/.test(rawText)) return "";
+
+  const runs = [];
+  let buf = "";
+  let style = {};
+  const flush = () => {
+    if (!buf) return;
+    runs.push({ text: buf, style: { ...style } });
+    buf = "";
+  };
+  const applyTags = (tags) => {
+    for (const m of tags.matchAll(/\\1?c&H([0-9a-fA-F]{6,8})&/g)) {
+      const hex = m[1].slice(-6);
+      const b = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const r = parseInt(hex.slice(4, 6), 16);
+      style.color = `rgb(${r}, ${g}, ${b})`;
+    }
+    if (/\\b1(?!\d)/.test(tags)) style.bold = true;
+    if (/\\b0(?!\d)/.test(tags)) style.bold = false;
+    if (/\\i1(?!\d)/.test(tags)) style.italic = true;
+    if (/\\i0(?!\d)/.test(tags)) style.italic = false;
+    if (/\\u1(?!\d)/.test(tags)) style.underline = true;
+    if (/\\u0(?!\d)/.test(tags)) style.underline = false;
+  };
+  for (const part of rawText.split(/(\{[^}]*\})/)) {
+    if (!part) continue;
+    if (part.startsWith("{") && part.endsWith("}")) {
+      flush();
+      applyTags(part.slice(1, -1));
+    } else {
+      buf += part
+        .replace(/\\N/g, "\n")
+        .replace(/\\n/g, "\n")
+        .replace(/\\h/g, " ");
+    }
+  }
+  flush();
+  const text = runs.map((r) => r.text).join("").trim();
   if (!text) return "";
-  return { text, style };
+  return { text, style: runs[0]?.style ?? {}, runs };
 }
 
 /** Échantillon tx3g (MP4) → texte brut, ou null si vide/effacement.
@@ -124,5 +141,6 @@ export function packetToCue(pkt, parsed) {
   const cue = { startNs: start, endNs: end, text: t };
   const style = typeof parsed === "object" && parsed !== null ? parsed.style : null;
   if (style && Object.keys(style).length) cue.style = style;
+  if (typeof parsed === "object" && parsed?.runs?.length) cue.runs = parsed.runs;
   return cue;
 }

@@ -387,12 +387,31 @@ document.addEventListener("DOMContentLoaded", async function () {
         ov.style.fontWeight = "";
         ov.style.fontStyle = "";
         ov.style.textDecoration = "";
+        delete ov.dataset.cueKey;
       }
       return;
     }
-    const html = escapeHtml(hit.text).replace(/\n/g, "<br>");
-    if (ov.innerHTML !== html) ov.innerHTML = html;
     const style = hit.style ?? {};
+    const key = `${hit.startNs}|${hit.text}|${JSON.stringify(hit.runs ?? null)}`;
+    if (ov.dataset.cueKey !== key) {
+      ov.dataset.cueKey = key;
+      if (hit.runs?.length) {
+        const frag = document.createDocumentFragment();
+        for (const run of hit.runs) {
+          const span = document.createElement("span");
+          span.textContent = run.text;
+          const st = run.style ?? {};
+          if (st.color) span.style.color = st.color;
+          if (st.bold) span.style.fontWeight = "700";
+          if (st.italic) span.style.fontStyle = "italic";
+          if (st.underline) span.style.textDecoration = "underline";
+          frag.appendChild(span);
+        }
+        ov.replaceChildren(frag);
+      } else {
+        ov.innerHTML = escapeHtml(hit.text).replace(/\n/g, "<br>");
+      }
+    }
     ov.style.color = style.color ?? "";
     ov.style.fontWeight = style.bold ? "700" : "";
     ov.style.fontStyle = style.italic ? "italic" : "";

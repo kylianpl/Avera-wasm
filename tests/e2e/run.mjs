@@ -993,6 +993,14 @@ async function scenarioSubs(browser, name) {
   await page.waitForTimeout(500);
   const txt2 = await page.evaluate(() => document.getElementById("subtitleOverlay").innerText);
   check("cue ASS affichée (override retiré)", txt2.includes("Hello bold world"), JSON.stringify(txt2));
+  const assStyle = await page.evaluate(() =>
+    [...document.querySelectorAll("#subtitleOverlay span")].map((s) => ({
+      text: s.textContent,
+      weight: s.style.fontWeight,
+    })));
+  check("styles ASS appliqués par segment",
+    assStyle.some((r) => /bold/.test(r.text) && r.weight === "700"),
+    JSON.stringify(assStyle).slice(0, 160));
   await ctx.close();
   return { txt, txt2 };
 }

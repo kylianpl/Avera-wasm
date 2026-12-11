@@ -36,10 +36,11 @@ describe("sub-decode", () => {
   it("ASS styled: couleur/gras/italique/souligné conservés", () => {
     const p = parseAssStyledPacket(enc("0,0,Default,,0,0,0,,{\\c&H0000FF&\\b1}Red{\\b0} {\\i1}italic{\\i0} {\\u1}under{\\u0}\\Nline"));
     assert.equal(p.text, "Red italic under\nline");
-    assert.equal(p.style.color, "rgb(255, 0, 0)");
-    assert.equal(p.style.bold, false);
-    assert.equal(p.style.italic, false);
-    assert.equal(p.style.underline, false);
+    assert.equal(p.runs[0].text, "Red");
+    assert.equal(p.runs[0].style.color, "rgb(255, 0, 0)");
+    assert.equal(p.runs[0].style.bold, true);
+    assert.ok(p.runs.some((r) => r.text.includes("italic") && r.style.italic === true));
+    assert.ok(p.runs.some((r) => r.text.includes("under") && r.style.underline === true));
   });
 
   it("ASS styled: dessin/vectoriel ignoré", () => {
