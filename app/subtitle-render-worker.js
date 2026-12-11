@@ -168,6 +168,16 @@ self.onmessage = async (e) => {
       // Ack even when not ready yet, so the main thread never stays
       // "in flight" and can request the next frame.
       self.postMessage({ type: "rendered" });
+    } else if (d.type === "stats") {
+      self.postMessage({
+        type: "subStats",
+        mode,
+        pending: pendingChunks.length,
+        cues: bitmapCues.length,
+        jsHeap: (() => {
+          try { return performance.memory?.usedJSHeapSize ?? null; } catch { return null; }
+        })(),
+      });
     } else if (d.type === "resize") {
       resize(d.width, d.height);
     } else if (d.type === "clear") {

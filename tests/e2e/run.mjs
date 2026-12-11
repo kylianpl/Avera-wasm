@@ -563,6 +563,26 @@ async function scenarioUi(browser, name) {
     JSON.stringify(statsPinned));
   check("UI: stats a fermer + PiP", statsPinned.close && statsPinned.pip,
     `close=${statsPinned.close} pip=${statsPinned.pip}`);
+  await page.waitForTimeout(1200);
+  const graphUi = await page.evaluate(() => ({
+    graphs: document.querySelectorAll("#statsPanel .stats-graph").length,
+    text: document.getElementById("statsPanel").innerText,
+    hist: Object.fromEntries(
+      Object.entries(window.__statsHistory ?? {}).map(([k, v]) => [k, v.length]),
+    ),
+    lines: document.querySelectorAll("#statsPanel .stats-graph svg polyline").length,
+  }));
+  check("UI: stats a 4 graphiques (A/V, RAM, queues, DL)",
+    graphUi.graphs === 4 &&
+      /A\/V drift/i.test(graphUi.text) &&
+      /JS heap/i.test(graphUi.text) &&
+      /Packet queues/i.test(graphUi.text) &&
+      /Download/i.test(graphUi.text),
+    `graphs=${graphUi.graphs}`);
+  check("UI: historique des graphiques alimenté",
+    (graphUi.hist.av ?? 0) > 1 && (graphUi.hist.bw ?? 0) > 1,
+    JSON.stringify(graphUi.hist));
+  check("UI: courbes dessinées", graphUi.lines >= 2, `${graphUi.lines} polylines`);
   await page.mouse.click(5, 5);
   await page.waitForTimeout(300);
   const statsStill = await page.evaluate(() =>

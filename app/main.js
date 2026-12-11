@@ -210,6 +210,12 @@ document.addEventListener("DOMContentLoaded", async function () {
       console.log(`[render] ready, backend=${e.data.backend}`);
     } else if (e.data && e.data.type === "renderStats") {
       window.__renderStats = e.data;
+      const frameTs = Number(e.data.frameTsUs);
+      if (Number.isFinite(frameTs)) {
+        // Audio clock minus the displayed frame PTS: positive means the
+        // audio clock is ahead of the frame currently on screen.
+        e.data.avOffsetMs = Math.round(getMediaTime() * 1000 - frameTs / 1000);
+      }
       if (statsPanel?.classList.contains("open")) renderStatsPanel();
       if (DEBUG_STATS) {
         console.info(
@@ -428,6 +434,8 @@ document.addEventListener("DOMContentLoaded", async function () {
               advancedSubtitleNextTime = null;
               requestAdvancedSubtitleRender(t);
             }
+          } else if (e.data?.type === "subStats") {
+            window.__subStats = e.data;
           } else if (e.data?.type === "error") {
             console.warn("[subtitle-render]", e.data.error);
           }
@@ -443,6 +451,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       stopAdvancedSubtitleLoop();
       subtitleCanvas?.classList.remove("show");
       advancedSubtitleWorker?.postMessage({ type: "setMode", mode: "text" });
+      window.__subStats = null;
     }
   }
   // mpv renders subtitles once per displayed video frame. The browser
@@ -1081,8 +1090,10 @@ document.addEventListener("DOMContentLoaded", async function () {
     statsPanel?.classList.toggle("open", open);
     statsButton?.setAttribute("aria-expanded", String(open));
     if (open) {
+      resetStatsHistory();
       try { worker.postMessage({ type: "stats" }); } catch {}
       try { renderWorker.postMessage({ type: "stats" }); } catch {}
+      try { advancedSubtitleWorker?.postMessage({ type: "stats" }); } catch {}
       showOverlay();
     }
   }
@@ -1144,8 +1155,13 @@ document.addEventListener("DOMContentLoaded", async function () {
       audio: a ? {
         codec: a.codec, channels: a.channelCount, sampleRate: a.sampleRate,
         fed: st.aFed ?? null, out: st.aOut ?? null,
-        packetQueue: st.aQ ?? null, ringSeconds: st.ringSecs ?? null,
+        packetQueue: st.aQ ?? null, packetQueueBytes: st.aQBytes ?? null,
+        ringSeconds: st.ringSecs ?? null,
         ringMinSeconds: st.ringMin ?? null, refillMs: st.aRefillMs ?? null,
+        driftMs: st.avDriftMs ?? null,
+        outputLatencyMs: audioContext
+          ? Math.round(((audioContext.outputLatency ?? 0) + (audioContext.baseLatency ?? 0)) * 1000)
+          : null,
       } : null,
       pipeline: {
         demuxPos: d.pos ?? null, eof: !!d.eof,
@@ -1171,7 +1187,15 @@ document.addEventListener("DOMContentLoaded", async function () {
           const m = performance.memory;
           return m ? { used: m.usedJSHeapSize, limit: m.jsHeapSizeLimit } : null;
         })(),
+        workerHeaps: {
+          decode: st.jsHeap ?? null,
+          render: window.__renderStats?.jsHeap ?? null,
+          subtitle: window.__subStats?.jsHeap ?? null,
+        },
       },
+      history: Object.fromEntries(
+        Object.entries(statsHistory).map(([k, v]) => [k, v.slice(-STATS_HISTORY_MAX)]),
+      ),
     };
   }
   function statRow(label, value, cls = "") {
@@ -1196,6 +1220,150 @@ document.addEventListener("DOMContentLoaded", async function () {
     for (const row of rows) section.appendChild(row);
     return section;
   }
+  // --- live graphs ---------------------------------------------------------
+  const STATS_HISTORY_MAX = 120; // 120 × 500 ms = 60 s
+  const statsHistory = { av: [], avFrame: [], mem: [], buf: [], vq: [], aq: [], sq: [], bw: [] };
+  window.__statsHistory = statsHistory;
+  let statsLastAt = 0;
+  let statsLastIoBytes = null;
+
+  function resetStatsHistory() {
+    for (const k of Object.keys(statsHistory)) statsHistory[k].length = 0;
+    statsLastAt = 0;
+    statsLastIoBytes = null;
+  }
+  function pushStatsSample(arr, value) {
+    arr.push(Number.isFinite(value) ? value : null);
+    if (arr.length > STATS_HISTORY_MAX) arr.shift();
+  }
+  function currentSubQueue(st) {
+    const sub = window.__subStats;
+    return sub && sub.mode && sub.mode !== "none"
+      ? (Number(sub.pending) || 0) + (Number(sub.cues) || 0)
+      : Number(st.subCues) || 0;
+  }
+  // Exponential smoothing for noisy series (A/V sampling jitter, I/O bursts).
+  function emaSamples(arr, alpha = 0.28) {
+    let prev = null;
+    return arr.map((v) => {
+      if (!Number.isFinite(v)) return prev;
+      prev = prev == null ? v : prev + alpha * (v - prev);
+      return prev;
+    });
+  }
+  function lastFinite(arr) {
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (Number.isFinite(arr[i])) return arr[i];
+    }
+    return null;
+  }
+  function recordStatsSample(st) {
+    const now = performance.now();
+    const dt = statsLastAt ? Math.max(0.001, (now - statsLastAt) / 1000) : 0;
+    statsLastAt = now;
+
+    pushStatsSample(statsHistory.av, st.avDriftMs);
+    pushStatsSample(statsHistory.avFrame, window.__renderStats?.avOffsetMs);
+    const memMain = performance.memory?.usedJSHeapSize ?? 0;
+    const memWorkers = (Number(st.jsHeap) || 0) +
+      (Number(window.__renderStats?.jsHeap) || 0) +
+      (Number(window.__subStats?.jsHeap) || 0);
+    const mem = memMain + memWorkers;
+    pushStatsSample(statsHistory.mem, mem > 0 ? mem : null);
+    // Approximate player-managed memory: compressed packet queues, decoded
+    // audio ring (Float32) and decoded video frames (I420 estimate).
+    const vSel = availableStreams?.video?.find((s) => s.selected) ?? availableStreams?.video?.[0];
+    const aSel = availableStreams?.audio?.find((s) => s.selected) ?? availableStreams?.audio?.[0];
+    const ringBytes = (Number(st.ringSecs) || 0) *
+      (Number(aSel?.sampleRate) || 0) * (Number(aSel?.channelCount) || 0) * 4;
+    const frameBytes = (Number(st.vBuf) || 0) *
+      (Number(vSel?.width) || 0) * (Number(vSel?.height) || 0) * 1.5;
+    const bufferBytes = (Number(st.vQBytes) || 0) + (Number(st.aQBytes) || 0) +
+      ringBytes + frameBytes;
+    pushStatsSample(statsHistory.buf, bufferBytes > 0 ? bufferBytes : null);
+    pushStatsSample(statsHistory.vq, Number(st.vQ));
+    pushStatsSample(statsHistory.aq, Number(st.aQ));
+    pushStatsSample(statsHistory.sq, currentSubQueue(st));
+
+    const io = Number(st.demux?.ioBytes);
+    let bw = null;
+    if (Number.isFinite(io)) {
+      if (statsLastIoBytes != null && io >= statsLastIoBytes && dt > 0) {
+        bw = (io - statsLastIoBytes) / dt;
+      }
+      statsLastIoBytes = io;
+    }
+    pushStatsSample(statsHistory.bw, bw);
+  }
+
+  function statGraph({ label, value, series, min = 0, max = null, zero = null, log = false }) {
+    const wrap = document.createElement("div");
+    wrap.className = "stats-graph";
+    const head = document.createElement("div");
+    head.className = "stats-graph-head";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const val = document.createElement("span");
+    val.className = "stats-graph-value";
+    val.textContent = value ?? "—";
+    head.append(name, val);
+    wrap.appendChild(head);
+
+    const NS = "http://www.w3.org/2000/svg";
+    const W = 200, H = 44;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    const scale = (v) => (log ? Math.log10(1 + Math.max(0, v - min)) : v - min);
+    const all = series.flatMap((s) =>
+      s.samples.filter((v) => Number.isFinite(v)).map(scale));
+    let hi = max == null ? null : scale(max);
+    if (hi == null) {
+      hi = all.length ? Math.max(...all) : 1;
+      hi = hi > 0 ? hi * 1.15 : 1;
+    }
+    const span = Math.max(1e-6, hi);
+    const y = (v) => Math.max(2, Math.min(H - 2, H - (scale(v) / span) * (H - 4) - 2));
+    const x = (i, n) => (n <= 1 ? W : (i / (n - 1)) * W);
+    if (zero != null) {
+      const line = document.createElementNS(NS, "line");
+      line.setAttribute("x1", 0); line.setAttribute("x2", W);
+      line.setAttribute("y1", y(zero)); line.setAttribute("y2", y(zero));
+      line.setAttribute("stroke", "rgba(255,255,255,.18)");
+      line.setAttribute("stroke-dasharray", "2 3");
+      svg.appendChild(line);
+    }
+    for (const s of series) {
+      const pts = [];
+      s.samples.forEach((v, i) => {
+        if (Number.isFinite(v)) pts.push(`${x(i, s.samples.length).toFixed(1)},${y(v).toFixed(1)}`);
+      });
+      if (pts.length < 2) continue;
+      const poly = document.createElementNS(NS, "polyline");
+      poly.setAttribute("points", pts.join(" "));
+      poly.setAttribute("fill", "none");
+      poly.setAttribute("stroke", s.color);
+      poly.setAttribute("stroke-width", "1.5");
+      poly.setAttribute("vector-effect", "non-scaling-stroke");
+      svg.appendChild(poly);
+    }
+    wrap.appendChild(svg);
+    if (series.some((s) => s.label)) {
+      const legend = document.createElement("div");
+      legend.className = "stats-graph-legend";
+      for (const s of series) {
+        if (!s.label) continue;
+        const item = document.createElement("span");
+        const dot = document.createElement("i");
+        dot.style.background = s.color;
+        item.append(dot, document.createTextNode(s.label));
+        legend.appendChild(item);
+      }
+      wrap.appendChild(legend);
+    }
+    return wrap;
+  }
+
   function renderStatsPanel() {
     if (!statsBody) return;
     const s = statsSnapshot();
@@ -1208,10 +1376,65 @@ document.addEventListener("DOMContentLoaded", async function () {
       const lag = window.__renderStats?.fps;
       return lag == null ? null : `${Math.round(lag)} fps`;
     })();
+    const drift = Number.isFinite(st.avDriftMs) ? st.avDriftMs : null;
+    const frameOffset = Number.isFinite(window.__renderStats?.avOffsetMs)
+      ? window.__renderStats.avOffsetMs
+      : null;
+    const driftValue = drift ?? frameOffset;
+    const driftCls = driftValue == null ? "" : Math.abs(driftValue) > 100 ? "bad" : Math.abs(driftValue) > 40 ? "warn" : "ok";
+    const driftColor = driftCls === "bad" ? "#ff8080" : driftCls === "warn" ? "#ffcc66" : "#7ee2a8";
+    const memBytes = lastFinite(statsHistory.mem);
+    const bufBytes = lastFinite(statsHistory.buf);
+    const bwBytes = lastFinite(statsHistory.bw);
+    const subQ = currentSubQueue(st);
+    const vq = Number(st.vQ) || 0;
+    const aq = Number(st.aQ) || 0;
+    const graphSection = statSection("Live graphs", [
+      statGraph({
+        label: "A/V sync (audio − video)",
+        value: driftValue == null ? "—" : `${driftValue > 0 ? "+" : ""}${Math.round(driftValue)} ms`,
+        series: [
+          { samples: emaSamples(statsHistory.av), color: driftColor, label: "clock drift" },
+          { samples: emaSamples(statsHistory.avFrame), color: "#8aa0ff", label: "frame age" },
+        ],
+        min: -150, max: 150, zero: 0,
+      }),
+      statGraph({
+        label: "Memory (JS heap / buffers)",
+        value: `heap ${memBytes == null ? "—" : fmtBytes(memBytes)} · buf ${bufBytes == null ? "—" : fmtBytes(bufBytes)}`,
+        series: [
+          { samples: statsHistory.mem, color: "#6f8cff", label: "JS heap" },
+          { samples: statsHistory.buf, color: "#7ee2a8", label: "buffers" },
+        ],
+        min: 0,
+      }),
+      statGraph({
+        label: "Packet queues",
+        value: `v ${vq} · a ${aq} · s ${subQ}`,
+        series: [
+          { samples: statsHistory.vq, color: "#6f8cff", label: "video" },
+          { samples: statsHistory.aq, color: "#7ee2a8", label: "audio" },
+          { samples: statsHistory.sq, color: "#ffcc66", label: "sub" },
+        ],
+        min: 0, log: true,
+      }),
+      statGraph({
+        label: "Download",
+        value: bwBytes == null ? "—" : `${(bwBytes / 1048576).toFixed(2)} MiB/s`,
+        series: [{ samples: emaSamples(statsHistory.bw, 0.35), color: "#c084fc" }],
+        min: 0,
+      }),
+    ]);
     const sections = [
+      graphSection,
       statSection("Playback", [
         statRow("Time", `${formatTime(s.app.time ?? 0)} / ${formatTime(s.app.duration ?? 0)}`),
         statRow("State", s.app.playing ? "playing" : "paused", s.app.playing ? "ok" : ""),
+        statRow("A/V drift",
+          drift == null && frameOffset == null
+            ? "—"
+            : `frame ${frameOffset == null ? "—" : `${frameOffset > 0 ? "+" : ""}${frameOffset}`} ms · clock ${drift == null ? "—" : `${drift > 0 ? "+" : ""}${drift}`} ms`,
+          driftCls),
         statRow("Page", s.app.page),
       ]),
       statSection("Source", [
@@ -1230,9 +1453,10 @@ document.addEventListener("DOMContentLoaded", async function () {
       statSection("Audio", a ? [
         statRow("Stream", `${a.codec ?? "?"} · ${a.channels ?? "?"}ch · ${a.sampleRate ? `${(a.sampleRate / 1000).toFixed(1)} kHz` : "?"}`),
         statRow("Frames", `fed ${a.fed ?? "?"} · out ${a.out ?? "?"}`),
-        statRow("Packet queue", `${a.packetQueue ?? "?"} pkts`),
+        statRow("Packet queue", `${a.packetQueue ?? "?"} pkts · ${fmtBytes(a.packetQueueBytes)}`),
         statRow("Ring", `${a.ringSeconds == null ? "—" : `${a.ringSeconds.toFixed(2)} s`} (min ${a.ringMinSeconds == null ? "—" : `${a.ringMinSeconds.toFixed(2)} s`})`),
         statRow("Refill", `${a.refillMs ?? "—"} ms`),
+        statRow("Output latency", a.outputLatencyMs == null ? "—" : `${a.outputLatencyMs} ms`),
       ] : [statRow("Stream", "none")]),
       statSection("Pipeline", [
         statRow("Demux", `${fmtBytes(s.pipeline.demuxPos)} / ${fmtBytes(s.source.sizeBytes)}${s.pipeline.eof ? " · EOF" : ""}`),
@@ -1295,6 +1519,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (!statsPanel?.classList.contains("open")) return;
     try { worker.postMessage({ type: "stats" }); } catch {}
     try { renderWorker.postMessage({ type: "stats" }); } catch {}
+    try { advancedSubtitleWorker?.postMessage({ type: "stats" }); } catch {}
   }, 500);
 
   // Controls stay visible while a menu is open, while paused, or while an
@@ -2030,6 +2255,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   worker.onmessage = async function (e) {
     if (e.data.type === "statsReport") {
       window.__avStats = e.data;
+      recordStatsSample(e.data);
       if (statsPanel?.classList.contains("open")) renderStatsPanel();
       if (window.__statsResolve) {
         const resolve = window.__statsResolve;

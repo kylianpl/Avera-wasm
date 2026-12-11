@@ -103,6 +103,12 @@
 - ASS is rendered from `requestAnimationFrame` at the display cadence
   (~60 fps) with latest-frame coalescing, and the libass frame size follows
   the displayed video canvas.
+- Stats for nerds now includes live sparklines: A/V sync (clock drift and
+  displayed-frame age, audio − video), JS heap (main + workers where
+  available), video/audio/subtitle queue depth, and download bandwidth from
+  demux I/O deltas. The panel also shows the audio output latency used for
+  the clock compensation. History is 60 s at 2 Hz and resets when the panel
+  opens.
 
 ## Advanced subtitles (2026-12-11)
 

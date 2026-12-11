@@ -723,6 +723,28 @@
             .stats-row .v.ok { color: #7ee2a8; }
             .stats-row .v.warn { color: #ffcc66; }
             .stats-row .v.bad { color: #ff8080; }
+            .stats-graph { display: flex; flex-direction: column; gap: 3px; }
+            .stats-graph-head {
+                display: flex; align-items: baseline; justify-content: space-between;
+                gap: 10px; font-size: 10px; color: var(--av-text-3);
+            }
+            .stats-graph-value {
+                color: var(--av-text); font-family: var(--av-mono);
+                font-size: 10px; white-space: nowrap;
+            }
+            .stats-graph svg {
+                display: block; width: 100%; height: 44px;
+                background: rgba(255,255,255,.025);
+                border: 1px solid rgba(255,255,255,.07);
+                border-radius: 4px;
+            }
+            .stats-graph-legend {
+                display: flex; gap: 10px; font-size: 9px; color: var(--av-text-3);
+            }
+            .stats-graph-legend i {
+                display: inline-block; width: 6px; height: 6px;
+                border-radius: 50%; margin-right: 4px; vertical-align: middle;
+            }
 
 
             .source-tools { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }

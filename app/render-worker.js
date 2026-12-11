@@ -35,6 +35,7 @@ function maybeCapture() {
 // Image courante (transférée) : ré-affichée à chaque tick, remplacée à
 // chaque nouvelle frame, jetée sur 'clear'. Pas de file (le decode décide).
 let inflight = null;
+let lastFrameTsUs = null;
 // Boucle rAF propre : ré-affiche l'image courante (nécessaire en WebGL sans
 // preserveDrawingBuffer — le compositeur peut invalider le backbuffer).
 // Même pixels que le worker d'origine (qui redessinait la tête à chaque tick).
@@ -89,7 +90,13 @@ self.onmessage = async (e) => {
       if (rafId !== null) { try { self.cancelAnimationFrame(rafId); } catch {} rafId = null; }
       break;
     case "stats":
-      self.postMessage({ type: "renderStats", drawn, replaced, hasFrame: !!inflight });
+      self.postMessage({
+        type: "renderStats", drawn, replaced, hasFrame: !!inflight,
+        frameTsUs: lastFrameTsUs,
+        jsHeap: (() => {
+          try { return performance.memory?.usedJSHeapSize ?? null; } catch { return null; }
+        })(),
+      });
       break;
     case "displaySize":
       maxDisplayWidth = Math.max(0, d.width | 0);
@@ -119,6 +126,7 @@ async function onPortMessage(d) {
     }
     if (inflight) { try { inflight.close(); } catch {} replaced++; }
     inflight = d.frame;
+    lastFrameTsUs = Number.isFinite(d.frame.timestamp) ? d.frame.timestamp : null;
     try {
       const r = renderer.draw(inflight);
       maybeCapture();

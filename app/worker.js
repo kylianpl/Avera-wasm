@@ -298,6 +298,13 @@ class MediaWorker {
           aFed: this._aFed ?? 0,
           aOut: this._aOut ?? 0,
           aQ: this.audioPacketQueue.length,
+          aQBytes: this.PACKET_QUEUE_BYTES_AUDIO,
+          avDriftMs: Number.isFinite(this.lastAVDifference)
+            ? Math.round(this.lastAVDifference)
+            : null,
+          jsHeap: (() => {
+            try { return performance.memory?.usedJSHeapSize ?? null; } catch { return null; }
+          })(),
           fileEnded: this.fileEnded,
           playing: this.isPlaying,
           renderDrawn: this._renderDrawn ?? 0,
