@@ -473,8 +473,37 @@ async function scenarioUi(browser, name) {
   check("UI: pistes dans l'overlay", initial.tracksInside === true, "");
   check("UI: stats for nerds réservé au menu", initial.statsDisabled === true, "");
 
-  await page.click("#centerPlayButton");
-  await page.waitForTimeout(700);
+  const stageBox = await page.locator("#playerStage").boundingBox();
+  const centerX = stageBox.x + stageBox.width / 2;
+  const centerY = stageBox.y + stageBox.height / 2;
+  await page.mouse.click(centerX, centerY);
+  await page.waitForTimeout(500);
+  const playingAfterClick = await page.evaluate(() =>
+    document.querySelector(".player-shell").classList.contains("is-playing"));
+  check("UI: clic simple lecture/pause", playingAfterClick === true, String(playingAfterClick));
+
+  await page.mouse.move(centerX, centerY);
+  await page.waitForTimeout(200);
+  await page.click("#tracksButton");
+  await page.waitForTimeout(200);
+  await page.mouse.click(centerX, centerY);
+  await page.waitForTimeout(400);
+  const stillPlaying = await page.evaluate(() =>
+    document.querySelector(".player-shell").classList.contains("is-playing"));
+  check("UI: menu ouvert bloque le clic play/pause", stillPlaying === true, String(stillPlaying));
+  await page.keyboard.press("Escape");
+
+  await page.evaluate(() => {
+    const v = document.getElementById("volumeControl");
+    v.value = "0.5";
+    v.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#volumeControl").hover();
+  await page.mouse.wheel(0, -120);
+  await page.waitForTimeout(150);
+  const wheelVolume = await page.evaluate(() => document.getElementById("volumeControl").value);
+  check("UI: molette sur le volume", wheelVolume === "0.55", wheelVolume);
+
   await page.mouse.move(5, 5);
   await page.waitForTimeout(3000);
   const hidden = await page.evaluate(() => {
@@ -483,6 +512,38 @@ async function scenarioUi(browser, name) {
   });
   check("UI: contrôles masqués après inactivité", hidden.op === "0" && hidden.vis === "hidden",
     `${hidden.op}/${hidden.vis}`);
+
+  await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
+  await page.click("#tracksButton");
+  const tracks = await page.evaluate(() => ({
+    video: document.getElementById("videoTracks")?.innerText ?? "",
+    audio: document.getElementById("audioTracks")?.innerText ?? "",
+    subs: document.getElementById("subtitleTracks")?.innerText ?? "",
+    flags: [...document.querySelectorAll("#audioTracks img.track-flag")].map((i) => i.getAttribute("src")),
+    techDisplay: (() => {
+      const t = document.querySelector("#videoTracks .track-tech");
+      return t ? getComputedStyle(t).display : null;
+    })(),
+    markers: document.querySelectorAll(".chapter-marker").length,
+  }));
+  check("UI: qualité vidéo simplifiée", /720p/.test(tracks.video) && !/Video Stream/i.test(tracks.video), tracks.video.slice(0, 80));
+  check("UI: audio simplifié + langues", /5\.1 surround/.test(tracks.audio) && /English/.test(tracks.audio) && /French/.test(tracks.audio), tracks.audio.slice(0, 120));
+  check("UI: drapeaux audio en image", tracks.flags.includes("./flags/gb.svg") && tracks.flags.includes("./flags/fr.svg"), tracks.flags.join(", "));
+  check("UI: sous-titre forcé typé", /Forced/.test(tracks.subs), tracks.subs.slice(0, 120));
+  check("UI: infos techniques cachées", tracks.techDisplay === "none", String(tracks.techDisplay));
+
+  await openPlayer(page, FIX("av-sync-chapters.mkv"), "&capture=1");
+  const barBox = await page.locator("#progressBar").boundingBox();
+  await page.mouse.move(barBox.x + barBox.width * 0.55, barBox.y + 3);
+  await page.waitForTimeout(200);
+  const chapterUi = await page.evaluate(() => ({
+    markers: document.querySelectorAll(".chapter-marker").length,
+    tip: document.getElementById("timeTooltip")?.textContent ?? "",
+    show: document.getElementById("timeTooltip")?.classList.contains("show"),
+  }));
+  check("UI: chapitres sur la timeline", chapterUi.markers === 3, `${chapterUi.markers} marqueurs`);
+  check("UI: bulle timestamp + chapitre", chapterUi.show && /Middle/.test(chapterUi.tip), chapterUi.tip);
+
   check("UI: aucune erreur console", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
   return initial;

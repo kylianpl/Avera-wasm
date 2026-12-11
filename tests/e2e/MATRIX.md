@@ -22,7 +22,7 @@ audio device, so audio checks are skipped there).
 | `hevc-sample.mkv` | HEVC 640x360 | — | — | Chromium, Firefox | pass | libde265 fallback, image visible, software notice + **How to fix** panel (Firefox/LibreWolf prefs), `vDec=wasm` |
 | `mkv-hevc-hdr10-pq.mkv` | HEVC HDR10 640x360 | AAC | — | Chromium, Firefox | pass | PQ 100/1000 nits tone-mapped to ~204/253 |
 
-Current totals: 124/124 unit tests, 137/137 E2E checks (+3 skips) on
+Current totals: 124/124 unit tests, 157/157 E2E checks (+3 skips) on
 2026-12-11.
 
 ## Remote matrix (headed Firefox, Wayland, RX 6800)

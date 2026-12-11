@@ -346,6 +346,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   // Sous-titres : cues absolues (ns) fournies par le worker à la sélection.
   // Le seek n'a rien à refaire (temps absolus) ; l'overlay suit getMediaTime().
   let subtitleCues = [];
+  let chapters = [];
 
   function escapeHtml(s) {
     return String(s ?? "")
@@ -536,12 +537,12 @@ document.addEventListener("DOMContentLoaded", async function () {
   // Update button text and style based on animation state
   function updatePlayStopButton() {
     if (isPlaying) {
-      playStopButton.textContent = "Stop";
       playStopButton.classList.remove("paused");
     } else {
-      playStopButton.textContent = "Play";
       playStopButton.classList.add("paused");
     }
+    playStopButton.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+    document.getElementById("centerPlayButton")?.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
     document.querySelector(".player-shell")?.classList.toggle("is-playing", isPlaying);
     showOverlay();
   }
@@ -622,17 +623,279 @@ document.addEventListener("DOMContentLoaded", async function () {
     e.stopPropagation();
     togglePanel(settingsPanel, settingsButton);
   });
-  fullscreenButton?.addEventListener("click", async () => {
+  async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await playerShell?.requestFullscreen?.();
     } catch (e) {
       console.warn("[ui] fullscreen unavailable:", e?.message ?? e);
     }
-  });
+  }
+  fullscreenButton?.addEventListener("click", toggleFullscreen);
   document.addEventListener("fullscreenchange", () => {
-    if (fullscreenButton) fullscreenButton.textContent = document.fullscreenElement ? "Exit" : "Full";
+    if (!fullscreenButton) return;
+    fullscreenButton.classList.toggle("is-fullscreen", !!document.fullscreenElement);
+    fullscreenButton.setAttribute("aria-label", document.fullscreenElement ? "Exit fullscreen" : "Enter fullscreen");
   });
+  // Single click toggles playback, double-click fullscreen. Do nothing when
+  // the click is on player chrome or while a menu is open.
+  let videoClickTimer = null;
+  const isPlayerChrome = (target) =>
+    !!target?.closest?.(".overlay-controls, .overlay-popover, .center-play, .notice");
+  playerStage?.addEventListener("click", (e) => {
+    if (isPlayerChrome(e.target)) return;
+    if (document.querySelector(".overlay-popover.open")) return;
+    if (videoClickTimer) {
+      clearTimeout(videoClickTimer);
+      videoClickTimer = null;
+      return;
+    }
+    videoClickTimer = setTimeout(() => {
+      videoClickTimer = null;
+      playStopButton.click();
+    }, 220);
+  });
+  playerStage?.addEventListener("dblclick", (e) => {
+    if (isPlayerChrome(e.target)) return;
+    if (document.querySelector(".overlay-popover.open")) return;
+    clearTimeout(videoClickTimer);
+    videoClickTimer = null;
+    toggleFullscreen();
+  });
+  document.getElementById("volumeControl")?.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const input = e.currentTarget;
+    const delta = e.deltaY > 0 ? -0.05 : 0.05;
+    input.value = String(Math.min(1, Math.max(0, Number(input.value) + delta)));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    showOverlay();
+  }, { passive: false });
+
+  // --- track metadata / labels --------------------------------------------
+  const LANG_1 = {
+    eng: "en", en: "en", fra: "fr", fre: "fr", fr: "fr",
+    jpn: "ja", ja: "ja", spa: "es", es: "es", deu: "de", ger: "de", de: "de",
+    ita: "it", it: "it", por: "pt", pt: "pt", rus: "ru", ru: "ru",
+    zho: "zh", chi: "zh", zh: "zh", kor: "ko", ko: "ko", ara: "ar", ar: "ar",
+    nld: "nl", dut: "nl", nl: "nl", pol: "pl", pl: "pl", swe: "sv", sv: "sv",
+    tur: "tr", tr: "tr", hin: "hi", hi: "hi", und: "und",
+  };
+  const LANG_FLAG = {
+    en: "gb", fr: "fr", ja: "jp", es: "es", de: "de", it: "it",
+    pt: "pt", ru: "ru", zh: "cn", ko: "kr", ar: "sa", nl: "nl",
+    pl: "pl", sv: "se", tr: "tr", hi: "in",
+  };
+  const CODEC_LABEL = {
+    ac3: "Dolby Digital", eac3: "Dolby Digital Plus", truehd: "Dolby TrueHD",
+    dts: "DTS", aac: "AAC", opus: "Opus", flac: "FLAC", mp3: "MP3",
+    pcm_s16le: "PCM", pcm_s24le: "PCM", pcm_s32le: "PCM", pcm_f32le: "PCM",
+    h264: "H.264", hevc: "HEVC", av1: "AV1", vp9: "VP9", vp8: "VP8",
+    subrip: "SubRip", ass: "ASS", ssa: "SSA", webvtt: "WebVTT",
+    hdmv_pgs_subtitle: "PGS", dvd_subtitle: "VobSub",
+  };
+  function langOne(lang) { return LANG_1[String(lang ?? "").toLowerCase()] ?? null; }
+  function langName(lang) {
+    const one = langOne(lang);
+    if (!one) return "";
+    try {
+      return new Intl.DisplayNames(["en"], { type: "language" }).of(one) || one;
+    } catch { return one; }
+  }
+  function codecLabel(codec) {
+    const c = String(codec ?? "").toLowerCase();
+    return CODEC_LABEL[c] ?? (c ? c.toUpperCase() : "");
+  }
+  function channelLayout(ch) {
+    const n = Number(ch || 0);
+    return n === 1 ? "Mono" : n === 2 ? "Stereo" : n === 6 ? "5.1 surround" : n === 8 ? "7.1 surround" : `${n}ch`;
+  }
+  function qualityLabel(w, h) {
+    const width = Number(w || 0), height = Number(h || 0);
+    if (!width || !height) return "Video";
+    const base =
+      width >= 3800 || height >= 2160 ? "4K" :
+      width >= 2500 || height >= 1440 ? "1440p" :
+      width >= 1900 || height >= 1080 ? "1080p" :
+      width >= 1200 || height >= 720 ? "720p" :
+      width >= 850 || height >= 480 ? "480p" :
+      width >= 640 || height >= 360 ? "360p" :
+      `${width}×${height}`;
+    const ratio = width / height;
+    if (ratio > 2.05) return `${base} ultrawide`;
+    if (Math.abs(ratio - 16 / 10) < 0.03) return `${base} 16/10`;
+    if (ratio < 1.45) return `${base} 4/3`;
+    return base;
+  }
+  function subtitleType(title) {
+    const t = String(title ?? "").toLowerCase();
+    if (/sign|song/.test(t)) return "Signs & Songs";
+    if (/forced/.test(t)) return "Forced";
+    if (/sdh|hearing/.test(t)) return "SDH";
+    if (/full/.test(t)) return "Full";
+    if (/comment/.test(t)) return "Commentary";
+    return "";
+  }
+  function fmtBitrate(b) {
+    const n = Number(b || 0);
+    if (!n) return "";
+    return n >= 1e6 ? `${(n / 1e6).toFixed(1)} Mb/s` : `${Math.round(n / 1e3)} kb/s`;
+  }
+  function flagEl(lang) {
+    const one = langOne(lang);
+    const code = one && LANG_FLAG[one];
+    if (!code) {
+      const fallback = document.createElement("span");
+      fallback.className = "track-flag-fallback";
+      fallback.textContent = (one || "?").slice(0, 2).toUpperCase();
+      return fallback;
+    }
+    const img = document.createElement("img");
+    img.className = "track-flag";
+    img.src = `./flags/${code}.svg`;
+    img.alt = "";
+    img.loading = "lazy";
+    return img;
+  }
+  function makeTrackRow({ index, title, sub, tech, lang, checked, onPick }) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = `track-row${checked ? " selected" : ""}`;
+    row.setAttribute("role", "radio");
+    row.setAttribute("aria-checked", checked ? "true" : "false");
+    if (lang) row.appendChild(flagEl(lang));
+    const main = document.createElement("span");
+    main.className = "track-main";
+    const name = document.createElement("span");
+    name.className = "track-name";
+    name.textContent = title;
+    main.appendChild(name);
+    if (sub) {
+      const subEl = document.createElement("span");
+      subEl.className = "track-sub";
+      subEl.textContent = sub;
+      main.appendChild(subEl);
+    }
+    if (tech) {
+      const techEl = document.createElement("span");
+      techEl.className = "track-tech";
+      techEl.textContent = tech;
+      main.appendChild(techEl);
+      row.title = tech;
+    }
+    row.appendChild(main);
+    const check = document.createElement("span");
+    check.className = "track-check";
+    row.appendChild(check);
+    row.addEventListener("click", onPick);
+    return row;
+  }
+  function renderTrackList(containerId, selectId, streams, kind) {
+    const container = document.getElementById(containerId);
+    const select = document.getElementById(selectId);
+    if (!container || !select || !availableStreams) return;
+    if (!select._avRowSync) {
+      select.addEventListener("change", renderAllTracks);
+      select._avRowSync = true;
+    }
+    container.innerHTML = "";
+    const current = select.value;
+    if (kind === "subtitle") {
+      container.appendChild(makeTrackRow({
+        index: -1,
+        title: "Off",
+        sub: "Hide subtitles",
+        checked: current === "-1",
+        onPick: () => {
+          select.value = "-1";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        },
+      }));
+    }
+    for (const stream of streams) {
+      let title = "";
+      let sub = "";
+      let tech = "";
+      let lang = stream.language ?? stream.metadata?.language ?? null;
+      const titleMeta = stream.title ?? stream.metadata?.title ?? "";
+      if (kind === "video") {
+        title = qualityLabel(stream.width, stream.height);
+        sub = titleMeta || codecLabel(stream.codec);
+        tech = `${stream.width}×${stream.height} · ${codecLabel(stream.codec)}${stream.bitRate ? ` · ${fmtBitrate(stream.bitRate)}` : ""}`;
+        lang = null;
+      } else if (kind === "audio") {
+        const layout = channelLayout(stream.channelCount);
+        const codec = codecLabel(stream.codec);
+        title = `${codec}${layout ? ` · ${layout}` : ""}`;
+        sub = [langName(lang), titleMeta].filter(Boolean).join(" · ");
+        tech = `${codec} · ${stream.channelCount || "?"}ch · ${stream.sampleRate ? `${(stream.sampleRate / 1000).toFixed(1)} kHz` : "?"}${stream.bitRate ? ` · ${fmtBitrate(stream.bitRate)}` : ""}`;
+      } else if (kind === "subtitle") {
+        const type = subtitleType(titleMeta);
+        const langLabel = langName(lang);
+        title = titleMeta || langLabel || `Subtitle ${stream.index}`;
+        sub = [langLabel, type].filter(Boolean).join(" · ");
+        tech = `${codecLabel(stream.codec)}${type ? ` · ${type}` : ""}`;
+      }
+      container.appendChild(makeTrackRow({
+        index: stream.index,
+        title,
+        sub,
+        tech,
+        lang,
+        checked: current === String(stream.index),
+        onPick: () => {
+          select.value = String(stream.index);
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        },
+      }));
+    }
+  }
+  function renderAllTracks() {
+    if (!availableStreams) return;
+    renderTrackList("videoTracks", "videoStream", availableStreams.video, "video");
+    renderTrackList("audioTracks", "audioStream", availableStreams.audio, "audio");
+    renderTrackList("subtitleTracks", "subtitleStream", availableStreams.subtitle, "subtitle");
+  }
+  function chapterAt(time) {
+    let found = null;
+    for (const c of chapters) {
+      if (c.start <= time && (!found || c.start > found.start)) found = c;
+    }
+    return found;
+  }
+  function renderChapters() {
+    const markers = document.getElementById("chapterMarkers");
+    if (!markers) return;
+    markers.innerHTML = "";
+    if (!totalTime) return;
+    for (const c of chapters) {
+      if (!(c.start > 0.5) || c.start >= totalTime - 0.5) continue;
+      const mark = document.createElement("div");
+      mark.className = "chapter-marker";
+      mark.style.left = `${(c.start / totalTime) * 100}%`;
+      if (c.title) mark.title = c.title;
+      markers.appendChild(mark);
+    }
+  }
+  const progressBarEl = document.getElementById("progressBar");
+  const timeTooltip = document.getElementById("timeTooltip");
+  progressBarEl?.addEventListener("pointermove", (e) => {
+    if (!totalTime || !timeTooltip) return;
+    const rect = progressBarEl.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const t = ratio * totalTime;
+    timeTooltip.textContent = formatTime(t);
+    const ch = chapterAt(t);
+    if (ch?.title) {
+      const span = document.createElement("span");
+      span.className = "chapter";
+      span.textContent = ` · ${ch.title}`;
+      timeTooltip.appendChild(span);
+    }
+    timeTooltip.style.left = `${ratio * 100}%`;
+    timeTooltip.classList.add("show");
+  });
+  progressBarEl?.addEventListener("pointerleave", () => timeTooltip?.classList.remove("show"));
+
   playerStage?.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     showOverlay();
@@ -832,6 +1095,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       document.getElementById("playStopButton").disabled = false;
       startStatsTimer();
       totalTime = e.data.duration;
+      chapters = e.data.chapters ?? [];
       mediaClockStartSeconds = 0;
       mediaClockStartTime = performance.now() + performance.timeOrigin;
       // Source sans piste audio : aucun audioConfig à venir, on rebase ici.
@@ -911,6 +1175,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       });
       subtitleCues = [];
       updateSubtitleOverlay(getMediaTime());
+      renderAllTracks();
+      renderChapters();
     } else if (e.data.type === "subtitleCues") {
       subtitleCues = e.data.cues ?? [];
       subtitleCues.sort((a, b) => a.startNs - b.startNs);

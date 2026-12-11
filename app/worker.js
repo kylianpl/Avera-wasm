@@ -396,6 +396,14 @@ class MediaWorker {
         subtitle: [],
         other: [],
       };
+      const streamMeta = (streamInfo) => {
+        const cp = streamInfo.codecpar ?? {};
+        return {
+          language: cp.lang ?? cp.language ?? streamInfo.metadata?.language ?? null,
+          title: streamInfo.metadata?.title ?? cp.name ?? cp.title ?? null,
+          bitRate: cp.bit_rate ?? cp.bitRate ?? null,
+        };
+      };
       for (const streamInfo of this.streams) {
         if (streamInfo.codec_type == LibAV.AVMEDIA_TYPE_VIDEO) {
           var codecpar = await this.libav.ff_copyout_codecpar(
@@ -410,6 +418,7 @@ class MediaWorker {
             type: "video",
             codec: await this.libav.avcodec_get_name(streamInfo.codec_id),
             metadata: streamInfo.metadata,
+            ...streamMeta(streamInfo),
             selected: this.videoStreamIndex == streamInfo.index,
             width: codecpar.width,
             height: codecpar.height,
@@ -426,6 +435,7 @@ class MediaWorker {
             type: "audio",
             codec: await this.libav.avcodec_get_name(streamInfo.codec_id),
             metadata: streamInfo.metadata,
+            ...streamMeta(streamInfo),
             selected: this.audioStreamIndex == streamInfo.index,
             channelCount: codecpar.channels,
             sampleRate: codecpar.sample_rate,
@@ -436,6 +446,7 @@ class MediaWorker {
             type: "subtitle",
             codec: await this.libav.avcodec_get_name(streamInfo.codec_id),
             metadata: streamInfo.metadata,
+            ...streamMeta(streamInfo),
           });
         } else if (streamInfo.codec_type == LibAV.AVMEDIA_TYPE_ATTACHMENT) {
           this.availableStreams.other.push({
@@ -486,12 +497,30 @@ class MediaWorker {
         kind: this._openCache?.kind ?? null,
         duration,
       };
+      const chapterList = (chapters ?? [])
+        .map((c) => {
+          // Raw MKV chapters use startNs/endNs (ns); the compat facade may
+          // expose start/end in microseconds. Normalize both to seconds.
+          const start = c.startNs != null
+            ? Number(c.startNs) / 1e9
+            : Number(c.start ?? 0) / 1e6;
+          const end = c.endNs != null && Number(c.endNs) >= 0
+            ? Number(c.endNs) / 1e9
+            : (c.end != null && Number(c.end) >= 0 ? Number(c.end) / 1e6 : null);
+          return {
+            start,
+            end,
+            title: c.title ?? c.metadata?.title ?? "",
+          };
+        })
+        .filter((c) => Number.isFinite(c.start) && c.start >= 0);
       self.postMessage({
         type: "initFinished",
         availableStreams: this.availableStreams,
         duration: duration,
         mediaInfo,
         audioDisabled: !!this.audioDisabled,
+        chapters: chapterList,
       });
       // Diagnostic : source + débit (lisible sans inspecter les workers).
       try {

@@ -565,6 +565,62 @@
             .player-shell:fullscreen .player-stage { border: 0; border-radius: 0; }
             .player-shell:fullscreen #videoCanvas { width: auto; max-width: 100vw; max-height: 100vh; margin: 0 auto; }
 
+
+            .sr-only {
+                position: absolute; width: 1px; height: 1px; padding: 0;
+                margin: -1px; overflow: hidden; clip: rect(0,0,0,0);
+                white-space: nowrap; border: 0;
+            }
+            .control-button .icon { display: none; width: 18px; height: 18px; fill: currentColor; margin: auto; }
+            .control-button.paused .icon-play { display: block; }
+            .control-button:not(.paused) .icon-pause { display: block; }
+            .control-row .control-button { min-width: 40px; width: 40px; padding: 0; }
+            .center-play svg { width: 28px; height: 28px; fill: currentColor; display: block; margin: auto; }
+            .icon-button svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+            .icon-button .icon-exit-fullscreen, #fullscreenButton.is-fullscreen .icon-enter-fullscreen { display: none; }
+            #fullscreenButton.is-fullscreen .icon-exit-fullscreen { display: block; }
+            .volume-icon { width: 17px; height: 17px; fill: rgba(255,255,255,.7); flex: none; }
+            .track-group { display: flex; flex-direction: column; gap: 5px; }
+            .track-group-title { color: var(--av-text-3); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+            .track-list { display: flex; flex-direction: column; gap: 4px; }
+            .track-row {
+                display: flex; align-items: center; gap: 9px; width: 100%;
+                padding: 7px 8px; border: 1px solid rgba(255,255,255,.08);
+                border-radius: var(--av-r-sm); background: rgba(255,255,255,.025);
+                color: var(--av-text); font: inherit; text-align: left; cursor: pointer;
+            }
+            .track-row:hover, .track-row:focus-visible { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.18); }
+            .track-row.selected { border-color: var(--av-accent); background: var(--av-accent-soft); }
+            .track-flag, .track-flag-fallback {
+                width: 22px; height: 16px; object-fit: cover; border-radius: 2px;
+                flex: none; box-shadow: 0 0 0 1px rgba(255,255,255,.15);
+            }
+            .track-flag-fallback {
+                display: grid; place-items: center; background: #232733;
+                color: var(--av-text-3); font-size: 10px; font-weight: 600;
+            }
+            .track-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+            .track-name { color: var(--av-text); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .track-sub { color: var(--av-text-3); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .track-tech { display: none; color: var(--av-text-3); font-family: var(--av-mono); font-size: 9.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .track-row:hover .track-tech, .track-row:focus-visible .track-tech { display: block; }
+            .track-check { width: 8px; height: 8px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); flex: none; }
+            .track-row.selected .track-check { background: var(--av-accent); border-color: var(--av-accent); }
+            #chapterMarkers { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+            .chapter-marker { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.55); }
+            #timeTooltip {
+                position: absolute; left: 0; bottom: 16px; z-index: 5;
+                transform: translateX(-50%); display: none; pointer-events: none;
+                padding: 3px 7px; border-radius: 4px;
+                background: rgba(8,9,12,.95); border: 1px solid var(--av-border-strong);
+                color: #fff; font-family: var(--av-mono); font-size: 10.5px; white-space: nowrap;
+                box-shadow: 0 4px 12px rgba(0,0,0,.5);
+            }
+            #timeTooltip.show { display: block; }
+            #timeTooltip .chapter { color: var(--av-text-3); font-family: var(--av-font); margin-left: 5px; }
+            #progress { z-index: 1; }
+            #progressBar { overflow: visible; }
+
             @container (max-width: 760px) {
                 .transport { gap: var(--av-space-2); }
                 .volume { margin-left: 0; width: 100%; }
@@ -633,27 +689,60 @@
                 <div id="subtitleOverlay"></div>
                 <div class="player-overlay" id="playerOverlay">
                     <div class="overlay-scrim"></div>
-                    <button id="centerPlayButton" class="center-play" type="button" aria-label="Play">▶</button>
+                    <button id="centerPlayButton" class="center-play" type="button" aria-label="Play">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                    </button>
                     <div class="overlay-controls">
-                        <div class="timeline-row"><div id="progressBar"><div id="progress"></div></div></div>
+                        <div class="timeline-row">
+                            <div id="progressBar">
+                                <div id="chapterMarkers"></div>
+                                <div id="progress"></div>
+                                <div id="timeTooltip"></div>
+                            </div>
+                        </div>
                         <div class="control-row">
-                            <button id="playStopButton" class="control-button paused" disabled>Play</button>
+                            <button id="playStopButton" class="control-button paused" disabled aria-label="Play">
+                                <svg class="icon icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                                <svg class="icon icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+                            </button>
                             <div class="timecode"><a id="currentTime">--:--</a><span class="sep">/</span><a id="duration">--:--</a></div>
                             <div class="volume">
-                                <span class="volume-label">Vol</span>
+                                <svg class="volume-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
                                 <input type="range" id="volumeControl" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
                             </div>
                             <div class="control-spacer"></div>
-                            <button id="tracksButton" class="icon-button" type="button" aria-expanded="false">Tracks</button>
-                            <button id="settingsButton" class="icon-button" type="button" aria-expanded="false">Settings</button>
-                            <button id="fullscreenButton" class="icon-button" type="button" aria-label="Toggle fullscreen">Full</button>
+                            <button id="tracksButton" class="icon-button" type="button" aria-expanded="false" aria-label="Tracks" title="Tracks">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM6 8h5v3H6zm7 0h5v2h-5zm-7 5h5v2H6zm7 0h5v2h-5z"/></svg>
+                                <span class="sr-only">Tracks</span>
+                            </button>
+                            <button id="settingsButton" class="icon-button" type="button" aria-expanded="false" aria-label="Settings" title="Settings">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.61.22L2.74 8.87a.5.5 0 0 0 .12.64l2.03 1.58c-.05.3-.07.63-.07.94s.02.64.07.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.42.5.42h3.84c.25 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+                                <span class="sr-only">Settings</span>
+                            </button>
+                            <button id="fullscreenButton" class="icon-button" type="button" aria-label="Enter fullscreen" title="Fullscreen">
+                                <svg class="icon-enter-fullscreen" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z"/></svg>
+                                <svg class="icon-exit-fullscreen" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v5H4V8h3V5h2zm6 0h2v3h3v2h-5V5zM4 16h5v3H7v-1H4v-2zm11 0h5v2h-3v1h-2v-3z"/></svg>
+                                <span class="sr-only">Fullscreen</span>
+                            </button>
                         </div>
                     </div>
                     <div id="tracksPanel" class="overlay-popover" role="dialog" aria-label="Tracks">
                         <div class="popover-title">Tracks</div>
-                        <label class="track"><span>Video</span><select id="videoStream"><option disabled selected>Loading...</option></select></label>
-                        <label class="track"><span>Audio</span><select id="audioStream"><option disabled selected>Loading...</option></select></label>
-                        <label class="track"><span>Subtitles</span><select id="subtitleStream"><option disabled selected>Loading...</option></select></label>
+                        <div class="track-group">
+                            <div class="track-group-title">Video</div>
+                            <div id="videoTracks" class="track-list" role="radiogroup" aria-label="Video tracks"></div>
+                            <select id="videoStream" hidden><option disabled selected>Loading...</option></select>
+                        </div>
+                        <div class="track-group">
+                            <div class="track-group-title">Audio</div>
+                            <div id="audioTracks" class="track-list" role="radiogroup" aria-label="Audio tracks"></div>
+                            <select id="audioStream" hidden><option disabled selected>Loading...</option></select>
+                        </div>
+                        <div class="track-group">
+                            <div class="track-group-title">Subtitles</div>
+                            <div id="subtitleTracks" class="track-list" role="radiogroup" aria-label="Subtitle tracks"></div>
+                            <select id="subtitleStream" hidden><option disabled selected>Loading...</option></select>
+                        </div>
                     </div>
                     <div id="settingsPanel" class="overlay-popover" role="dialog" aria-label="Settings">
                         <div class="popover-title">Settings</div>
