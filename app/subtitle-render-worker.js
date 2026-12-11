@@ -165,6 +165,9 @@ self.onmessage = async (e) => {
       } else if (mode === "bitmap") {
         renderBitmap(d.timeMs);
       }
+      // Ack even when not ready yet, so the main thread never stays
+      // "in flight" and can request the next frame.
+      self.postMessage({ type: "rendered" });
     } else if (d.type === "resize") {
       resize(d.width, d.height);
     } else if (d.type === "clear") {

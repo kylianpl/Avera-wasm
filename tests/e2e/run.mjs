@@ -522,6 +522,93 @@ async function scenarioUi(browser, name) {
   check("UI: contrôles masqués après inactivité", hidden.op === "0" && hidden.vis === "hidden",
     `${hidden.op}/${hidden.vis}`);
 
+  // 5 s without mouse movement while still over the stage: controls and
+  // cursor disappear; the next movement brings both back.
+  await page.mouse.move(centerX, centerY);
+  await page.waitForTimeout(300);
+  await page.mouse.move(centerX + 1, centerY + 1);
+  await page.waitForTimeout(5600);
+  const idle = await page.evaluate(() => ({
+    controls: document.querySelector(".player-shell").classList.contains("controls-visible"),
+    cursor: document.getElementById("playerStage").classList.contains("hide-cursor"),
+  }));
+  check("UI: contrôles + curseur masqués après 5 s", !idle.controls && idle.cursor,
+    `controls=${idle.controls} cursor=${idle.cursor}`);
+  await page.mouse.move(centerX + 2, centerY + 2);
+  await page.waitForTimeout(200);
+  const wake = await page.evaluate(() => ({
+    controls: document.querySelector(".player-shell").classList.contains("controls-visible"),
+    cursor: document.getElementById("playerStage").classList.contains("hide-cursor"),
+  }));
+  check("UI: mouvement réaffiche contrôles + curseur", wake.controls && !wake.cursor,
+    `controls=${wake.controls} cursor=${wake.cursor}`);
+
+  // Stats for nerds is a pinned HUD: top-left, survives outside clicks, has
+  // its own close and PiP buttons.
+  await page.keyboard.press("s");
+  await page.waitForTimeout(300);
+  const statsPinned = await page.evaluate(() => {
+    const panel = document.getElementById("statsPanel");
+    const stage = document.getElementById("playerStage");
+    const r = panel.getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
+    return {
+      open: panel.classList.contains("open"),
+      topLeft: r.left - s.left < 24 && r.top - s.top < 24,
+      close: !!document.getElementById("statsClose"),
+      pip: !!document.getElementById("statsPip"),
+    };
+  });
+  check("UI: stats épinglée en haut à gauche", statsPinned.open && statsPinned.topLeft,
+    JSON.stringify(statsPinned));
+  check("UI: stats a fermer + PiP", statsPinned.close && statsPinned.pip,
+    `close=${statsPinned.close} pip=${statsPinned.pip}`);
+  await page.mouse.click(5, 5);
+  await page.waitForTimeout(300);
+  const statsStill = await page.evaluate(() =>
+    document.getElementById("statsPanel").classList.contains("open"));
+  check("UI: stats reste après clic extérieur", statsStill === true, String(statsStill));
+  await page.keyboard.press("Escape");
+  const statsAfterEsc = await page.evaluate(() =>
+    document.getElementById("statsPanel").classList.contains("open"));
+  check("UI: Échap ferme les stats", statsAfterEsc === false, String(statsAfterEsc));
+
+  // Stats-only Document PiP: the HUD moves to its own window while the
+  // player stage stays in the page.
+  const statsPipSupported = await page.evaluate(() =>
+    typeof window.documentPictureInPicture?.requestWindow === "function");
+  if (statsPipSupported) {
+    await page.keyboard.press("s");
+    await page.waitForTimeout(200);
+    await page.click("#statsPip");
+    await page.waitForFunction(
+      () => !!window.documentPictureInPicture.window, null, { timeout: 5000 },
+    ).catch(() => {});
+    const statsPipUi = await page.evaluate(() => {
+      const w = window.documentPictureInPicture.window;
+      return {
+        statsInPip: !!w?.document.getElementById("statsPanel"),
+        stageInMain: !!document.getElementById("playerStage"),
+        open: !!w?.document.getElementById("statsPanel")?.classList.contains("open"),
+      };
+    });
+    check("UI: stats PiP = stats uniquement",
+      statsPipUi.statsInPip && statsPipUi.stageInMain && statsPipUi.open,
+      JSON.stringify(statsPipUi));
+    await page.evaluate(() => window.documentPictureInPicture.window?.close());
+    await page.waitForFunction(
+      () => !window.documentPictureInPicture.window && !!document.getElementById("statsPanel"),
+      null, { timeout: 5000 },
+    ).catch(() => {});
+    const statsBack = await page.evaluate(() => ({
+      inMain: !!document.getElementById("statsPanel"),
+      open: document.getElementById("statsPanel").classList.contains("open"),
+    }));
+    check("UI: stats revient après fermeture du PiP",
+      statsBack.inMain && statsBack.open, JSON.stringify(statsBack));
+    await page.keyboard.press("Escape");
+  }
+
   await openPlayer(page, MEDIA("iceage-sample.mkv"), "&capture=1");
   await page.click("#tracksButton");
   const tracks = await page.evaluate(() => ({
@@ -713,7 +800,7 @@ async function scenarioUi(browser, name) {
   await page.keyboard.press("Escape");
 
   const pipUi = await page.evaluate(() => ({
-    supported: !!document.pictureInPictureEnabled,
+    supported: typeof window.documentPictureInPicture?.requestWindow === "function",
     hidden: document.getElementById("pipButton").hidden,
   }));
   check("UI: bouton Picture-in-Picture cohérent",
@@ -721,11 +808,20 @@ async function scenarioUi(browser, name) {
     `supported=${pipUi.supported} hidden=${pipUi.hidden}`);
   if (pipUi.supported) {
     await page.click("#pipButton");
-    await page.waitForTimeout(800);
-    const pipOn = await page.evaluate(() => !!document.pictureInPictureElement);
-    check("UI: Picture-in-Picture actif", pipOn, String(pipOn));
-    await page.evaluate(() => document.exitPictureInPicture?.().catch(() => {}));
-    await page.waitForTimeout(400);
+    await page.waitForFunction(
+      () => !!window.documentPictureInPicture.window, null, { timeout: 5000 },
+    ).catch(() => {});
+    const pipOn = await page.evaluate(() => {
+      const w = window.documentPictureInPicture.window;
+      return !!w && !!w.document.getElementById("playerStage");
+    });
+    check("UI: Picture-in-Picture actif (Document PiP)", pipOn, String(pipOn));
+    await page.evaluate(() => window.documentPictureInPicture.window?.close());
+    await page.waitForFunction(
+      () => !window.documentPictureInPicture.window &&
+        !!document.getElementById("playerStage"), null, { timeout: 5000 },
+    ).catch(() => {});
+    await page.waitForTimeout(300);
   }
 
   // Demo input: file picker, manual URL CORS warning, drag & drop.
@@ -1039,6 +1135,11 @@ async function scenarioAdvancedSubs(browser, name) {
   }));
   check("ASS: libass rend une frame", assIdx >= 0 && assUi.canvas && assUi.ink > 0 && assUi.mode === "ass",
     `idx=${assIdx} ink=${assUi.ink} mode=${assUi.mode}`);
+  const r0 = await page.evaluate(() => window.__advancedSubtitleRenders ?? 0);
+  await page.waitForTimeout(1000);
+  const r1 = await page.evaluate(() => window.__advancedSubtitleRenders ?? 0);
+  check("ASS: rendu ~60 fps (rAF, pas 10 fps)", r1 - r0 >= 40,
+    `${r1 - r0} frames/s`);
   check("ASS: overlay texte masqué", assUi.text === "none", assUi.text);
 
   await openPlayer(page, FIX("mkv-pgs.mkv"), "&capture=1");

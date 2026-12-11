@@ -10,7 +10,24 @@ var audioGenerationBuffer = HAS_SAB ? new SharedArrayBuffer(4) : null;
 var audioGenerationFlag = HAS_SAB ? new Int32Array(audioGenerationBuffer) : null;
 if (HAS_SAB) Atomics.store(audioGenerationFlag, 0, 0);
 
-document.getElementById("playStopButton").disabled = true;
+// Document Picture-in-Picture moves #playerStage into another document. These
+// helpers keep lookups working whether an element lives in the main page or in
+// the PiP window.
+var pipWindow = null;
+function pipDoc() {
+  return pipWindow && !pipWindow.closed ? pipWindow.document : null;
+}
+function byId(id) {
+  return document.getElementById(id) ?? pipDoc()?.getElementById(id) ?? null;
+}
+function query(selector) {
+  return document.querySelector(selector) ?? pipDoc()?.querySelector(selector) ?? null;
+}
+function activeElement() {
+  return pipDoc()?.activeElement ?? document.activeElement;
+}
+
+byId("playStopButton").disabled = true;
 
 function URLFromFiles(files) {
   // merge multiple files into one blob URL
@@ -133,7 +150,7 @@ async function initializeAudio(channelCount, sampleRate, sharedArrayBuffer) {
     gainNode = audioContext.createGain();
   }
   gainNode.gain.setValueAtTime(
-    document.getElementById("volumeControl").value,
+    byId("volumeControl").value,
     audioContext.currentTime,
   );
   readerNode.port.onmessage = (e) => {
@@ -328,7 +345,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       console.info("[debug] periodic stats disabled");
     },
     info() {
-      const sel = document.getElementById("video");
+      const sel = byId("video");
       const src = sel?.value ?? null;
       let abs = null;
       try { abs = src ? new URL(src, location.href).href : null; } catch {}
@@ -351,8 +368,12 @@ document.addEventListener("DOMContentLoaded", async function () {
   let chapters = [];
   let advancedSubtitleWorker = null;
   let advancedSubtitleMode = "text";
-  let advancedSubtitleTimer = null;
-  const subtitleCanvas = document.getElementById("subtitleCanvas");
+  let advancedSubtitleRaf = null;
+  let advancedSubtitleInFlight = false;
+  let advancedSubtitleNextTime = null;
+  let advancedSubtitleSize = null;
+  const subtitleCanvas = byId("subtitleCanvas");
+  const videoCanvasEl = byId("videoCanvas");
 
   function escapeHtml(s) {
     return String(s ?? "")
@@ -363,6 +384,14 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 
   function advancedSubtitleDimensions() {
+    // Match the displayed video canvas when it already has a frame: its
+    // intrinsic size follows the frame's display aspect (SAR/rotation) and
+    // the current window cap, so ASS letterboxing lines up with the video.
+    const vw = Number(videoCanvasEl?.width) || 0;
+    const vh = Number(videoCanvasEl?.height) || 0;
+    if (vw > 0 && vh > 0 && !(vw === 400 && vh === 300)) {
+      return { width: vw, height: vh };
+    }
     const v = availableStreams?.video?.find((s) => s.selected) ?? availableStreams?.video?.[0];
     return {
       width: Number(v?.width) || 1920,
@@ -391,6 +420,14 @@ document.addEventListener("DOMContentLoaded", async function () {
           if (e.data?.type === "ink") {
             window.__advancedSubtitleInk = e.data.pixels;
             window.__advancedSubtitleInkMode = e.data.mode;
+          } else if (e.data?.type === "rendered") {
+            window.__advancedSubtitleRenders = (window.__advancedSubtitleRenders ?? 0) + 1;
+            advancedSubtitleInFlight = false;
+            if (advancedSubtitleNextTime != null) {
+              const t = advancedSubtitleNextTime;
+              advancedSubtitleNextTime = null;
+              requestAdvancedSubtitleRender(t);
+            }
           } else if (e.data?.type === "error") {
             console.warn("[subtitle-render]", e.data.error);
           }
@@ -401,18 +438,54 @@ document.addEventListener("DOMContentLoaded", async function () {
       } else {
         advancedSubtitleWorker.postMessage(init);
       }
-      if (!advancedSubtitleTimer) {
-        // ASS animations are often authored at 25–30 fps (Bad Apple uses
-        // 30 ms vector events), so tick at ~30 fps instead of 10 fps.
-        advancedSubtitleTimer = setInterval(() => {
-          if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) return;
-          advancedSubtitleWorker.postMessage({ type: "render", timeMs: getMediaTime() * 1000 });
-        }, 33);
-      }
+      startAdvancedSubtitleLoop();
     } else {
+      stopAdvancedSubtitleLoop();
       subtitleCanvas?.classList.remove("show");
       advancedSubtitleWorker?.postMessage({ type: "setMode", mode: "text" });
     }
+  }
+  // mpv renders subtitles once per displayed video frame. The browser
+  // equivalent is requestAnimationFrame: sample the media clock at the same
+  // cadence as the video presentation instead of a fixed 10/30 fps timer.
+  // One render is in flight at a time; intermediate ticks are coalesced so a
+  // slow libass frame cannot build a backlog.
+  function requestAdvancedSubtitleRender(timeMs) {
+    if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) return;
+    if (advancedSubtitleInFlight) {
+      advancedSubtitleNextTime = timeMs;
+      return;
+    }
+    advancedSubtitleInFlight = true;
+    advancedSubtitleWorker.postMessage({ type: "render", timeMs });
+  }
+  function startAdvancedSubtitleLoop() {
+    if (advancedSubtitleRaf !== null) return;
+    const tick = () => {
+      if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) {
+        advancedSubtitleRaf = null;
+        return;
+      }
+      advancedSubtitleRaf = requestAnimationFrame(tick);
+      const vw = Number(videoCanvasEl?.width) || 0;
+      const vh = Number(videoCanvasEl?.height) || 0;
+      if (vw > 0 && vh > 0 &&
+          (advancedSubtitleSize?.w !== vw || advancedSubtitleSize?.h !== vh)) {
+        advancedSubtitleSize = { w: vw, h: vh };
+        advancedSubtitleWorker.postMessage({ type: "resize", width: vw, height: vh });
+      }
+      requestAdvancedSubtitleRender(getMediaTime() * 1000);
+    };
+    advancedSubtitleRaf = requestAnimationFrame(tick);
+  }
+  function stopAdvancedSubtitleLoop() {
+    if (advancedSubtitleRaf !== null) {
+      cancelAnimationFrame(advancedSubtitleRaf);
+      advancedSubtitleRaf = null;
+    }
+    advancedSubtitleInFlight = false;
+    advancedSubtitleNextTime = null;
+    advancedSubtitleSize = null;
   }
   function forwardSubtitleChunks(chunks) {
     if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) return;
@@ -440,7 +513,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 
   function updateSubtitleOverlay(currentSeconds) {
-    const ov = document.getElementById("subtitleOverlay");
+    const ov = byId("subtitleOverlay");
     if (!ov) return;
     if (advancedSubtitleMode !== "text") {
       if (ov.style.display !== "none") { ov.style.display = "none"; ov.innerHTML = ""; }
@@ -527,7 +600,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   try {
     const src = new URLSearchParams(location.search).get("src");
     if (src) {
-      const sel = document.getElementById("video");
+      const sel = byId("video");
       const o = document.createElement("option");
       o.value = src;
       o.textContent = src.split("/").pop() || src;
@@ -540,32 +613,32 @@ document.addEventListener("DOMContentLoaded", async function () {
   // set the video from local storage if available
   const savedVideo = localStorage.getItem("video");
   if (savedVideo) {
-    document.getElementById("video").value = savedVideo;
+    byId("video").value = savedVideo;
   }
 
   // Get the play/stop button and set up event listener
-  const playStopButton = document.getElementById("playStopButton");
+  const playStopButton = byId("playStopButton");
   playStopButton.addEventListener("click", toggleVideo);
 
-  document.getElementById("codecNoticeClose")?.addEventListener("click", () => {
-    document.getElementById("codecNotice").style.display = "none";
+  byId("codecNoticeClose")?.addEventListener("click", () => {
+    byId("codecNotice").style.display = "none";
   });
-  document.getElementById("audioNoticeClose")?.addEventListener("click", () => {
-    document.getElementById("audioNotice").style.display = "none";
+  byId("audioNoticeClose")?.addEventListener("click", () => {
+    byId("audioNotice").style.display = "none";
   });
-  document.getElementById("subtitleNoticeClose")?.addEventListener("click", () => {
-    document.getElementById("subtitleNotice").style.display = "none";
+  byId("subtitleNoticeClose")?.addEventListener("click", () => {
+    byId("subtitleNotice").style.display = "none";
   });
-  const codecFixDialog = document.getElementById("codecFixDialog");
-  document.getElementById("codecFixButton")?.addEventListener("click", () => {
+  const codecFixDialog = byId("codecFixDialog");
+  byId("codecFixButton")?.addEventListener("click", () => {
     codecFixDialog?.showModal();
   });
-  document.getElementById("codecFixClose")?.addEventListener("click", () => {
+  byId("codecFixClose")?.addEventListener("click", () => {
     codecFixDialog?.close();
   });
   codecFixDialog?.querySelectorAll(".copy-pref").forEach((button) => {
     button.addEventListener("click", async () => {
-      const target = document.getElementById(button.dataset.target);
+      const target = byId(button.dataset.target);
       if (!target) return;
       const text = target.textContent;
       try {
@@ -584,7 +657,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
   });
 
-  const timelineBar = document.getElementById("progressBar");
+  const timelineBar = byId("progressBar");
   let suppressTimelineClick = false;
   let scrubbing = false;
   let scrubRatio = 0;
@@ -593,11 +666,11 @@ document.addEventListener("DOMContentLoaded", async function () {
   async function loadStoryboardFor(src) {
     const token = ++storyboardToken;
     storyboard = null;
-    document.getElementById("storyboardThumb")?.classList.remove("show");
+    byId("storyboardThumb")?.classList.remove("show");
     if (!src || /^blob:/.test(src)) return;
     try {
       const params = new URLSearchParams(location.search);
-      const opt = document.getElementById("video")?.selectedOptions?.[0];
+      const opt = byId("video")?.selectedOptions?.[0];
       const optSidecar = opt?.dataset?.storyboard || "";
       const param = params.get("storyboard") || "";
       if (param !== "1" && !param && !optSidecar) return;
@@ -618,7 +691,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     } catch {}
   }
   function updateStoryboardPreview(seconds, ratio) {
-    const thumb = document.getElementById("storyboardThumb");
+    const thumb = byId("storyboardThumb");
     if (!storyboard || !thumb) {
       thumb?.classList.remove("show");
       return;
@@ -638,9 +711,9 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
   function previewTimeline(seconds, ratio) {
     timelinePreviewUntil = performance.now() + 1500;
-    const currentTimeEl = document.getElementById("currentTime");
+    const currentTimeEl = byId("currentTime");
     if (currentTimeEl) currentTimeEl.textContent = formatTime(seconds);
-    const progressEl = document.getElementById("progress");
+    const progressEl = byId("progress");
     if (progressEl) progressEl.style.width = `${Math.min(100, Math.max(0, ratio * 100))}%`;
     timelineBar?.setAttribute("aria-valuenow", seconds.toFixed(1));
     updateSubtitleOverlay(seconds);
@@ -711,18 +784,18 @@ document.addEventListener("DOMContentLoaded", async function () {
   let storyboard = null;
   let storyboardToken = 0;
   const localSourceFiles = new Map();
-  document.getElementById("video").addEventListener("change", async (event) => {
+  byId("video").addEventListener("change", async (event) => {
     // Les blob: URLs ne survivent pas au rechargement ; ne pas les persister.
     if (/^blob:/.test(event.target.value)) localStorage.removeItem("video");
     else localStorage.setItem("video", event.target.value);
     isPlaying = false;
     updatePlayStopButton();
     sendMediaTimeUpdates(false);
-    document.getElementById("playStopButton").disabled = true;
-    document.getElementById("buffering").style.display = "block";
-    document.getElementById("progress").style.width = "0%";
-    document.getElementById("currentTime").textContent = formatTime(0);
-    document.getElementById("duration").textContent = "Loading...";
+    byId("playStopButton").disabled = true;
+    byId("buffering").style.display = "block";
+    byId("progress").style.width = "0%";
+    byId("currentTime").textContent = formatTime(0);
+    byId("duration").textContent = "Loading...";
 
     if (audioContext) {
       lastOffsetMediaTime = -(audioContext.currentTime ?? 0);
@@ -755,14 +828,14 @@ document.addEventListener("DOMContentLoaded", async function () {
   });
 
   // --- demo input: file picker, drag & drop, manual URL --------------------
-  const videoSelect = document.getElementById("video");
-  const dropZone = document.getElementById("dropZone");
-  const fileInput = document.getElementById("fileInput");
-  const urlInput = document.getElementById("urlInput");
-  const urlLoad = document.getElementById("urlLoad");
-  const clearSource = document.getElementById("clearSource");
-  const sourceWarning = document.getElementById("sourceWarning");
-  const sourceMeta = document.getElementById("sourceMeta");
+  const videoSelect = byId("video");
+  const dropZone = byId("dropZone");
+  const fileInput = byId("fileInput");
+  const urlInput = byId("urlInput");
+  const urlLoad = byId("urlLoad");
+  const clearSource = byId("clearSource");
+  const sourceWarning = byId("sourceWarning");
+  const sourceMeta = byId("sourceMeta");
   let objectUrl = null;
 
   function setSourceMeta(text) {
@@ -927,34 +1000,37 @@ document.addEventListener("DOMContentLoaded", async function () {
       playStopButton.classList.add("paused");
     }
     playStopButton.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-    document.getElementById("centerPlayButton")?.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-    document.querySelector(".player-shell")?.classList.toggle("is-playing", isPlaying);
+    byId("centerPlayButton")?.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+    playerShell?.classList.toggle("is-playing", isPlaying);
+    playerStage?.classList.toggle("is-playing", isPlaying);
     showOverlay();
   }
 
   // --- embedded overlay controls ------------------------------------------
   const playerShell = document.querySelector(".player-shell");
-  const playerStage = document.getElementById("playerStage");
-  const centerPlayButton = document.getElementById("centerPlayButton");
-  const tracksButton = document.getElementById("tracksButton");
-  const settingsButton = document.getElementById("settingsButton");
-  const fullscreenButton = document.getElementById("fullscreenButton");
-  const pipButton = document.getElementById("pipButton");
-  const tracksPanel = document.getElementById("tracksPanel");
-  const settingsPanel = document.getElementById("settingsPanel");
-  const statsPanel = document.getElementById("statsPanel");
-  const statsButton = document.getElementById("statsButton");
-  const statsBody = document.getElementById("statsBody");
-  const statsCopy = document.getElementById("statsCopy");
-  const statsDownload = document.getElementById("statsDownload");
-  const contextMenu = document.getElementById("contextMenu");
-  const subtitleSize = document.getElementById("subtitleSize");
-  const subtitlePosition = document.getElementById("subtitlePosition");
+  const playerStage = byId("playerStage");
+  const centerPlayButton = byId("centerPlayButton");
+  const tracksButton = byId("tracksButton");
+  const settingsButton = byId("settingsButton");
+  const fullscreenButton = byId("fullscreenButton");
+  const pipButton = byId("pipButton");
+  const tracksPanel = byId("tracksPanel");
+  const settingsPanel = byId("settingsPanel");
+  const statsPanel = byId("statsPanel");
+  const statsButton = byId("statsButton");
+  const statsBody = byId("statsBody");
+  const statsCopy = byId("statsCopy");
+  const statsDownload = byId("statsDownload");
+  const statsClose = byId("statsClose");
+  const statsPip = byId("statsPip");
+  const contextMenu = byId("contextMenu");
+  const subtitleSize = byId("subtitleSize");
+  const subtitlePosition = byId("subtitlePosition");
   let overlayTimer = null;
 
   const SUB_POS = { bottom: "6%", middle: "40%", top: "72%" };
   function applySubtitlePrefs() {
-    const ov = document.getElementById("subtitleOverlay");
+    const ov = byId("subtitleOverlay");
     if (!ov) return;
     const scale = Number(subtitleSize?.value || 1);
     ov.style.setProperty("--subtitle-scale", String(Number.isFinite(scale) ? scale : 1));
@@ -977,22 +1053,17 @@ document.addEventListener("DOMContentLoaded", async function () {
   });
 
   function openPanel(panel) {
-    for (const p of [tracksPanel, settingsPanel, statsPanel]) {
-      if (p && p !== panel) {
-        p.classList.remove("open");
-      }
+    for (const p of [tracksPanel, settingsPanel]) {
+      if (p && p !== panel) p.classList.remove("open");
     }
     if (!panel) return;
     panel.classList.add("open");
     showOverlay();
   }
   function closePanels() {
-    for (const p of [tracksPanel, settingsPanel, statsPanel]) {
-      p?.classList.remove("open");
-    }
+    for (const p of [tracksPanel, settingsPanel]) p?.classList.remove("open");
     tracksButton?.setAttribute("aria-expanded", "false");
     settingsButton?.setAttribute("aria-expanded", "false");
-    statsButton?.setAttribute("aria-expanded", "false");
   }
   function togglePanel(panel, button) {
     const open = !!panel && !panel.classList.contains("open");
@@ -1002,9 +1073,17 @@ document.addEventListener("DOMContentLoaded", async function () {
       button?.setAttribute("aria-expanded", "true");
       showOverlay();
     }
-    if (panel === statsPanel && open) {
-      worker.postMessage({ type: "stats" });
-      renderWorker.postMessage({ type: "stats" });
+  }
+  // Stats is a pinned HUD: it survives outside clicks and opening other
+  // panels. Close it with its own ×, Escape, or the S shortcut.
+  function toggleStats(force) {
+    const open = force ?? !statsPanel?.classList.contains("open");
+    statsPanel?.classList.toggle("open", open);
+    statsButton?.setAttribute("aria-expanded", String(open));
+    if (open) {
+      try { worker.postMessage({ type: "stats" }); } catch {}
+      try { renderWorker.postMessage({ type: "stats" }); } catch {}
+      showOverlay();
     }
   }
   // --- stats for nerds ------------------------------------------------------
@@ -1207,40 +1286,55 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
   statsCopy?.addEventListener("click", copyStats);
   statsDownload?.addEventListener("click", downloadStats);
+  statsClose?.addEventListener("click", () => {
+    if (statsPipWindow) statsPipWindow.close();
+    toggleStats(false);
+  });
+  statsPip?.addEventListener("click", () => toggleStatsPiP());
   setInterval(() => {
     if (!statsPanel?.classList.contains("open")) return;
     try { worker.postMessage({ type: "stats" }); } catch {}
     try { renderWorker.postMessage({ type: "stats" }); } catch {}
   }, 500);
 
+  // Controls stay visible while a menu is open, while paused, or while an
+  // overlay control has focus. During playback they fade after 5 s without
+  // mouse movement and the cursor is hidden with them (PC only).
+  function setControlsVisible(on) {
+    playerShell?.classList.toggle("controls-visible", on);
+    playerStage?.classList.toggle("controls-visible", on);
+    if (on) playerStage?.classList.remove("hide-cursor");
+    else playerStage?.classList.add("hide-cursor");
+  }
+  function controlsShouldStay() {
+    const el = activeElement();
+    // Keyboard focus keeps the controls up; a mouse-clicked button (which is
+    // not :focus-visible) must not pin them forever.
+    const keyboardFocus = !!el?.closest?.(".player-overlay") &&
+      !!el.matches?.(":focus-visible");
+    return !!query(".overlay-popover.open") || keyboardFocus;
+  }
   function showOverlay() {
     if (!playerShell) return;
-    playerShell.classList.add("controls-visible");
+    setControlsVisible(true);
     clearTimeout(overlayTimer);
-    if (isPlaying && !document.querySelector(".overlay-popover.open")) {
+    if (isPlaying && !controlsShouldStay()) {
       overlayTimer = setTimeout(() => {
-        if (!document.querySelector(".overlay-popover.open") &&
-            !document.activeElement?.closest(".player-overlay")) {
-          playerShell.classList.remove("controls-visible");
-        }
-      }, 2400);
+        if (!controlsShouldStay()) setControlsVisible(false);
+      }, 5000);
     }
   }
   function hideOverlaySoon() {
+    playerStage?.classList.remove("hide-cursor");
     if (!isPlaying) return;
     clearTimeout(overlayTimer);
     overlayTimer = setTimeout(() => {
-      if (!document.querySelector(".overlay-popover.open") &&
-          !document.activeElement?.closest(".player-overlay")) {
-        playerShell.classList.remove("controls-visible");
-      }
+      if (!controlsShouldStay()) setControlsVisible(false);
     }, 500);
   }
-  playerStage?.addEventListener("pointermove", (e) => {
-    showOverlay();
-  });
+  playerStage?.addEventListener("pointermove", showOverlay);
   playerStage?.addEventListener("pointerdown", showOverlay);
-  playerStage?.addEventListener("mouseleave", hideOverlaySoon);
+  playerStage?.addEventListener("pointerleave", hideOverlaySoon);
   document.addEventListener("keydown", showOverlay);
   centerPlayButton?.addEventListener("click", () => playStopButton.click());
   tracksButton?.addEventListener("click", (e) => {
@@ -1253,7 +1347,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   });
   statsButton?.addEventListener("click", (e) => {
     e.stopPropagation();
-    togglePanel(statsPanel, statsButton);
+    toggleStats();
   });
   async function toggleFullscreen() {
     try {
@@ -1269,47 +1363,219 @@ document.addEventListener("DOMContentLoaded", async function () {
     fullscreenButton.classList.toggle("is-fullscreen", !!document.fullscreenElement);
     fullscreenButton.setAttribute("aria-label", document.fullscreenElement ? "Exit fullscreen" : "Enter fullscreen");
   });
-  let pipVideo = null;
-  async function togglePiP() {
-    if (!document.pictureInPictureEnabled || typeof HTMLCanvasElement === "undefined") return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-        return;
-      }
-      const canvas = document.getElementById("videoCanvas");
-      const stream = canvas.captureStream(30);
-      if (!pipVideo) {
-        pipVideo = document.createElement("video");
-        pipVideo.playsInline = true;
-        pipVideo.muted = true;
-        pipVideo.setAttribute("aria-hidden", "true");
-        pipVideo.style.cssText =
-          "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
-        document.body.appendChild(pipVideo);
-      }
-      pipVideo.srcObject = stream;
-      await pipVideo.play();
-      await pipVideo.requestPictureInPicture();
-    } catch (e) {
-      console.warn("[ui] picture-in-picture unavailable:", e?.message ?? e);
+  // --- Document Picture-in-Picture ----------------------------------------
+  // The stage (video canvas + subtitle canvas + controls + panels) is moved
+  // into a real PiP window. Volume/track controls and ASS/PGS subtitles keep
+  // working, there is no captureStream(30) copy, and the PiP window runs at
+  // its own refresh rate. Browsers without the API simply hide the button.
+  let pipStageParent = null;
+  let pipStageNext = null;
+  let pipMenuParent = null;
+  let pipMenuNext = null;
+  // The stats panel has its own, independent Document PiP window. The
+  // browser allows only one Document PiP window per page, so the player and
+  // stats windows are mutually exclusive.
+  let statsPipWindow = null;
+  let statsPipParent = null;
+  let statsPipNext = null;
+  const pipPlaceholder = byId("pipPlaceholder");
+
+  function pipSupported() {
+    return typeof window.documentPictureInPicture?.requestWindow === "function";
+  }
+
+  function copyStylesToPip(win) {
+    const head = win.document.head;
+    const meta = win.document.createElement("meta");
+    meta.charset = "utf-8";
+    head.appendChild(meta);
+    const base = win.document.createElement("base");
+    base.href = location.href;
+    head.appendChild(base);
+    const extra = win.document.createElement("style");
+    extra.textContent = `
+      html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#000; }
+      .player-stage.pip-standalone { width:100vw; height:100vh; aspect-ratio:auto; border:0; border-radius:0; }
+    `;
+    head.appendChild(extra);
+    for (const sheet of document.styleSheets) {
+      try {
+        const rules = sheet.cssRules;
+        if (!rules) continue;
+        const style = win.document.createElement("style");
+        style.textContent = Array.from(rules, (r) => r.cssText).join("\n");
+        head.appendChild(style);
+      } catch {}
     }
   }
-  if (pipButton && document.pictureInPictureEnabled) pipButton.hidden = false;
-  pipButton?.addEventListener("click", togglePiP);
-  document.addEventListener("enterpictureinpicture", () => {
-    pipButton?.classList.add("is-pip");
-    pipButton?.setAttribute("aria-label", "Exit picture in picture");
-  });
-  document.addEventListener("leavepictureinpicture", () => {
-    pipButton?.classList.remove("is-pip");
-    pipButton?.setAttribute("aria-label", "Picture in picture");
+
+  function moveStageToPip(win) {
+    pipStageParent = playerStage.parentNode;
+    pipStageNext = playerStage.nextSibling;
+    playerStage.classList.add("pip-standalone");
+    playerStage.classList.toggle("is-playing", isPlaying);
+    playerStage.classList.toggle(
+      "controls-visible",
+      !!playerShell?.classList.contains("controls-visible"),
+    );
+    playerStage.classList.toggle(
+      "show-track-tech",
+      !!playerShell?.classList.contains("show-track-tech"),
+    );
+    win.document.body.appendChild(playerStage);
+    if (contextMenu) {
+      pipMenuParent = contextMenu.parentNode;
+      pipMenuNext = contextMenu.nextSibling;
+      win.document.body.appendChild(contextMenu);
+    }
+    pipPlaceholder?.classList.add("show");
+  }
+
+  function moveStageFromPip() {
+    playerStage.classList.remove("pip-standalone");
+    if (pipStageParent) {
+      if (pipStageNext && pipStageNext.parentNode === pipStageParent) {
+        pipStageParent.insertBefore(playerStage, pipStageNext);
+      } else {
+        pipStageParent.appendChild(playerStage);
+      }
+    }
+    if (contextMenu && pipMenuParent) {
+      if (pipMenuNext && pipMenuNext.parentNode === pipMenuParent) {
+        pipMenuParent.insertBefore(contextMenu, pipMenuNext);
+      } else {
+        pipMenuParent.appendChild(contextMenu);
+      }
+    }
+    pipPlaceholder?.classList.remove("show");
+    pipStageParent = null;
+    pipStageNext = null;
+    pipMenuParent = null;
+    pipMenuNext = null;
+  }
+
+  function restoreStatsFromPip() {
+    statsPanel?.classList.remove("stats-pip");
+    if (statsPanel && statsPipParent) {
+      if (statsPipNext && statsPipNext.parentNode === statsPipParent) {
+        statsPipParent.insertBefore(statsPanel, statsPipNext);
+      } else {
+        statsPipParent.appendChild(statsPanel);
+      }
+    }
+    statsPipParent = null;
+    statsPipNext = null;
+    // The panel lives inside .player-overlay: if it returns while the
+    // controls are hidden, reveal them so the pinned panel is visible.
+    if (statsPanel?.classList.contains("open")) showOverlay();
+  }
+
+  function updateStatsPipUi(active) {
+    statsPip?.classList.toggle("is-pip", active);
+    statsPip?.setAttribute(
+      "aria-label",
+      active ? "Exit stats picture in picture" : "Stats picture in picture",
+    );
+  }
+
+  async function toggleStatsPiP() {
+    if (!pipSupported() || !statsPanel) return;
     try {
-      const stream = pipVideo?.srcObject;
-      stream?.getTracks?.().forEach((t) => t.stop());
-    } catch {}
-    if (pipVideo) pipVideo.srcObject = null;
-  });
+      const existing = documentPictureInPicture.window;
+      if (existing) {
+        // Only the stats window belongs here; a player PiP means the stats
+        // panel is already in the player window.
+        if (existing === statsPipWindow) existing.close();
+        return;
+      }
+      toggleStats(true);
+      const rect = statsPanel.getBoundingClientRect();
+      const width = Math.max(320, Math.round(rect.width || 420));
+      const height = Math.max(240, Math.round(rect.height || 480));
+      const win = await documentPictureInPicture.requestWindow({
+        width,
+        height,
+        disallowReturnToOpener: false,
+      });
+      statsPipWindow = win;
+      copyStylesToPip(win);
+      const extra = win.document.createElement("style");
+      extra.textContent = `
+        html, body { background:#0f1117; }
+        .stats-panel.stats-pip {
+          position: fixed; inset: 0;
+          width: 100%; height: 100%; max-height: none;
+          border: 0; border-radius: 0; display: flex;
+        }
+      `;
+      win.document.head.appendChild(extra);
+      statsPipParent = statsPanel.parentNode;
+      statsPipNext = statsPanel.nextSibling;
+      statsPanel.classList.add("stats-pip");
+      win.document.body.appendChild(statsPanel);
+      updateStatsPipUi(true);
+      win.addEventListener("pagehide", () => {
+        restoreStatsFromPip();
+        statsPipWindow = null;
+        updateStatsPipUi(false);
+      });
+    } catch (e) {
+      console.warn("[ui] stats picture-in-picture unavailable:", e?.message ?? e);
+    }
+  }
+
+  function updatePipUi(active) {
+    pipButton?.classList.toggle("is-pip", active);
+    pipButton?.setAttribute("aria-label", active ? "Exit picture in picture" : "Picture in picture");
+    // A player PiP already contains the stats panel, and only one Document
+    // PiP window is allowed: hide the stats-only button while it is active.
+    if (statsPip) statsPip.hidden = active || !pipSupported();
+  }
+
+  async function togglePiP() {
+    if (!pipSupported()) return;
+    try {
+      const existing = documentPictureInPicture.window;
+      if (existing && existing === pipWindow) { existing.close(); return; }
+      if (existing) {
+        // Close a stats-only window before claiming the single PiP slot.
+        existing.close();
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const rect = playerStage.getBoundingClientRect();
+      const width = Math.max(320, Math.round(rect.width || 960));
+      const height = Math.max(180, Math.round(rect.height || (width * 9) / 16));
+      const win = await documentPictureInPicture.requestWindow({
+        width,
+        height,
+        disallowReturnToOpener: false,
+      });
+      pipWindow = win;
+      copyStylesToPip(win);
+      moveStageToPip(win);
+      // The PiP document is a separate event target: mirror the shortcuts.
+      win.document.addEventListener("keydown", showOverlay);
+      win.document.addEventListener("keydown", onGlobalKeydown);
+      win.document.addEventListener("click", onDocumentClick);
+      win.document.addEventListener("keydown", (e) => {
+        if (e.key === "Shift") setTrackTech(true);
+      });
+      win.document.addEventListener("keyup", (e) => {
+        if (e.key === "Shift") setTrackTech(false);
+      });
+      win.addEventListener("pagehide", () => {
+        moveStageFromPip();
+        pipWindow = null;
+        updatePipUi(false);
+      });
+      updatePipUi(true);
+    } catch (e) {
+      console.warn("[ui] document picture-in-picture unavailable:", e?.message ?? e);
+    }
+  }
+  if (pipButton && pipSupported()) pipButton.hidden = false;
+  if (statsPip && pipSupported()) statsPip.hidden = false;
+  pipButton?.addEventListener("click", togglePiP);
 
   // Single click toggles playback, double-click fullscreen. Do nothing when
   // the click is on player chrome or while a menu is open.
@@ -1318,7 +1584,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     !!target?.closest?.(".overlay-controls, .overlay-popover, .center-play, .notice");
   playerStage?.addEventListener("click", (e) => {
     if (isPlayerChrome(e.target)) return;
-    if (document.querySelector(".overlay-popover.open")) return;
+    if (query(".overlay-popover.open")) return;
     if (videoClickTimer) {
       clearTimeout(videoClickTimer);
       videoClickTimer = null;
@@ -1331,12 +1597,12 @@ document.addEventListener("DOMContentLoaded", async function () {
   });
   playerStage?.addEventListener("dblclick", (e) => {
     if (isPlayerChrome(e.target)) return;
-    if (document.querySelector(".overlay-popover.open")) return;
+    if (query(".overlay-popover.open")) return;
     clearTimeout(videoClickTimer);
     videoClickTimer = null;
     toggleFullscreen();
   });
-  document.getElementById("volumeControl")?.addEventListener("wheel", (e) => {
+  byId("volumeControl")?.addEventListener("wheel", (e) => {
     e.preventDefault();
     const input = e.currentTarget;
     const delta = e.deltaY > 0 ? -0.05 : 0.05;
@@ -1464,8 +1730,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     return row;
   }
   function renderTrackList(containerId, selectId, streams, kind) {
-    const container = document.getElementById(containerId);
-    const select = document.getElementById(selectId);
+    const container = byId(containerId);
+    const select = byId(selectId);
     if (!container || !select || !availableStreams) return;
     if (!select._avRowSync) {
       select.addEventListener("change", renderAllTracks);
@@ -1556,7 +1822,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     return found;
   }
   function renderChapters() {
-    const markers = document.getElementById("chapterMarkers");
+    const markers = byId("chapterMarkers");
     if (!markers) return;
     markers.innerHTML = "";
     if (!totalTime) return;
@@ -1569,8 +1835,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       markers.appendChild(mark);
     }
   }
-  const progressBarEl = document.getElementById("progressBar");
-  const timeTooltip = document.getElementById("timeTooltip");
+  const progressBarEl = byId("progressBar");
+  const timeTooltip = byId("timeTooltip");
   progressBarEl?.addEventListener("pointermove", (e) => {
     if (!totalTime || !timeTooltip) return;
     const rect = progressBarEl.getBoundingClientRect();
@@ -1590,42 +1856,49 @@ document.addEventListener("DOMContentLoaded", async function () {
   });
   progressBarEl?.addEventListener("pointerleave", () => {
     timeTooltip?.classList.remove("show");
-    document.getElementById("storyboardThumb")?.classList.remove("show");
+    byId("storyboardThumb")?.classList.remove("show");
   });
 
   playerStage?.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     showOverlay();
     if (!contextMenu) return;
-    const x = Math.min(e.clientX, window.innerWidth - 220);
-    const y = Math.min(e.clientY, window.innerHeight - 180);
+    const view = e.target?.ownerDocument?.defaultView ?? window;
+    const x = Math.min(e.clientX, view.innerWidth - 220);
+    const y = Math.min(e.clientY, view.innerHeight - 180);
     contextMenu.style.left = `${Math.max(8, x)}px`;
     contextMenu.style.top = `${Math.max(8, y)}px`;
     contextMenu.classList.add("open");
   });
-  document.addEventListener("click", (e) => {
+  function onDocumentClick(e) {
     if (!e.target.closest?.(".overlay-popover") &&
         !e.target.closest?.("#tracksButton") &&
-        !e.target.closest?.("#settingsButton")) {
+        !e.target.closest?.("#settingsButton") &&
+        !e.target.closest?.("#contextMenu")) {
       closePanels();
     }
     if (!e.target.closest?.("#contextMenu")) contextMenu?.classList.remove("open");
-  });
-  document.addEventListener("keydown", (e) => {
+  }
+  document.addEventListener("click", onDocumentClick);
+  function onGlobalKeydown(e) {
     if (e.key === "Escape") {
       closePanels();
+      toggleStats(false);
       contextMenu?.classList.remove("open");
     }
     if (
       e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey && !e.altKey &&
-      !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "")
+      !/^(INPUT|SELECT|TEXTAREA)$/.test(activeElement()?.tagName ?? "")
     ) {
       e.preventDefault();
-      togglePanel(statsPanel, statsButton);
-      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      toggleStats();
     }
-  });
-  const setTrackTech = (on) => playerShell?.classList.toggle("show-track-tech", !!on);
+  }
+  document.addEventListener("keydown", onGlobalKeydown);
+  const setTrackTech = (on) => {
+    playerShell?.classList.toggle("show-track-tech", !!on);
+    playerStage?.classList.toggle("show-track-tech", !!on);
+  };
   document.addEventListener("keydown", (e) => {
     if (e.key === "Shift") setTrackTech(true);
   });
@@ -1648,8 +1921,10 @@ document.addEventListener("DOMContentLoaded", async function () {
     const action = e.target.closest?.("[data-action]")?.dataset.action;
     if (action === "tracks") togglePanel(tracksPanel, tracksButton);
     if (action === "settings") togglePanel(settingsPanel, settingsButton);
-    if (action === "stats") togglePanel(statsPanel, statsButton);
+    if (action === "stats") toggleStats();
     contextMenu.classList.remove("open");
+    // Otherwise the document click handler closes the panel we just opened.
+    e.stopPropagation();
   });
 
   /////////////////////////
@@ -1686,7 +1961,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     const saved = localStorage.getItem("forceSW");
     forceSW = saved !== null ? saved === "1" : detectOldFirefoxSW();
   }
-  const swBox = document.getElementById("forceSW");
+  const swBox = byId("forceSW");
   if (swBox) {
     swBox.checked = forceSW;
     swBox.addEventListener("change", () => {
@@ -1712,7 +1987,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     // Le conteneur est un flex-item en colonne (shrink-to-fit) : sa largeur
     // suit le canvas, donc la borner par lui-même est circulaire. On borne
     // par la largeur utile du viewport.
-    const canvasEl = document.getElementById("videoCanvas");
+    const canvasEl = byId("videoCanvas");
     const cssW =
       canvasEl?.clientWidth || document.documentElement.clientWidth || window.innerWidth || 0;
     const dpr = window.devicePixelRatio || 1;
@@ -1732,14 +2007,14 @@ document.addEventListener("DOMContentLoaded", async function () {
   window.addEventListener("resize", onDisplayResize);
   try {
     new ResizeObserver(onDisplayResize).observe(
-      document.getElementById("videoCanvas"),
+      byId("videoCanvas"),
     );
   } catch {}
-  void loadStoryboardFor(document.getElementById("video").value);
+  void loadStoryboardFor(byId("video").value);
   worker.postMessage(
     {
       type: "init",
-      video: document.getElementById("video").value || null,
+      video: byId("video").value || null,
       wasm: wantWasm,
       forceSW,
       forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
@@ -1764,10 +2039,10 @@ document.addEventListener("DOMContentLoaded", async function () {
       if (DEBUG_STATS) logStatsLine(e.data);
       else console.debug("[av-stats]", JSON.stringify(e.data));
     } else if (e.data.type === "videoDecoderMode") {
-      const notice = document.getElementById("codecNotice");
-      const text = document.getElementById("codecNoticeText");
+      const notice = byId("codecNotice");
+      const text = byId("codecNoticeText");
       if (notice && text) {
-        const fixButton = document.getElementById("codecFixButton");
+        const fixButton = byId("codecFixButton");
         if (fixButton) {
           fixButton.style.display = /^(hvc1|hev1)/i.test(e.data.codec || "")
             ? "" : "none";
@@ -1820,11 +2095,11 @@ document.addEventListener("DOMContentLoaded", async function () {
       // branché/démarré (le chemin normal passe par videoStatus, absent ici).
       if (isPlaying) await startAudio();
     } else if (e.data.type === "initFinished") {
-      document.getElementById("buffering").style.display = "none";
-      document.getElementById("playStopButton").disabled = false;
+      byId("buffering").style.display = "none";
+      byId("playStopButton").disabled = false;
       startStatsTimer();
       totalTime = e.data.duration;
-      document.getElementById("progressBar")?.setAttribute("aria-valuemax", totalTime.toFixed(1));
+      byId("progressBar")?.setAttribute("aria-valuemax", totalTime.toFixed(1));
       chapters = e.data.chapters ?? [];
       mediaClockStartSeconds = 0;
       mediaClockStartTime = performance.now() + performance.timeOrigin;
@@ -1834,10 +2109,10 @@ document.addEventListener("DOMContentLoaded", async function () {
         rebaseAudioClockToZero();
         pendingSourceReset = false;
       }
-      document.getElementById("duration").textContent = formatTime(
+      byId("duration").textContent = formatTime(
         e.data.duration,
       );
-      var videoStream = document.getElementById("videoStream");
+      var videoStream = byId("videoStream");
       videoStream.innerHTML = "";
       videoStream.onchange = function () {
         changeStream("video", this.value);
@@ -1850,9 +2125,9 @@ document.addEventListener("DOMContentLoaded", async function () {
         option.selected = stream.selected;
         videoStream.appendChild(option);
       });
-      document.getElementById("noVideoOverlay").style.display = hasVideo ? "none" : "flex";
+      byId("noVideoOverlay").style.display = hasVideo ? "none" : "flex";
       availableStreams = e.data.availableStreams;
-      var audioStream = document.getElementById("audioStream");
+      var audioStream = byId("audioStream");
       audioStream.innerHTML = "";
       audioStream.onchange = (event) => {
         changeStream("audio", event.target.value);
@@ -1864,8 +2139,8 @@ document.addEventListener("DOMContentLoaded", async function () {
         opt.text = "Audio disabled (audio unavailable)";
         opt.selected = true;
         audioStream.appendChild(opt);
-        const audioNotice = document.getElementById("audioNotice");
-        const audioText = document.getElementById("audioNoticeText");
+        const audioNotice = byId("audioNotice");
+        const audioText = byId("audioNoticeText");
         if (audioNotice && audioText) {
           audioText.textContent = HAS_SAB
             ? "Audio unavailable — video only (codec/decoder unsupported in this browser)."
@@ -1882,15 +2157,15 @@ document.addEventListener("DOMContentLoaded", async function () {
           audioStream.appendChild(option);
         });
       }
-      var subtitleStream = document.getElementById("subtitleStream");
+      var subtitleStream = byId("subtitleStream");
       subtitleStream.innerHTML = "";
       subtitleStream.onchange = (event) => {
         const idx = parseInt(event.target.value);
         const stream = availableStreams?.subtitle?.find((s) => s.index === idx);
         const codec = String(stream?.codec ?? "").toLowerCase();
         const bitmap = /pgs|vobsub|dvd_subtitle|dvdsub/.test(codec);
-        const notice = document.getElementById("subtitleNotice");
-        const text = document.getElementById("subtitleNoticeText");
+        const notice = byId("subtitleNotice");
+        const text = byId("subtitleNoticeText");
         if (notice && text) {
           if (bitmap) {
             text.textContent =
@@ -1937,7 +2212,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       mergeSubtitleCues(e.data.cues ?? []);
       updateSubtitleOverlay(getMediaTime());
     } else if (e.data.type == "buffering") {
-      document.getElementById("buffering").style.display = e.data.buffering
+      byId("buffering").style.display = e.data.buffering
         ? "block"
         : "none";
       if (e.data.buffering) {
@@ -1964,13 +2239,13 @@ document.addEventListener("DOMContentLoaded", async function () {
         console.warn(`[av] sustained drift ${Math.round(e.data.driftMs)}ms (recovered by dropping frames)`);
       }
     } else if (e.data.type === "audioUnavailable") {
-      const notice = document.getElementById("audioNotice");
-      const text = document.getElementById("audioNoticeText");
+      const notice = byId("audioNotice");
+      const text = byId("audioNoticeText");
       if (notice && text) {
         text.textContent = "Audio unavailable — video only: " + String(e.data.message ?? "audio decoder unavailable");
         notice.style.display = "flex";
       }
-      const audioStream = document.getElementById("audioStream");
+      const audioStream = byId("audioStream");
       if (audioStream) {
         audioStream.disabled = true;
         audioStream.innerHTML = '<option value="-1" selected>Audio disabled (audio unavailable)</option>';
@@ -1980,20 +2255,20 @@ document.addEventListener("DOMContentLoaded", async function () {
       window.__averaErrors = window.__averaErrors || [];
       window.__averaErrors.push("worker: " + msg);
       console.error("[worker] fatal:", msg);
-      const notice = document.getElementById("codecNotice");
-      const text = document.getElementById("codecNoticeText");
+      const notice = byId("codecNotice");
+      const text = byId("codecNoticeText");
       if (notice && text) {
         text.textContent = "Playback failed: " + msg;
         notice.style.display = "flex";
       }
-      document.getElementById("buffering").style.display = "none";
-      const playBtn = document.getElementById("playStopButton");
+      byId("buffering").style.display = "none";
+      const playBtn = byId("playStopButton");
       if (playBtn) playBtn.disabled = true;
     } else if (e.data.type === "workerLagReport") {
-      const fpsCounter = document.getElementById("fpsCounter");
-      const frameTimeCounter = document.getElementById("frameTimeCounter");
-      const lagCounter = document.getElementById("lagCounter");
-      const lagStatus = document.getElementById("lagStatus");
+      const fpsCounter = byId("fpsCounter");
+      const frameTimeCounter = byId("frameTimeCounter");
+      const lagCounter = byId("lagCounter");
+      const lagStatus = byId("lagStatus");
       if (fpsCounter) fpsCounter.textContent = e.data.fps;
       if (frameTimeCounter) frameTimeCounter.textContent = e.data.avgFrameTime;
       if (lagCounter) lagCounter.textContent = e.data.totalLagEvents;
@@ -2101,9 +2376,9 @@ document.addEventListener("DOMContentLoaded", async function () {
       function renderUi() {
         if (isPlaying && totalTime > 0 && performance.now() >= timelinePreviewUntil) {
           var currentTime = getMediaTime();
-          document.getElementById("progress").style.width =
+          byId("progress").style.width =
             `${(currentTime / totalTime) * 100}%`;
-          document.getElementById("currentTime").textContent =
+          byId("currentTime").textContent =
             formatTime(currentTime);
           updateSubtitleOverlay(currentTime);
           if (currentTime >= totalTime) {
@@ -2146,7 +2421,7 @@ function waitForSamplesToLoad() {
   return new Promise((resolve) => {
     const t0 = Date.now();
     const checkSamples = () => {
-      const videoSelect = document.getElementById("video");
+      const videoSelect = byId("video");
       const options = videoSelect.querySelectorAll("option");
 
       // Check if samples are loaded (more than just the loading option).

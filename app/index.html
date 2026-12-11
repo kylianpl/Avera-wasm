@@ -397,6 +397,7 @@
             .player-overlay {
                 position: absolute;
                 inset: 0;
+                z-index: 4;
                 opacity: 0;
                 visibility: hidden;
                 pointer-events: none;
@@ -404,11 +405,13 @@
             }
             .player-shell:not(.is-playing) .player-overlay,
             .player-shell.controls-visible .player-overlay,
-            .player-stage:hover .player-overlay,
-            .player-stage:focus-within .player-overlay {
+            .player-stage:has(:focus-visible) .player-overlay {
                 opacity: 1;
                 visibility: visible;
             }
+            /* Curseur masqué avec les contrôles pendant la lecture (PC). */
+            .player-stage.hide-cursor,
+            .player-stage.hide-cursor * { cursor: none !important; }
             .overlay-scrim {
                 position: absolute;
                 inset: 0;
@@ -591,6 +594,36 @@
             .player-shell:fullscreen .player-stage { border: 0; border-radius: 0; }
             .player-shell:fullscreen #videoCanvas { width: auto; max-width: 100vw; max-height: 100vh; margin: 0 auto; }
 
+            /* Document Picture-in-Picture: the stage is moved to another
+               document, so it carries its own play/controls state. */
+            .player-stage.pip-standalone {
+                width: 100vw; height: 100vh;
+                aspect-ratio: auto;
+                border: 0; border-radius: 0;
+            }
+            .player-stage.pip-standalone .player-overlay {
+                opacity: 0; visibility: hidden;
+            }
+            .player-stage.pip-standalone.controls-visible .player-overlay,
+            .player-stage.pip-standalone:has(:focus-visible) .player-overlay,
+            .player-stage.pip-standalone:not(.is-playing) .player-overlay {
+                opacity: 1; visibility: visible;
+            }
+            .player-stage.pip-standalone.show-track-tech .track-tech { display: block; }
+            #pipPlaceholder {
+                display: none;
+                align-items: center;
+                justify-content: center;
+                width: 100%;
+                aspect-ratio: 16 / 9;
+                border: 1px dashed var(--av-border-strong);
+                border-radius: var(--av-r-lg);
+                color: var(--av-text-3);
+                font-size: 14px;
+                background: #000;
+            }
+            #pipPlaceholder.show { display: flex; }
+
 
             .sr-only {
                 position: absolute; width: 1px; height: 1px; padding: 0;
@@ -659,9 +692,15 @@
             #progressBar:focus-visible { outline: 2px solid var(--av-accent); outline-offset: 4px; }
 
 
-            .stats-panel { width: min(460px, calc(100% - 24px)); }
+            .stats-panel {
+                left: 12px; right: auto; top: 12px; bottom: auto;
+                width: min(420px, calc(100% - 24px));
+                max-height: min(62%, 480px);
+            }
             .stats-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-            .stats-actions { display: flex; gap: 6px; }
+            .stats-actions { display: flex; gap: 6px; align-items: center; }
+            .stats-action svg { width: 14px; height: 14px; fill: currentColor; display: block; }
+            .stats-action.is-pip { border-color: var(--av-accent); color: #fff; }
             .stats-action {
                 padding: 3px 8px; border: 1px solid rgba(255,255,255,.14);
                 border-radius: 4px; background: rgba(255,255,255,.04);
@@ -882,6 +921,10 @@
                             <div class="stats-actions">
                                 <button id="statsCopy" class="stats-action" type="button">Copy</button>
                                 <button id="statsDownload" class="stats-action" type="button">JSON</button>
+                                <button id="statsPip" class="stats-action" type="button" title="Picture in picture" aria-label="Picture in picture">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4V5zm2 2v10h12V7H6zm6 5h5v4h-5v-4z"/></svg>
+                                </button>
+                                <button id="statsClose" class="stats-action" type="button" title="Close stats" aria-label="Close stats">&times;</button>
                             </div>
                         </div>
                         <div id="statsBody" class="stats-body"></div>
@@ -889,6 +932,7 @@
                     </div>
                 </div>
             </section>
+            <div id="pipPlaceholder" aria-live="polite">Playing in Picture-in-Picture…</div>
             <div id="codecNotice" class="notice" role="status">
                 <span id="codecNoticeText"></span>
                 <button id="codecFixButton" type="button">How to fix</button>

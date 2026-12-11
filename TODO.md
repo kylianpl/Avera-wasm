@@ -88,6 +88,22 @@
 - The controller watchdog remains at 6 GB; large subtitle scans (>200 MiB)
   are skipped.
 
+## Player UI polish (2026-12-11)
+
+- Subtitle canvas sits above the video but below the overlay controls, so ASS
+  drawings no longer cover the player chrome.
+- Controls fade after 5 s without mouse movement while playing, and the
+  cursor is hidden with them; the next movement brings both back.
+- Stats for nerds is a pinned top-left HUD: it survives outside clicks, has
+  its own close button, and can pop into a **stats-only** Document PiP window.
+- The player itself uses the Document Picture-in-Picture API: the real stage
+  (video + subtitle canvases + controls + panels) moves to the PiP window, so
+  volume, tracks and ASS/PGS subtitles keep working, with no
+  `captureStream(30)` copy. Browsers without the API hide the buttons.
+- ASS is rendered from `requestAnimationFrame` at the display cadence
+  (~60 fps) with latest-frame coalescing, and the libass frame size follows
+  the displayed video canvas.
+
 ## Advanced subtitles (2026-12-11)
 
 - ASS/SSA now renders through libass/WASM in a dedicated worker on an

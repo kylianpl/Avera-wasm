@@ -14,6 +14,7 @@ optional paths. Last verified: 2026-12-10 with Playwright Firefox 159.0
 | `OffscreenCanvas` | render worker | WebGPU → WebGL2 → WebGL → Canvas2D |
 | Canvas pixel reads | HDR tone mapping / capture | randomized or blocked by some fingerprinting modes |
 | HTTP Range | remote playback | 206 responses required |
+| Document Picture-in-Picture | player or stats-only PiP window | Chromium/Edge only; the PiP buttons are hidden when absent |
 
 ## Firefox
 
