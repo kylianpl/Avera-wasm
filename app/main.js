@@ -450,6 +450,9 @@ document.addEventListener("DOMContentLoaded", async function () {
   document.getElementById("audioNoticeClose")?.addEventListener("click", () => {
     document.getElementById("audioNotice").style.display = "none";
   });
+  document.getElementById("subtitleNoticeClose")?.addEventListener("click", () => {
+    document.getElementById("subtitleNotice").style.display = "none";
+  });
   const codecFixDialog = document.getElementById("codecFixDialog");
   document.getElementById("codecFixButton")?.addEventListener("click", () => {
     codecFixDialog?.showModal();
@@ -1770,11 +1773,27 @@ document.addEventListener("DOMContentLoaded", async function () {
       var subtitleStream = document.getElementById("subtitleStream");
       subtitleStream.innerHTML = "";
       subtitleStream.onchange = (event) => {
+        const idx = parseInt(event.target.value);
+        const stream = availableStreams?.subtitle?.find((s) => s.index === idx);
+        const codec = String(stream?.codec ?? "").toLowerCase();
+        const bitmap = /pgs|vobsub|dvd_subtitle|dvdsub/.test(codec);
+        const notice = document.getElementById("subtitleNotice");
+        const text = document.getElementById("subtitleNoticeText");
+        if (notice && text) {
+          if (bitmap) {
+            text.textContent =
+              `Bitmap subtitles (${codec || "PGS/VobSub"}) are detected but not rendered yet. ` +
+              "Text tracks (SRT/ASS/WebVTT) work today; bitmap rendering is tracked separately.";
+            notice.style.display = "flex";
+          } else {
+            notice.style.display = "none";
+          }
+        }
         subtitleCues = [];
         updateSubtitleOverlay(getMediaTime());
         worker.postMessage({
           type: "subtitle",
-          index: parseInt(event.target.value),
+          index: idx,
         });
       };
       var offOption = document.createElement("option");
