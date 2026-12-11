@@ -509,14 +509,15 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
   function forwardSubtitleChunks(chunks) {
     if (advancedSubtitleMode === "text" || !advancedSubtitleWorker) return;
-    for (const c of chunks ?? []) {
-      advancedSubtitleWorker.postMessage({
-        type: "chunk",
-        data: c.data,
-        startMs: c.startMs,
-        durationMs: c.durationMs,
-      });
-    }
+    const list = chunks ?? [];
+    if (!list.length) return;
+    // One batched message + transfer: Bad Apple has ~100k tiny ASS events
+    // (one per 30 ms), and per-chunk postMessages overwhelmed the main thread
+    // and the subtitle worker.
+    const transfer = list
+      .map((c) => c.data?.buffer)
+      .filter((b) => b instanceof ArrayBuffer);
+    advancedSubtitleWorker.postMessage({ type: "chunks", chunks: list }, transfer);
   }
 
   function subtitleCueKey(c) {
@@ -1279,9 +1280,11 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
   function currentSubQueue(st) {
     const sub = window.__subStats;
-    return sub && sub.mode && sub.mode !== "none"
-      ? (Number(sub.pending) || 0) + (Number(sub.cues) || 0)
-      : Number(st.subCues) || 0;
+    if (sub && sub.mode === "ass") return Number(sub.backlog) || 0;
+    if (sub && sub.mode === "bitmap") {
+      return (Number(sub.pending) || 0) + (Number(sub.cues) || 0);
+    }
+    return Number(st.subCues) || 0;
   }
   // Exponential smoothing for noisy series (A/V sampling jitter, I/O bursts).
   function emaSamples(arr, alpha = 0.28) {

@@ -84,7 +84,11 @@ class MediaWorker {
     // (observé : 3/s plafonné à 5, 145/s en flood). La présentation (dû/périmé)
     // trie les sorties ; pas de gate fraîcheur artificielle ici.
     this.FRAME_BUFFER_TARGET_SIZE = 5;
-    this.PACKET_QUEUE_MIN_SIZE = 60;
+    // Read-ahead target. 60 packets (~2 s of video) was too small for a
+    // remote read that stalls for seconds (Bad Apple: readRpc 3.3 s, queues
+    // dropped to 0, video fell 4.6 s behind audio). The byte cap below still
+    // bounds 4K memory; small/low-bitrate files get ~8-20 s of buffer.
+    this.PACKET_QUEUE_MIN_SIZE = 240;
     this.PACKET_QUEUE_MAX_BYTES = 16 * 1024 * 1024;
     this.PACKET_QUEUE_BYTES_VIDEO = 0;
     this.PACKET_QUEUE_BYTES_AUDIO = 0;
@@ -1378,7 +1382,12 @@ class MediaWorker {
               const ticksToMs = (v) => Number(v ?? 0) * tbN / tbD * 1000;
               chunks.push({ data: p.data, startMs: ticksToMs(p.pts), durationMs: ticksToMs(p.duration) });
             }
-            if (chunks.length) self.postMessage({ type: "subtitleChunks", chunks });
+            if (chunks.length) {
+              const transfer = chunks
+                .map((c) => c.data?.buffer)
+                .filter((b) => b instanceof ArrayBuffer);
+              self.postMessage({ type: "subtitleChunks", chunks }, transfer);
+            }
             console.log(`[sub] track ${streamIndex} (${family}): ${chunks.length} bitmap/ASS chunks`);
           } else {
             const cues = [];
@@ -2315,7 +2324,12 @@ class MediaWorker {
           durationMs: ticksToMs(packet.duration),
         });
       }
-      if (chunks.length) self.postMessage({ type: "subtitleChunks", chunks });
+      if (chunks.length) {
+        const transfer = chunks
+          .map((c) => c.data?.buffer)
+          .filter((b) => b instanceof ArrayBuffer);
+        self.postMessage({ type: "subtitleChunks", chunks }, transfer);
+      }
     } else if (r.subtitles?.length && this._subParser && this.subtitleStreamIndex >= 0) {
       let added = false;
       for (const packet of r.subtitles) {

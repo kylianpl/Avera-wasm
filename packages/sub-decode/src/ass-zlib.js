@@ -8,10 +8,22 @@
 //     multi-megabyte header is expensive to transfer and parse. We drop only
 //     those non-ASS lines and keep every style/event intact.
 
+import { unzlibSync } from "../vendor/fflate.mjs";
+
 const AUDIOV2_PREFIX = "audiov2:";
 // A legitimate ASS event can be long (vector drawings), but not this long;
 // only the polyglot base64 payload exceeds it.
 const MAX_ASS_LINE = 1024 * 1024;
+
+/** Synchronous zlib inflate (fflate) for high-rate ASS event packets. */
+export function inflateZlibSync(bytes) {
+  if (!looksZlib(bytes)) return bytes;
+  try {
+    return unzlibSync(bytes);
+  } catch {
+    return bytes;
+  }
+}
 
 /** True when the buffer starts with a zlib header (0x78 xx). */
 export function looksZlib(bytes) {

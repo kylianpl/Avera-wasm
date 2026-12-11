@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import {
-  looksZlib, inflateIfZlib, sanitizeAssHeader,
+  looksZlib, inflateIfZlib, inflateZlibSync, sanitizeAssHeader,
 } from "../packages/sub-decode/src/ass-zlib.js";
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -20,6 +20,14 @@ test("inflateIfZlib round-trips a compressed ASS event", async () => {
   const packed = new Uint8Array(deflateSync(Buffer.from(raw)));
   const out = await inflateIfZlib(packed);
   assert.equal(dec(out), raw);
+});
+
+test("inflateZlibSync round-trips a compressed ASS event", () => {
+  const raw = "300,20,f0,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}";
+  const packed = new Uint8Array(deflateSync(Buffer.from(raw)));
+  assert.equal(dec(inflateZlibSync(packed)), raw);
+  const plain = enc(raw);
+  assert.equal(inflateZlibSync(plain), plain);
 });
 
 test("inflateIfZlib passes plain data through untouched", async () => {

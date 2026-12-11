@@ -4,7 +4,7 @@
 // the main thread only sends packets and render ticks.
 import { createLibassRenderer } from "../packages/sw-decode/src/libass.js";
 import { createBitmapSubtitleSession } from "../packages/sw-decode/src/bitmap.js";
-import { inflateIfZlib } from "../packages/sub-decode/src/ass-zlib.js";
+import { inflateZlibSync } from "../packages/sub-decode/src/ass-zlib.js";
 
 let canvas = null;
 let ctx = null;
@@ -16,6 +16,8 @@ let bitmapCues = [];
 let ready = false;
 let pendingChunks = [];
 let inkLogged = false;
+let chunksReceived = 0;
+let chunksProcessed = 0;
 
 function defaultAssHeader(w, h) {
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${w}\nPlayResY: ${h}\n` +
@@ -42,6 +44,8 @@ function clearCanvas() {
 async function initAss(d) {
   ready = false;
   inkLogged = false;
+  chunksReceived = 0;
+  chunksProcessed = 0;
   mode = "ass";
   bitmapCues = [];
   bitmap?.destroy();
@@ -80,13 +84,18 @@ async function initAss(d) {
   ass.header(new TextEncoder().encode(header));
   clearCanvas();
   ready = true;
-  for (const c of pendingChunks) await handleChunk(c);
+  for (const c of pendingChunks) {
+    await handleChunk(c);
+    chunksProcessed++;
+  }
   pendingChunks = [];
 }
 
 async function initBitmap(d) {
   ready = false;
   inkLogged = false;
+  chunksReceived = 0;
+  chunksProcessed = 0;
   mode = "bitmap";
   if (ass) { ass.destroy(); ass = null; }
   bitmap?.destroy();
@@ -100,7 +109,10 @@ async function initBitmap(d) {
   });
   clearCanvas();
   ready = true;
-  for (const c of pendingChunks) await handleChunk(c);
+  for (const c of pendingChunks) {
+    await handleChunk(c);
+    chunksProcessed++;
+  }
   pendingChunks = [];
 }
 
@@ -141,7 +153,7 @@ async function handleChunk(d) {
     // ass_process_chunk expects the raw Matroska event fields:
     // ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text.
     // Timing comes from the packet, not from a Dialogue: header.
-    const data = await inflateIfZlib(d.data);
+    const data = inflateZlibSync(d.data);
     const raw = new TextDecoder("utf-8", { fatal: false }).decode(data).trim();
     if (raw && !/^Dialogue\s*:/i.test(raw)) ass.chunk(raw, d.startMs, d.durationMs || 1000);
   } else if (mode === "bitmap") {
@@ -165,9 +177,16 @@ self.onmessage = async (e) => {
       else if (d.mode === "bitmap") await initBitmap(d);
       else { mode = "none"; ready = false; pendingChunks = []; ass?.destroy(); ass = null; bitmap = null; bitmapCues = []; clearCanvas(); }
       self.postMessage({ type: "ready", mode: d.mode });
+    } else if (d.type === "chunks") {
+      for (const c of d.chunks ?? []) {
+        chunksReceived++;
+        if (!ready) { pendingChunks.push(c); }
+        else { await handleChunk(c); chunksProcessed++; }
+      }
     } else if (d.type === "chunk") {
+      chunksReceived++;
       if (!ready) { pendingChunks.push(d); }
-      else await handleChunk(d);
+      else { await handleChunk(d); chunksProcessed++; }
     } else if (d.type === "render") {
       if (mode === "ass" && ass) {
         const f = ass.render(d.timeMs);
@@ -193,6 +212,9 @@ self.onmessage = async (e) => {
         mode,
         pending: pendingChunks.length,
         cues: bitmapCues.length,
+        received: chunksReceived,
+        processed: chunksProcessed,
+        backlog: Math.max(0, chunksReceived - chunksProcessed),
         jsHeap: (() => {
           try { return performance.memory?.usedJSHeapSize ?? null; } catch { return null; }
         })(),
@@ -206,6 +228,8 @@ self.onmessage = async (e) => {
       bitmap?.reset();
       pendingChunks = [];
       inkLogged = false;
+      chunksReceived = 0;
+      chunksProcessed = 0;
     }
   } catch (err) {
     self.postMessage({ type: "error", error: String(err?.message ?? err) });

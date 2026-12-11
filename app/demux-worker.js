@@ -21,6 +21,11 @@ let generation = 0;
 let abort = null;
 let rangePromises = new Map();
 let port = null;
+// Bad Apple-style ASS tracks emit ~300 tiny events/s. Returning thousands of
+// buffers in a single read RPC stalled the A/V pipeline (3+ s reads). Keep a
+// small rolling subtitle batch instead.
+const SUB_BATCH_MAX = 200;
+let pendingSubtitles = [];
 
 // Compteurs I/O (diagnostic) : octets réellement reçus du réseau, requêtes,
 // temps passé en attente HTTP. Exposés par l'op RPC "stats".
@@ -370,6 +375,7 @@ async function handleRpc(d) {
         const [sess, sts] = await ff_init_demuxer_file(lib, sourceName);
         session = sess;
         streams = sts;
+        pendingSubtitles = [];
         reply(true, {
           streams,
           durationNs: String(sess.durationNs),
@@ -405,11 +411,14 @@ async function handleRpc(d) {
           if (sIdx !== -1 && sIdx !== null) take(dict[sIdx] ?? [], subtitles);
           if (!Object.keys(dict).length) break; // fenêtre sans paquets : rend la main
         }
-        reply(true, { gen: d.gen, video, audio, subtitles, eof, pos: session ? String(session.readPos) : null }, [...collectTransfer(video), ...collectTransfer(audio), ...collectTransfer(subtitles)]);
+        if (subtitles.length) pendingSubtitles.push(...subtitles);
+        const subOut = pendingSubtitles.splice(0, SUB_BATCH_MAX);
+        reply(true, { gen: d.gen, video, audio, subtitles: subOut, eof, pos: session ? String(session.readPos) : null }, [...collectTransfer(video), ...collectTransfer(audio), ...collectTransfer(subOut)]);
         break;
       }
       case "seek": {
         if (!session) throw new Error("not open");
+        pendingSubtitles = [];
         const r = await av_seek_frame(session, d.streamIdx ?? -1, BigInt(Math.floor(Number(d.ns))), 0, 1);
         reply(true, { gen: d.gen, res: r });
         break;
@@ -462,6 +471,7 @@ async function handleRpc(d) {
         abort?.abort?.();
         try { await lib?.unlink(sourceName); } catch {}
         lib = null; session = null; streams = [];
+        pendingSubtitles = [];
         rangePromises = new Map();
         reply(true, { gen: d.gen });
         break;

@@ -131,6 +131,14 @@
   reads keep feeding the live track. Seek no longer flushes valid absolute
   cues or libass events.
 - Added `mkv-ass-jp.mkv` (embedded IPAGothic subset) + unit/E2E coverage.
+- High-rate ASS (Bad Apple: ~300 events/s, 100k packets) is no longer a
+  pipeline bottleneck: subtitle chunks are batched and their buffers
+  transferred instead of one postMessage per event, zlib inflation uses
+  fflate synchronously (no per-packet `DecompressionStream`), the demux
+  returns at most 200 subtitle packets per read, and the read-ahead target is
+  240 packets (byte-capped) so a multi-second remote read stall does not
+  empty the video/audio queues. Stats for nerds exposes the subtitle worker
+  backlog.
 
 ## Advanced subtitles (2026-12-11)
 

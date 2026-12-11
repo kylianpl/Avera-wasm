@@ -103,3 +103,7 @@ au rendu ASS ; les polices embarquées du fichier restent prioritaires.
 IPAGothic (IPA Font License v1.0, voir
 `tests/fixtures/LICENSE-IPAFont.txt`), utilisé pour tester le chargement des
 polices ASS embarquées dans les attachments Matroska.
+
+`packages/sub-decode/vendor/fflate.mjs` est fflate 0.8.2 (**MIT**,
+https://github.com/101arrowz/fflate), utilisé pour l'inflate zlib synchrone
+des événements ASS à haut débit (Bad Apple).
