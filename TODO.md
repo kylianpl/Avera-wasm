@@ -82,8 +82,9 @@
 - Root cause of the 4 GB Star Wars test: the demux sequential stream used an
   open-ended `Range: bytes=N-`, and Firefox/Necko buffered the whole remaining
   file in the parent process (~1.4 GB/s, >10 GB in seconds). Bounded 8 MiB
-  prefetch windows (`dff8df8`) fixed it: headed Firefox ~1.45–1.50 GB over
-  85 s; headless ~2.7 GB total including browser baseline over 146 s.
+  prefetch windows (`dff8df8`) fixed it: headed Firefox ~1.45–1.69 GB over
+  3m35s; headless ~2.9 GB total including browser baseline over 5m12s
+  (was >5 GB during load before).
 - The controller watchdog remains at 6 GB; large subtitle scans (>200 MiB)
   are skipped.
 
