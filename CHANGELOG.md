@@ -4,6 +4,15 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.1.4] — 2026-12-12
+
+### Changed
+
+- The benchmark report no longer includes the page host (private IPs/local
+  origins are unnecessary; the collector already sees the request).
+- A static server without the endpoint now reports "endpoint not enabled on
+  this server" instead of a bare HTTP error.
+
 ## [0.1.3] — 2026-12-12
 
 ### Added
@@ -109,6 +118,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.1.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.4
 [0.1.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.3
 [0.1.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.2
 [0.1.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.1

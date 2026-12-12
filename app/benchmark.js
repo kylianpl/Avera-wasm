@@ -155,7 +155,6 @@ async function collectEnvironment() {
   const nav = navigator;
   const uaData = nav.userAgentData ?? null;
   const env = {
-    origin: location.host || null,
     userAgent: nav.userAgent,
     userAgentData: uaData ? {
       brands: uaData.brands?.map((b) => `${b.brand} ${b.version}`) ?? null,
@@ -1126,7 +1125,12 @@ async function sendReport() {
       credentials: "omit",
       referrerPolicy: "no-referrer",
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const hint = [404, 405, 501].includes(res.status)
+        ? `endpoint not enabled on this server (HTTP ${res.status})`
+        : `HTTP ${res.status}`;
+      throw new Error(hint);
+    }
     els.sendStatus.textContent = "Report sent. Thank you!";
   } catch (e) {
     els.sendStatus.textContent = `Send failed: ${e?.message ?? e}. Download/copy the JSON instead.`;
