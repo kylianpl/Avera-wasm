@@ -438,6 +438,9 @@ async function benchWebGL(width, height, source) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.finish();
+      // gl.finish() alone can return before Chrome's GPU process is done;
+      // a 1-pixel readback forces completion so the frame timing is real.
+      try { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); } catch {}
       const t2 = now();
       if (i >= warm) {
         uploads.push(t1 - t0);

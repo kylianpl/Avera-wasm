@@ -57,11 +57,16 @@ function loop() {
   if (!playing) return;
   if (inflight && renderer) {
     try {
-      const r = renderer.draw(inflight);
-      maybeCapture();
-      if (r && typeof r.then === "function") r.catch((e) => console.error("Renderer draw error:", e));
+      // Re-present the last texture only; never re-upload the source here
+      // (the old code called draw() at 120-144 Hz, saturating the GPU).
+      const r = renderer.redraw?.();
+      if (r && typeof r.then === "function") {
+        r.then(() => maybeCapture()).catch((e) => console.error("Renderer redraw error:", e));
+      } else {
+        maybeCapture();
+      }
     } catch (e) {
-      console.error("Renderer draw error:", e);
+      console.error("Renderer redraw error:", e);
     }
   }
   rafId = self.requestAnimationFrame(loop);
@@ -74,6 +79,7 @@ function playLoop() {
 // than what is visible (4K source in a 1080p window).
 let maxDisplayWidth = 0;
 let renderPref = ""; // "" = auto; "webgl" | "canvas2d" | "webgpu" (?render=)
+let lastDrawMs = 0;
 function applyMaxWidth() {
   try { renderer?.setMaxDisplayWidth?.(maxDisplayWidth); } catch {}
 }
@@ -105,6 +111,7 @@ self.onmessage = async (e) => {
       self.postMessage({
         type: "renderStats", drawn, replaced, hasFrame: !!inflight,
         frameTsUs: lastFrameTsUs,
+        drawMs: Math.round(lastDrawMs * 10) / 10,
         jsHeap: (() => {
           try { return performance.memory?.usedJSHeapSize ?? null; } catch { return null; }
         })(),
@@ -152,17 +159,20 @@ async function onPortMessage(d) {
     }
     try {
       inflightDraw = null;
+      const tDraw = performance.now();
       const r = renderer.draw(inflight);
-      maybeCapture();
       drawn++;
       if (r && typeof r.then === "function") {
         inflightDraw = Promise.resolve(r);
-        inflightDraw.then(() => port?.postMessage({ type: "drawn" }))
-          .catch((err) => {
-            console.error("Renderer draw promise error:", err);
-            try { port?.postMessage({ type: "drawn" }); } catch {}
-          });
+        inflightDraw.then(() => {
+          lastDrawMs = performance.now() - tDraw;
+          port?.postMessage({ type: "drawn" });
+        }).catch((err) => {
+          console.error("Renderer draw promise error:", err);
+          try { port?.postMessage({ type: "drawn" }); } catch {}
+        });
       } else {
+        lastDrawMs = performance.now() - tDraw;
         port?.postMessage({ type: "drawn" });
       }
     } catch (err) {

@@ -38,6 +38,7 @@ class WebGLRenderer {
   #toneMode = 0;
   #bt2020 = 0;
   #peak = 203;
+  #hasTexture = false;
 
   static vertexShaderSource = `
     attribute vec2 xy;
@@ -214,6 +215,15 @@ class WebGLRenderer {
     }
 
     // Configure and draw the frame (tone mapping HDR → SDR).
+    this.#hasTexture = true;
+    this.redraw();
+  }
+
+  /** Re-present the last uploaded texture (rAF loop). No texImage2D here:
+   * re-uploading a 4K frame at 144 Hz saturated the GPU on Chrome. */
+  redraw() {
+    if (!this.#hasTexture) return;
+    const gl = this.#ctx;
     gl.uniform1i(this.#uToneMode, this.#toneMode);
     gl.uniform1i(this.#uBt2020, this.#bt2020);
     gl.uniform1f(this.#uPeak, this.#peak);
@@ -223,6 +233,7 @@ class WebGLRenderer {
 
   clear() {
     const gl = this.#ctx;
+    this.#hasTexture = false;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clearColor(0.0, 0.0, 0.0, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -244,6 +255,13 @@ class WebGPURenderer {
   #device = null;
   #pipeline = null;
   #sampler = null;
+  #sourceTexture = null;
+  #sourceBindGroup = null;
+  #sourceWidth = 0;
+  #sourceHeight = 0;
+  #frameW = 0;
+  #frameH = 0;
+  #hasTexture = false;
 
   // Generates two triangles covering the whole canvas.
   static vertexShaderSource = `
@@ -279,14 +297,14 @@ class WebGPURenderer {
     }
   `;
 
-  // Samples the external texture using generated UVs.
+  // Samples the copied video texture using generated UVs.
   static fragmentShaderSource = `
     @group(0) @binding(1) var mySampler: sampler;
-    @group(0) @binding(2) var myTexture: texture_external;
+    @group(0) @binding(2) var myTexture: texture_2d<f32>;
 
     @fragment
     fn frag_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
-      return textureSampleBaseClampToEdge(myTexture, mySampler, uv);
+      return textureSample(myTexture, mySampler, uv);
     }
   `;
 
@@ -339,53 +357,89 @@ class WebGPURenderer {
     // Don't try to draw any frames until the context is configured.
     await this.#started;
 
-    const [w, h] = fitCanvasSize(frame, this.#maxWidth);
+    const source = frame.source || frame.bitmap || frame;
+    const sw = Number(frame.displayWidth) || Number(source?.displayWidth) || Number(source?.width) || 0;
+    const sh = Number(frame.displayHeight) || Number(source?.displayHeight) || Number(source?.height) || 0;
+    if (!(sw > 0 && sh > 0)) return;
+    this.#frameW = sw;
+    this.#frameH = sh;
+
+    if (!this.#sourceTexture || this.#sourceWidth !== sw || this.#sourceHeight !== sh) {
+      try { this.#sourceTexture?.destroy?.(); } catch {}
+      this.#sourceTexture = this.#device.createTexture({
+        size: { width: sw, height: sh },
+        format: "rgba8unorm",
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      this.#sourceWidth = sw;
+      this.#sourceHeight = sh;
+      this.#sourceBindGroup = null;
+      this.#hasTexture = false;
+    }
+
+    try {
+      this.#device.queue.copyExternalImageToTexture(
+        { source },
+        { texture: this.#sourceTexture },
+        { width: sw, height: sh },
+      );
+    } catch (e) {
+      console.error("WebGPU copyExternalImageToTexture:", e);
+      return;
+    }
+    this.#hasTexture = true;
+    // Wait for the copy before the render worker closes the source frame.
+    await this.redraw(true);
+  }
+
+  /** Re-present the last copied texture (rAF loop): no external texture
+   * import or copy here — that was re-running at 120-144 Hz on Chrome. */
+  async redraw(wait = false) {
+    await this.#started;
+    if (!this.#hasTexture || !this.#sourceTexture) return;
+    const [w, h] = fitCanvasSize(
+      { displayWidth: this.#frameW, displayHeight: this.#frameH },
+      this.#maxWidth,
+    );
     if (w !== this.#lastWidth || h !== this.#lastHeight) {
       this.#canvas.width = w;
       this.#canvas.height = h;
       this.#lastWidth = w;
       this.#lastHeight = h;
     }
-
-    const source = frame.source || frame.bitmap || frame;
-
-    const uniformBindGroup = this.#device.createBindGroup({
-      layout: this.#pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 1, resource: this.#sampler },
-        {
-          binding: 2,
-          resource: this.#device.importExternalTexture({ source }),
-        },
-      ],
-    });
+    if (!this.#sourceBindGroup) {
+      this.#sourceBindGroup = this.#device.createBindGroup({
+        layout: this.#pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 1, resource: this.#sampler },
+          { binding: 2, resource: this.#sourceTexture.createView() },
+        ],
+      });
+    }
 
     const commandEncoder = this.#device.createCommandEncoder();
     const textureView = this.#ctx.getCurrentTexture().createView();
-    const renderPassDescriptor = {
+    const passEncoder = commandEncoder.beginRenderPass({
       colorAttachments: [
         {
           view: textureView,
-          clearValue: [1.0, 0.0, 0.0, 1.0],
+          clearValue: [0.0, 0.0, 0.0, 1.0],
           loadOp: "clear",
           storeOp: "store",
         },
       ],
-    };
-
-    const passEncoder = commandEncoder.beginRenderPass(renderPassDescriptor);
+    });
     passEncoder.setPipeline(this.#pipeline);
-    passEncoder.setBindGroup(0, uniformBindGroup);
+    passEncoder.setBindGroup(0, this.#sourceBindGroup);
     passEncoder.draw(6, 1, 0, 0);
     passEncoder.end();
     this.#device.queue.submit([commandEncoder.finish()]);
-    // Keep the source VideoFrame valid until the GPU consumed the external
-    // texture; the render worker closes it after this promise settles.
-    await this.#device.queue.onSubmittedWorkDone();
+    if (wait) await this.#device.queue.onSubmittedWorkDone();
   }
 
   async clear() {
     await this.#started;
+    this.#hasTexture = false;
     const commandEncoder = this.#device.createCommandEncoder();
     const textureView = this.#ctx.getCurrentTexture().createView();
     const passEncoder = commandEncoder.beginRenderPass({
@@ -445,6 +499,9 @@ class Canvas2DRenderer {
     // then resizes via CSS.
     this.#ctx.drawImage(source, 0, 0, w, h);
   }
+
+  /** Canvas2D keeps the last image; nothing to re-upload in the rAF loop. */
+  redraw() {}
 
   clear() {
     this.#ctx.clearRect(0, 0, this.#canvas.width, this.#canvas.height);

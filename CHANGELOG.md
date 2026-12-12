@@ -4,6 +4,25 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.2] — 2026-12-12
+
+### Fixed
+
+- **The render loop re-uploaded/imported the video frame on every rAF**
+  (144 Hz on many Chrome displays). The decoder produced ~60 fps but the
+  display only got ~46 fps (14 frames/s late-dropped) on desktop, and ~21 fps
+  on Android. `redraw()` now re-presents the last GPU texture; WebGPU copies
+  the frame once into a regular texture instead of importing an external
+  texture every rAF.
+- Added `drawMs` to the render stats and the playback history/text; the
+  benchmark WebGL test now does a 1-pixel readback to force GPU completion
+  (Chrome reported meaningless 0.015 ms frames before).
+
+### Tests
+
+- 159/159 unit tests, 247/247 E2E checks (+3 skipped); Chrome 30 s and 4K
+  playback with no VideoFrame/GC warnings.
+
 ## [0.2.1] — 2026-12-12
 
 ### Fixed
@@ -189,6 +208,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.2
 [0.2.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.1
 [0.2.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.0
 [0.1.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.5

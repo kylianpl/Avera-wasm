@@ -129,8 +129,8 @@ export function formatPlaybackText(snapshot = {}) {
   const r = s.render ?? {};
   lines.push(
     `render: ${r.backend ?? "?"} · fps ${fmt(r.fps, 1)}` +
-      ` · frame ${fmt(r.avgFrameTime, 1)} ms · drawn ${r.drawn ?? "?"}` +
-      ` · in flight ${r.inFlight ?? "?"}`,
+      ` · frame ${fmt(r.avgFrameTime, 1)} ms · draw ${fmt(r.drawMs, 1)} ms` +
+      ` · drawn ${r.drawn ?? "?"} · in flight ${r.inFlight ?? "?"}`,
   );
   const sub = s.subtitles ?? {};
   lines.push(
@@ -173,7 +173,7 @@ export function formatPlaybackText(snapshot = {}) {
   lines.push([
     "media_s", "av_ms", "avframe_ms", "mem_mb", "buf_mb", "vQ", "aQ", "subQ",
     "vBuf", "decQ", "ring_s", "refill_ms", "read_ms", "drops", "late",
-    "vFed", "vOut", "aFed", "aOut", "io_mb", "req", "ret", "fps", "vdec",
+    "vFed", "vOut", "aFed", "aOut", "io_mb", "req", "ret", "fps", "draw_ms", "vdec",
     "sub_mode", "sub_backlog",
   ].join("\t"));
   for (const x of s.history ?? []) {
@@ -182,7 +182,7 @@ export function formatPlaybackText(snapshot = {}) {
       fmt(x.vq, 0), fmt(x.aq, 0), fmt(x.sq, 0), fmt(x.vb, 0), fmt(x.dec, 0),
       fmt(x.ring, 2), fmt(x.refill, 0), fmt(x.rpc, 0), fmt(x.ds, 0), fmt(x.dl, 0),
       fmt(x.vf, 0), fmt(x.vo, 0), fmt(x.af, 0), fmt(x.ao, 0), fmtMb(x.io),
-      fmt(x.req, 0), fmt(x.ret, 0), fmt(x.fps, 1), x.vdec ?? "—",
+      fmt(x.req, 0), fmt(x.ret, 0), fmt(x.fps, 1), fmt(x.rdraw, 1), x.vdec ?? "—",
       x.subMode ?? "—", fmt(x.subBacklog, 0),
     ].join("\t"));
   }
