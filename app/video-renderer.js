@@ -384,8 +384,7 @@ class WebGPURenderer {
         { width: sw, height: sh },
       );
     } catch (e) {
-      console.error("WebGPU copyExternalImageToTexture:", e);
-      return;
+      throw new Error(`copyExternalImageToTexture: ${e?.message ?? e}`);
     }
     this.#hasTexture = true;
     // Wait for the copy before the render worker closes the source frame.

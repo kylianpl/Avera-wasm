@@ -80,6 +80,44 @@ function playLoop() {
 let maxDisplayWidth = 0;
 let renderPref = ""; // "" = auto; "webgl" | "canvas2d" | "webgpu" (?render=)
 let lastDrawMs = 0;
+let downscaleCanvas = null;
+let downscaleCtx = null;
+let downscaleW = 0;
+let downscaleH = 0;
+
+/** Downscale a large SDR frame to the display width before upload/copy.
+ * Uploading a 4K frame 60 times/s was still the bottleneck on Chrome even
+ * after removing the per-rAF uploads; HDR is skipped to preserve PQ/HLG. */
+function maybeDownscale(frame) {
+  if (colorState.mode !== "sdr") return;
+  const maxW = maxDisplayWidth;
+  if (!(maxW > 0)) return;
+  const source = frame?.source || frame?.bitmap || frame;
+  if (!source || source.kind === "rgba") return;
+  if (typeof OffscreenCanvas === "undefined") return;
+  const srcW = Number(frame.displayWidth) || Number(source.displayWidth) || Number(source.width) || 0;
+  const srcH = Number(frame.displayHeight) || Number(source.displayHeight) || Number(source.height) || 0;
+  if (!(srcW > 0 && srcH > 0) || srcW < 1600 || srcW <= maxW * 1.25) return;
+  const targetW = Math.max(1, Math.round(maxW));
+  const targetH = Math.max(1, Math.round(srcH * (targetW / srcW)));
+  if (!downscaleCanvas || downscaleW !== targetW || downscaleH !== targetH) {
+    downscaleCanvas = new OffscreenCanvas(targetW, targetH);
+    downscaleCtx = downscaleCanvas.getContext("2d", { alpha: false });
+    downscaleW = targetW;
+    downscaleH = targetH;
+  }
+  try {
+    downscaleCtx.imageSmoothingEnabled = true;
+    downscaleCtx.imageSmoothingQuality = "low";
+    downscaleCtx.drawImage(source, 0, 0, targetW, targetH);
+  } catch {
+    return; // keep the original frame
+  }
+  try { source.close?.(); } catch {}
+  frame.source = downscaleCanvas;
+  frame.displayWidth = targetW;
+  frame.displayHeight = targetH;
+}
 function applyMaxWidth() {
   try { renderer?.setMaxDisplayWidth?.(maxDisplayWidth); } catch {}
 }
@@ -143,6 +181,7 @@ async function onPortMessage(d) {
       try { port?.postMessage({ type: "drawn" }); } catch {}
       return;
     }
+    maybeDownscale(d.frame);
     if (inflight) {
       const prev = inflight;
       const prevDraw = inflightDraw;
@@ -157,28 +196,18 @@ async function onPortMessage(d) {
     if (lastFrameTsUs != null) {
       try { self.postMessage({ type: "framePts", ptsUs: lastFrameTsUs }); } catch {}
     }
-    try {
-      inflightDraw = null;
-      const tDraw = performance.now();
-      const r = renderer.draw(inflight);
-      drawn++;
-      if (r && typeof r.then === "function") {
-        inflightDraw = Promise.resolve(r);
-        inflightDraw.then(() => {
-          lastDrawMs = performance.now() - tDraw;
-          port?.postMessage({ type: "drawn" });
-        }).catch((err) => {
-          console.error("Renderer draw promise error:", err);
-          try { port?.postMessage({ type: "drawn" }); } catch {}
-        });
-      } else {
-        lastDrawMs = performance.now() - tDraw;
-        port?.postMessage({ type: "drawn" });
-      }
-    } catch (err) {
+    inflightDraw = null;
+    const tDraw = performance.now();
+    drawn++;
+    const p = drawWithFallback(inflight);
+    inflightDraw = p;
+    p.then(() => {
+      lastDrawMs = performance.now() - tDraw;
+      port?.postMessage({ type: "drawn" });
+    }).catch((err) => {
       console.error("Renderer draw error:", err);
       try { port?.postMessage({ type: "drawn" }); } catch {}
-    }
+    });
     return;
   }
   if (d.type === "color") {
@@ -219,9 +248,36 @@ async function onPortMessage(d) {
   }
 }
 
+async function switchToWebGL() {
+  console.warn("[render] WebGPU draw failed, falling back to WebGL");
+  renderer = await pickRenderer(canvas, { preferWebGL: true });
+  applyMaxWidth();
+  if (renderer.setColorState) renderer.setColorState(colorState);
+  self.postMessage({ type: "renderReady", backend: renderer?.kind ?? "?" });
+}
+
+/** Draw a new frame; if WebGPU rejects (e.g. copy failure), switch to WebGL
+ * and retry once. Sync throw and async rejection are both covered. */
+async function drawWithFallback(frame) {
+  try {
+    const r = renderer.draw(frame);
+    if (r && typeof r.then === "function") await r;
+  } catch (err) {
+    if (renderer?.kind === "webgpu") {
+      await switchToWebGL();
+      return drawWithFallback(frame);
+    }
+    throw err;
+  }
+}
+
 async function pickRenderer(c, { preferWebGL = false } = {}) {
   // Raw RGBA frames (no WebCodecs VideoFrame) cannot use importExternalTexture.
   const rawOnly = typeof VideoFrame === "undefined";
+  // WebGPU had a blank-canvas regression on mobile; keep it opt-in until
+  // the regular-texture path is validated on real devices. WebGL2 + the
+  // downscale path is the default; ?render=webgpu enables WebGPU.
+  const webgpuAllowed = renderPref === "webgpu";
   // Same order and same probes as the original AVERA (worker.js createRenderer).
   // ?render=webgl|canvas2d: GPU diagnostic/workaround (HDR = WebGL).
   if (!preferWebGL && renderPref === "canvas2d") {
@@ -247,7 +303,7 @@ async function pickRenderer(c, { preferWebGL = false } = {}) {
     }
     console.warn("WebGL unavailable, falling back automatically");
   }
-  if (!preferWebGL && !rawOnly && renderPref !== "canvas2d" && typeof WebGPURenderer !== "undefined" && navigator.gpu) {
+  if (!preferWebGL && !rawOnly && webgpuAllowed && renderPref !== "canvas2d" && typeof WebGPURenderer !== "undefined" && navigator.gpu) {
     try {
       const adapter = await navigator.gpu.requestAdapter();
       if (adapter) {

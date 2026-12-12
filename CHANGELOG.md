@@ -4,6 +4,27 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.3] — 2026-12-12
+
+### Fixed
+
+- **Large SDR frames are downscaled to the displayed width before upload**
+  (4K → ~1280 px in the player), so the renderer no longer uploads a 4K
+  texture 60 times/s. HDR frames keep the full frame for correct PQ/HLG tone
+  mapping. This addresses the remaining Chrome nano-lag (14–30 late-dropped
+  frames/s in the playback data).
+- **WebGPU is opt-in** (`?render=webgpu`) until the regular-texture path is
+  validated on devices; WebGL2 is the default again. A WebGPU copy failure
+  now switches to WebGL automatically instead of leaving a black canvas.
+- The playback report's `draw_ms` and FPS make the render path measurable
+  (WebGL command timing alone is not reliable: it can read 0.1 ms while the
+  GPU is still uploading).
+
+### Tests
+
+- 159/159 unit tests, 247/247 E2E checks (+3 skipped); Chrome 30 s and 4K
+  playback with no warnings; 4K downscaled draw ~3 ms.
+
 ## [0.2.2] — 2026-12-12
 
 ### Fixed
@@ -208,6 +229,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.3
 [0.2.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.2
 [0.2.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.1
 [0.2.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.0
