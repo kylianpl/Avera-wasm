@@ -62,6 +62,22 @@ endpoint is configured in
 [`app/benchmark-config.js`](./app/benchmark-config.js). The report contains
 no media URLs, cookies, or credentials.
 
+To collect reports on a Caddy-hosted demo, run a local collector and proxy
+the endpoint (the host only needs `server.mjs` for this):
+
+```
+BENCHMARK_DIR=/var/lib/avera/benchmarks node server.mjs --port 8460
+```
+
+```caddyfile
+handle /api/benchmark {
+    reverse_proxy 127.0.0.1:8460
+}
+```
+
+The reports are JSON files (mode 0600). Back up or rotate that directory as
+needed; it is not part of the release artifact.
+
 ## Status
 
 `v0.1.0` is the first public beta. It targets **Chromium and Firefox on
