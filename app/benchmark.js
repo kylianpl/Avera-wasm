@@ -111,7 +111,10 @@ async function collectGpu() {
     canvas.height = 1;
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
     if (gl) {
-      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+      // Firefox deprecates WEBGL_debug_renderer_info; RENDERER is enough
+      // (and RFP masks it anyway).
+      const isFirefox = /Firefox\//.test(navigator.userAgent);
+      const dbg = isFirefox ? null : gl.getExtension("WEBGL_debug_renderer_info");
       out.webgl2 = {
         vendor: dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
         renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
@@ -121,7 +124,6 @@ async function collectGpu() {
         maxRenderbufferSize: gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
         maxViewport: Array.from(gl.getParameter(gl.MAX_VIEWPORT_DIMS) ?? []),
       };
-      try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
     }
   } catch (e) {
     out.webgl2 = { error: String(e?.message ?? e) };
@@ -170,8 +172,6 @@ async function collectEnvironment() {
     screen: {
       width: screen.width,
       height: screen.height,
-      availWidth: screen.availWidth,
-      availHeight: screen.availHeight,
       colorDepth: screen.colorDepth,
       pixelRatio: devicePixelRatio,
     },
@@ -453,7 +453,8 @@ async function benchWebGL(width, height, source) {
       fps: frameSummary ? round(1000 / frameSummary.mean, 1) : null,
     };
   } finally {
-    try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
+    // Let the context be garbage-collected; calling loseContext() logs a
+    // "WebGL context was lost" warning in Firefox.
   }
 }
 
@@ -584,9 +585,18 @@ async function encodeClip({ codec, width, height, frames = 45 }) {
     },
     error: (e) => { encodeError = e; },
   });
-  encoder.configure(cfg);
+  try {
+    encoder.configure(cfg);
+  } catch (e) {
+    try { encoder.close(); } catch {}
+    return { error: `configure: ${e?.message ?? e}` };
+  }
   const t0 = now();
   for (let i = 0; i < frames; i++) {
+    if (encoder.state !== "configured") {
+      encodeError = encodeError ?? new Error(`encoder state ${encoder.state}`);
+      break;
+    }
     if (ctx) {
       const g = ctx.createLinearGradient(0, 0, width, height);
       g.addColorStop(0, `hsl(${(i * 7) % 360} 70% 45%)`);
@@ -600,11 +610,21 @@ async function encodeClip({ codec, width, height, frames = 45 }) {
       timestamp: Math.round((i * 1_000_000) / 30),
       duration: Math.round(1_000_000 / 30),
     });
-    encoder.encode(frame, { keyFrame: i % 30 === 0 });
-    frame.close();
+    try {
+      encoder.encode(frame, { keyFrame: i % 30 === 0 });
+    } catch (e) {
+      encodeError = encodeError ?? e;
+      try { frame.close(); } catch {}
+      break;
+    }
+    try { frame.close(); } catch {}
     if (i % 10 === 9) await sleep(0);
   }
-  await encoder.flush();
+  try {
+    await encoder.flush();
+  } catch (e) {
+    encodeError = encodeError ?? e;
+  }
   const encodeMs = now() - t0;
   try { encoder.close(); } catch {}
   if (encodeError) return { error: String(encodeError?.message ?? encodeError) };

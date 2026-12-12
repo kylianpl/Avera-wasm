@@ -4,6 +4,17 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.1.5] — 2026-12-12
+
+### Fixed
+
+- Benchmark page on Firefox: no more RFP `screen.avail*` warning, no
+  deprecated `WEBGL_debug_renderer_info` warning, and no explicit
+  `loseContext()` "WebGL context was lost" noise.
+- VideoEncoder failures (a config accepted by `isConfigSupported` but
+  rejected at `configure`/`encode`) are now reported per clip instead of
+  aborting the whole benchmark run.
+
 ## [0.1.4] — 2026-12-12
 
 ### Changed
@@ -118,6 +129,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.1.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.5
 [0.1.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.4
 [0.1.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.3
 [0.1.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.2
