@@ -129,6 +129,7 @@ class MediaWorker {
     this._stallRecovering = false;
     this._heavyVideo = false;
     this._heavyStallNotified = false;
+    this._lastDemuxStats = null;
     this.PACKET_QUEUE_MIN_SIZE = PACKET_QUEUE_DEFAULT;
     // User A/V calibration (ms): negative shows video earlier, positive later.
     this.avOffsetMs = 0;
@@ -314,8 +315,16 @@ class MediaWorker {
         break;
       case "stats": {
         // Beta debug: instant counters (inaudible in prod).
-        let demux = null;
-        try { demux = await this.demuxCall("stats"); } catch {}
+        // The 1 Hz playback sampler sends `light` most ticks: reuse the last
+        // demux counters instead of an RPC every second (that RPC competed
+        // with the reads). Full stats still refresh the cache.
+        let demux = this._lastDemuxStats;
+        if (!e.data?.light) {
+          try {
+            demux = await this.demuxCall("stats");
+            this._lastDemuxStats = demux;
+          } catch {}
+        }
         self.postMessage({          type: "statsReport",
           vFed: this._vFed ?? 0,
           vOut: this._vOut ?? 0,
@@ -433,6 +442,7 @@ class MediaWorker {
     this._stallRecovering = false;
     this._heavyVideo = false;
     this._heavyStallNotified = false;
+    this._lastDemuxStats = null;
     this.PACKET_QUEUE_MIN_SIZE = PACKET_QUEUE_DEFAULT;
     this.clearPacketQueues();
     this.audioPrerollTargetSeconds = null;
@@ -1625,6 +1635,10 @@ class MediaWorker {
       ?? this.availableStreams?.video?.[0];
     this._heavyVideo = isHeavyVideoSource(vs?.width, vs?.height);
     this.PACKET_QUEUE_MIN_SIZE = packetQueueTarget({ heavy: this._heavyVideo });
+    // Keep the decoder closer to the clock on 4K: a deep decoder queue +
+    // buffer overflowed the 12-frame cap and dropped ~12-15 frames/s on
+    // Chrome even when the renderer was idle.
+    this.FRAME_BUFFER_TARGET_SIZE = this._heavyVideo ? 4 : 5;
   }
 
   announceVideoDecoder(mode, videoConfig, vs) {
@@ -2045,6 +2059,9 @@ class MediaWorker {
     this._slowWarned = false;
     this._slowCheckAt = performance.now();
     this._playStartedAt = performance.now();
+    // A pause of 10+ s must not look like a decoder stall on resume: the
+    // watchdog compares against the last decoder output, which is stale.
+    this._lastVOutT = performance.now();
     this.startAudioRefillTimer();
     // Use the first buffered frame's timestamp as the reference time,
     // so the stale check works even when frames start at non-zero pts.
@@ -2587,8 +2604,9 @@ class MediaWorker {
     const b = this.frameBytes();
     if (!b) return 12;
     const budget = this._mobile ? 48 : 64;
+    const min = this._heavyVideo ? 3 : (this._mobile ? 3 : 4);
     return Math.max(
-      this._mobile ? 3 : 4,
+      min,
       Math.min(12, Math.floor((budget * 1024 * 1024) / b)),
     );
   }

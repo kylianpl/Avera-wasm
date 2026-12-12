@@ -4,6 +4,27 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.4] — 2026-12-13
+
+### Fixed
+
+- **Pause/resume false stall.** A pause of 10+ s left the last decoder-output
+  timestamp stale; on resume the watchdog immediately logged
+  `video stall 10s — recovering` and waited for a keyframe. The timestamp is
+  reset when playback starts again, so a pause no longer looks like a stall.
+- **4K frame-buffer overflow.** The decoder queue + buffer could exceed the
+  12-frame cap and drop ~12–15 frames/s even when the renderer was idle
+  (`lateDropped` in the playback report). Heavy sources now use a decoder
+  queue depth of 3 and a frame-buffer target of 4.
+- **1 Hz stats sampler** uses a light stats request most ticks (demux
+  counters cached, full refresh every 5 s) so it does not compete with demux
+  reads; the playback report still gets the full counters.
+
+### Tests
+
+- 159 unit tests, 247/247 E2E checks (+3 skipped); 12 s pause/resume with no
+  stall log; local 4K `lateDropped` 0, downscaled draw ~3 ms.
+
 ## [0.2.3] — 2026-12-12
 
 ### Fixed
@@ -229,6 +250,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.4
 [0.2.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.3
 [0.2.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.2
 [0.2.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.1

@@ -2022,10 +2022,15 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   // Playback report sampler: one stats snapshot per second while playing
   // (the stats panel already requests every 500 ms; recordPlaybackSample
-  // throttles to 1 Hz, so skip the extra work when it is open).
+  // throttles to 1 Hz, so skip the extra work when it is open). Most ticks
+  // are light: only the demux counters are cached; a full stats RPC every
+  // 5 s refreshes them (the 1 s RPC competed with demux reads).
+  let playbackStatsTick = 0;
   setInterval(() => {
     if (!isPlaying || statsPanel?.classList.contains("open")) return;
-    try { worker.postMessage({ type: "stats" }); } catch {}
+    playbackStatsTick++;
+    const full = playbackStatsTick % 5 === 1;
+    try { worker.postMessage({ type: "stats", light: !full }); } catch {}
     try { renderWorker.postMessage({ type: "stats" }); } catch {}
     try { advancedSubtitleWorker?.postMessage({ type: "stats" }); } catch {}
     if (settingsPanel?.classList.contains("open")) updateReportUi();
