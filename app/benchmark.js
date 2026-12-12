@@ -18,6 +18,8 @@ const els = {
   run: $("run"),
   stop: $("stop"),
   heavy: $("heavy"),
+  pipeline: $("pipeline"),
+  pipelinePreview: $("pipelinePreview"),
   bar: $("bar"),
   status: $("status"),
   log: $("log"),
@@ -826,6 +828,180 @@ async function benchLibass() {
   return out;
 }
 
+// ---------------------------------------------------------------- player
+
+const PLAYER_FIXTURES = [
+  { id: "mkv-h264-aac", file: "av-sync-10s.mkv", type: "video/x-matroska", seconds: 6, query: "" },
+  { id: "mkv-h264-aac-sw", file: "av-sync-10s.mkv", type: "video/x-matroska", seconds: 6, query: "&fallback=1" },
+  { id: "mkv-ass-srt", file: "mkv-sub-srt-ass.mkv", type: "video/x-matroska", seconds: 6, query: "" },
+  { id: "mkv-hevc", file: "hevc-sample.mkv", type: "video/x-matroska", seconds: 6, query: "" },
+  { id: "avi-h264-aac", file: "avi-h264-aac.avi", type: "video/x-msvideo", seconds: 6, query: "" },
+  { id: "ts-h264-aac", file: "ts-h264-aac.ts", type: "video/mp2t", seconds: 6, query: "" },
+  { id: "ogg-opus", file: "ogg-opus.ogg", type: "audio/ogg", seconds: 5, query: "" },
+  { id: "flac", file: "flac-stereo.flac", type: "audio/flac", seconds: 5, query: "" },
+];
+
+const fixtureCache = new Map();
+
+async function fetchFixture(file) {
+  if (fixtureCache.has(file)) return fixtureCache.get(file);
+  const urls = [
+    new URL(`./benchmark/fixtures/${file}`, location.href),
+    new URL(`../tests/fixtures/${file}`, location.href),
+  ];
+  let lastError = null;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: "force-cache" });
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        const out = { url: url.href, buf };
+        fixtureCache.set(file, out);
+        return out;
+      }
+      lastError = new Error(`${url.pathname}: HTTP ${res.status}`);
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError ?? new Error(`fixture ${file} unavailable`);
+}
+
+function waitFor(fn, timeout = 15000, interval = 100) {
+  return new Promise((resolve, reject) => {
+    const started = now();
+    const tick = () => {
+      let ok = false;
+      try { ok = !!fn(); } catch {}
+      if (ok) return resolve();
+      if (now() - started > timeout) return reject(new Error("timeout"));
+      setTimeout(tick, interval);
+    };
+    tick();
+  });
+}
+
+async function runPlayerFixture(fixture) {
+  let fixtureData = null;
+  try {
+    fixtureData = await fetchFixture(fixture.file);
+  } catch (e) {
+    return { id: fixture.id, file: fixture.file, error: String(e?.message ?? e) };
+  }
+  const { url: fixtureUrl, buf } = fixtureData;
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("title", `player ${fixture.id}`);
+  iframe.src = `./index.html?bench=1&debug=1&src=${encodeURIComponent(fixtureUrl)}${fixture.query ?? ""}`;
+  els.pipelinePreview.replaceChildren(iframe);
+  const win = () => iframe.contentWindow;
+  try {
+    await waitFor(() => {
+      const w = win();
+      const b = w?.document?.getElementById("playStopButton");
+      return w?.__averaDebug && b && !b.disabled;
+    }, 20000);
+    try {
+      const vol = win().document.getElementById("volumeControl");
+      if (vol) {
+        vol.value = "0";
+        vol.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } catch {}
+    try {
+      const sub = win().document.getElementById("subtitleStream");
+      const opt = sub
+        ? Array.from(sub.options).find((o) => Number(o.value) >= 0)
+        : null;
+      if (opt) {
+        sub.value = opt.value;
+        sub.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    } catch {}
+    win().document.getElementById("playStopButton").click();
+    await waitFor(() => {
+      const b = win()?.document?.getElementById("playStopButton");
+      return b && !b.classList.contains("paused");
+    }, 8000).catch(() => {});
+
+    const samples = [];
+    const started = now();
+    while (now() - started < fixture.seconds * 1000) {
+      await sleep(1000);
+      const w = win();
+      if (!w) break;
+      let st = null;
+      try { st = await w.__averaDebug.stats(); } catch {}
+      const hist = w.__playbackHistory ?? [];
+      const last = hist[hist.length - 1] ?? {};
+      const sub = w.__subStats ?? {};
+      samples.push({
+        mt: last.mt ?? null,
+        av: last.av ?? st?.avDriftMs ?? null,
+        vq: last.vq ?? st?.vQ ?? null,
+        aq: last.aq ?? st?.aQ ?? null,
+        ring: last.ring ?? st?.ringSecs ?? null,
+        vb: last.vb ?? st?.vBuf ?? null,
+        dec: last.dec ?? st?.decQ ?? null,
+        ds: last.ds ?? st?.staleDropped ?? null,
+        dl: last.dl ?? st?.lateDropped ?? null,
+        rpc: last.rpc ?? st?.readRpcMs ?? null,
+        vDec: last.vdec ?? st?.vDec ?? null,
+        fps: last.fps ?? w.__renderStats?.fps ?? null,
+        subMode: sub.mode ?? null,
+        subPkts: st?.subPkts ?? null,
+        subCues: st?.subCues ?? null,
+        subBacklog: sub.backlog ?? null,
+      });
+    }
+
+    let snapshot = null;
+    let text = null;
+    try {
+      const rep = win().__averaDebug.report();
+      snapshot = rep.snapshot;
+      text = rep.text;
+    } catch {}
+    try {
+      const b = win().document.getElementById("playStopButton");
+      if (b && !b.classList.contains("paused")) b.click();
+    } catch {}
+    const finalSample = samples[samples.length - 1] ?? {};
+    return {
+      id: fixture.id,
+      file: fixture.file,
+      bytes: buf.byteLength,
+      query: fixture.query || "",
+      decoder: finalSample.vDec ?? snapshot?.video?.decoder ?? null,
+      demuxKind: snapshot?.source?.kind ?? null,
+      fps: finalSample.fps ?? snapshot?.render?.fps ?? null,
+      drops: finalSample.ds ?? null,
+      ring: finalSample.ring ?? null,
+      readRpcMs: finalSample.rpc ?? null,
+      samples,
+      summary: snapshot?.summary ?? null,
+      snapshot,
+      text,
+    };
+  } catch (e) {
+    return { id: fixture.id, file: fixture.file, error: String(e?.message ?? e) };
+  } finally {
+    try { iframe.remove(); } catch {}
+  }
+}
+
+async function benchPlayerPipelines() {
+  const out = [];
+  for (const fixture of PLAYER_FIXTURES) {
+    if (stopRequested) break;
+    status(`Player pipeline: ${fixture.id}…`, null);
+    log(`player ${fixture.id}`);
+    out.push(await runPlayerFixture(fixture));
+    els.pipelinePreview.replaceChildren();
+    await sleep(0);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- report
 
 function collectMemory() {
@@ -864,6 +1040,11 @@ function buildReport() {
     comment: els.comment.value,
     id: reportId,
   });
+  try {
+    report.testLabel = localStorage.getItem("avera.testLabel") || "";
+    report.lastPlaybackReportId = localStorage.getItem("avera.lastPlaybackReportId") || null;
+    localStorage.setItem("avera.lastBenchmarkReportId", report.reportId);
+  } catch {}
   return report;
 }
 
@@ -979,6 +1160,22 @@ function renderResults() {
         </div>
       </div>`);
   }
+  if (benchmarks?.pipeline?.length) {
+    const rows = benchmarks.pipeline.map((p) => p.error
+      ? `<tr><td>${escaped(p.id)}</td><td colspan="7" class="bad">${escaped(p.error)}</td></tr>`
+      : `<tr><td>${escaped(p.id)}</td><td>${escaped(p.decoder ?? "—")}</td><td>${escaped(p.demuxKind ?? "—")}</td><td>${escaped(p.fps ?? "—")}</td><td>${escaped(p.drops ?? "—")}</td><td>${escaped(p.ring ?? "—")}</td><td>${escaped(p.readRpcMs ?? "—")}</td><td>${escaped((p.text ?? "").length)}</td></tr>`).join("");
+    cards.push(`
+      <div class="card">
+        <h2>Real player pipeline (fixtures)</h2>
+        <p class="muted">
+          Each fixture is downloaded before the run; the iframe uses the real
+          player (demux, decode, render, audio, subtitles). The -sw run
+          forces the WASM software decoders. The full per-run text report is in
+          the JSON report.
+        </p>
+        <table><thead><tr><th>Fixture</th><th>Decoder</th><th>Demux</th><th>FPS</th><th>Drops</th><th>Ring</th><th>Read RPC</th><th>Text</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>`);
+  }
   if (benchmarks?.subtitles?.length) {
     const rows = benchmarks.subtitles.map((s) => s.error
       ? `<tr><td>${escaped(s.width)}x${escaped(s.height)}</td><td colspan="4" class="bad">${escaped(s.error)}</td></tr>`
@@ -1052,22 +1249,30 @@ async function runAll() {
     const decode = await benchDecodeAll();
     if (stopRequested) throw new Error("stopped");
 
-    status("Audio benchmark…", 70);
+    status("Audio benchmark…", 68);
     const audio = await benchAudio();
+    if (stopRequested) throw new Error("stopped");
+
+    let pipeline = [];
+    if (els.pipeline?.checked) {
+      status("Real-player pipeline (fixtures)…", 78);
+      pipeline = await benchPlayerPipelines();
+    }
     if (stopRequested) throw new Error("stopped");
 
     let subtitles = [];
     if (els.heavy.checked) {
-      status("Subtitle renderer (libass)…", 80);
+      status("Subtitle renderer (libass)…", 94);
       subtitles = await benchLibass();
     }
     if (stopRequested) throw new Error("stopped");
 
-    status("Memory and last player session…", 92);
+    status("Memory and last player session…", 97);
     benchmarks = {
       render,
       decode,
       audio,
+      pipeline,
       subtitles,
       memory: collectMemory(),
       lastPlayback: readLastPlayback(),
@@ -1083,7 +1288,7 @@ async function runAll() {
       status("Stopped.", null);
       log("Stopped.");
       if (environment) {
-        benchmarks = { render: [], decode: [], audio: null, subtitles: [], memory: collectMemory(), lastPlayback: readLastPlayback() };
+        benchmarks = { render: [], decode: [], audio: null, pipeline: [], subtitles: [], memory: collectMemory(), lastPlayback: readLastPlayback() };
         buildReport();
         renderResults();
         updatePreview();

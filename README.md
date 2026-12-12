@@ -78,6 +78,21 @@ handle /api/benchmark {
 The reports are JSON files (mode 0600). Back up or rotate that directory as
 needed; it is not part of the release artifact.
 
+## Playback report
+
+**Settings → Playback report** collects a rolling 1 Hz history while a source
+is playing and can send it to the collector: live sample batches every 10 s
+(NDJSON) and a final report with the full history plus a spreadsheet-friendly
+text table. Sending requires an explicit consent checkbox; the report masks
+remote media paths and contains no cookies or credentials. The text includes
+every counter from the `?debug=1` readout, the current stream/source metadata,
+and the full history with derived summaries (ring/refill/read-RPC/FPS/drops/I/O).
+
+Endpoints are configured in [`app/report-config.js`](./app/report-config.js).
+[`tools/collector`](./tools/collector/README.md) is a single static Go binary
+(no Node runtime, no database) implementing both `/api/benchmark` and
+`/api/playback`; `server.mjs` implements them for local development.
+
 ## Status
 
 `v0.1.0` is the first public beta. It targets **Chromium and Firefox on

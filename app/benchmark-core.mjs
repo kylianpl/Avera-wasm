@@ -41,7 +41,7 @@ export function round(value, digits = 2) {
 }
 
 /** Collapse control characters/whitespace and cap the length. */
-export function sanitizeText(value, max = 512) {
+export function sanitizeText(value, max = 200_000) {
   return String(value ?? "")
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")

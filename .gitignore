@@ -21,3 +21,5 @@ node_modules/
 # Benchmark reports collected by `server.mjs` (never commit: they contain
 # device data)
 /benchmarks/
+/playback/
+/reports/

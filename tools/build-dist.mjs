@@ -81,6 +81,22 @@ await cp(join(ROOT, "packages"), join(DIST, "packages"), {
   recursive: true,
   filter: (src) => !/[\\/]demux-wasm[\\/]nodejs(?:[\\/]|$)/.test(src),
 });
+// Benchmark fixtures: downloaded by the benchmark page only when the
+// real-player pipeline test runs, so they do not affect page load or timing.
+const BENCH_FIXTURES = [
+  "av-sync-10s.mkv",
+  "mkv-sub-srt-ass.mkv",
+  "hevc-sample.mkv",
+  "avi-h264-aac.avi",
+  "ts-h264-aac.ts",
+  "ogg-opus.ogg",
+  "flac-stereo.flac",
+];
+const benchFixtures = join(DIST, "app", "benchmark", "fixtures");
+await mkdir(benchFixtures, { recursive: true });
+for (const file of BENCH_FIXTURES) {
+  await cp(join(ROOT, "tests", "fixtures", file), join(benchFixtures, file));
+}
 for (const file of ["index.html", "server.mjs", "README.md", "BROWSERS.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"]) {
   await cp(join(ROOT, file), join(DIST, file));
 }

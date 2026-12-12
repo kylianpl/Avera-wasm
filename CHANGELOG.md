@@ -4,6 +4,39 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.0] — 2026-12-12
+
+### Added
+
+- **Playback report menu** (Settings → Playback report): a rolling 1 Hz
+  history (up to 2 h), a full human-readable text report with every
+  `?debug=1` counter and derived summaries, live sample batches every 10 s,
+  a final report with the full history, consent checkbox, test label, and
+  copy/download. Reports include correlation IDs for benchmark runs.
+- **Real-player pipeline benchmarks** in `app/benchmark.html`: fixtures are
+  downloaded separately, then the actual player is run in an iframe for
+  MKV/AVI/TS/OGG/FLAC, HEVC, software fallback and SRT/ASS subtitles. Each
+  run contributes stats and its full text report to the benchmark JSON.
+- **Go collector** (`tools/collector`): a single static binary, no runtime or
+  database, implementing `/api/benchmark` and `/api/playback` (JSON/NDJSON,
+  body/rate limits, systemd + Caddy docs). `server.mjs` implements the same
+  endpoints for local development.
+
+### Changed
+
+- The stats snapshot now includes the missing `?debug=1` data: demux
+  read-ahead/queue target/heavy flag, render FPS/frame timing, subtitle
+  backlog, streams/chapters/metadata, decode flags, and the full history.
+- `?src` takes precedence over the saved video; `?bench=1` keeps the
+  benchmark iframe from touching localStorage.
+- Benchmark report text fields are no longer truncated at 512 characters.
+
+### Tests
+
+- 159 unit tests, 247/247 E2E checks (+3 skipped). Benchmark page tested with
+  the real-player pipeline (8 runs) and end-to-end send; playback live/final
+  tested against `server.mjs` and the Go collector.
+
 ## [0.1.5] — 2026-12-12
 
 ### Fixed
@@ -129,6 +162,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.0
 [0.1.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.5
 [0.1.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.4
 [0.1.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.3

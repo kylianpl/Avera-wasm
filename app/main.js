@@ -1,3 +1,9 @@
+import { PLAYBACK_ENDPOINT, LIVE_INTERVAL_MS } from "./report-config.js";
+import { validateEndpoint } from "./benchmark-core.mjs";
+import { formatPlaybackText, summarizeHistory } from "./playback-report-core.mjs";
+
+const BENCH_MODE = new URLSearchParams(location.search).get("bench") === "1";
+
 var gainNode;
 var readerNode;
 var audioContext;
@@ -225,7 +231,9 @@ document.addEventListener("DOMContentLoaded", async function () {
     } else if (e.data && e.data.type === "framePts") {
       if (Number.isFinite(e.data.ptsUs)) window.__lastFramePtsUs = e.data.ptsUs;
     } else if (e.data && e.data.type === "renderStats") {
-      window.__renderStats = e.data;
+      // Merge (do not replace): workerLagReport adds fps/frame timing that
+      // this message does not carry.
+      window.__renderStats = { ...(window.__renderStats ?? {}), ...e.data };
       const frameTs = Number(e.data.frameTsUs);
       if (Number.isFinite(frameTs)) {
         // Audio clock minus the displayed frame PTS: positive means the
@@ -328,6 +336,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   let lastStatsRememberAt = 0;
   function rememberStats(st) {
+    if (BENCH_MODE) return;
     // Keep a small, URL-free snapshot for the benchmark page (local only).
     const t = performance.now();
     if (t - lastStatsRememberAt < 5000) return;
@@ -389,6 +398,10 @@ document.addEventListener("DOMContentLoaded", async function () {
       renderWorker.postMessage({ type: "stats" });
       return window.__renderStats ?? null;
     },
+    report() {
+      const snapshot = statsSnapshot();
+      return { snapshot, text: formatPlaybackText(snapshot) };
+    },
     enable() {
       DEBUG_STATS = true;
       startStatsTimer();
@@ -410,7 +423,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   console.info(
     DEBUG_STATS
       ? "[debug] periodic stats (5 s) enabled"
-      : "[debug] on-demand stats: await __averaDebug.stats() · periodic: ?debug=1",
+      : "[debug] on-demand stats: await __averaDebug.stats() · Settings → Playback report · ?debug=1",
   );
 
   let isPlaying = false;
@@ -665,21 +678,22 @@ document.addEventListener("DOMContentLoaded", async function () {
   await waitForSamplesToLoad();
 
   // Beta: ?src=<url> adds/selects a local source
+  const srcParam = new URLSearchParams(location.search).get("src");
   try {
-    const src = new URLSearchParams(location.search).get("src");
-    if (src) {
+    if (srcParam) {
       const sel = byId("video");
       const o = document.createElement("option");
-      o.value = src;
-      o.textContent = src.split("/").pop() || src;
+      o.value = srcParam;
+      o.textContent = srcParam.split("/").pop() || srcParam;
       sel.appendChild(o);
-      sel.value = src;
+      sel.value = srcParam;
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     }
   } catch {}
 
-  // set the video from local storage if available
-  const savedVideo = localStorage.getItem("video");
+  // set the video from local storage if available (never override ?src or
+  // the benchmark iframe).
+  const savedVideo = BENCH_MODE || srcParam ? null : localStorage.getItem("video");
   if (savedVideo) {
     byId("video").value = savedVideo;
   }
@@ -868,9 +882,11 @@ document.addEventListener("DOMContentLoaded", async function () {
   let storyboardToken = 0;
   const localSourceFiles = new Map();
   byId("video").addEventListener("change", async (event) => {
-    // blob: URLs do not survive a reload; do not persist them.
-    if (/^blob:/.test(event.target.value)) localStorage.removeItem("video");
-    else localStorage.setItem("video", event.target.value);
+    if (!BENCH_MODE) {
+      // blob: URLs do not survive a reload; do not persist them.
+      if (/^blob:/.test(event.target.value)) localStorage.removeItem("video");
+      else localStorage.setItem("video", event.target.value);
+    }
     isPlaying = false;
     updatePlayStopButton();
     sendMediaTimeUpdates(false);
@@ -1214,81 +1230,153 @@ document.addEventListener("DOMContentLoaded", async function () {
   function statsSnapshot() {
     const st = window.__avStats ?? {};
     const r = window.__renderStats ?? {};
+    const sub = window.__subStats ?? {};
     const d = st.demux ?? {};
     const v = selectedStream("video");
     const a = selectedStream("audio");
-    const sub = selectedStream("subtitle");
+    const s = selectedStream("subtitle");
+    const memMain = performance.memory?.usedJSHeapSize ?? 0;
+    const memWorkers = (Number(st.jsHeap) || 0) +
+      (Number(r.jsHeap) || 0) +
+      (Number(sub.jsHeap) || 0);
+    const heap = memMain + memWorkers;
+    const ioMbps = Number(d.ioElapsedMs) > 0
+      ? (Number(d.ioBytes) * 8) / (Number(d.ioElapsedMs) / 1000) / 1e6
+      : null;
     return {
+      generatedAt: new Date().toISOString(),
+      report: {
+        playbackId,
+        testLabel: testLabel || null,
+        startedAt: playbackStartedAt,
+        endedAt: !isPlaying ? new Date().toISOString() : null,
+        benchmarkRunId: currentBenchmarkRunId(),
+      },
       app: {
         time: Number.isFinite(totalTime) ? Number(getMediaTime().toFixed(3)) : null,
         duration: totalTime || null,
         playing: !!isPlaying,
         avOffsetMs: Number(avOffset?.value) || 0,
+        forceSW: !!forceSW,
+        forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
         version: window.__demoVersion?.version ?? null,
         commit: window.__demoVersion?.commit ?? null,
         page: shortUrl(location.href),
       },
-      source: {
-        kind: d.kind ?? null,
-        sizeBytes: d.sizeBytes ?? null,
-        url: shortUrl(d.url),
+      environment: {
+        userAgent: navigator.userAgent,
+        platform: navigator.platform ?? null,
+        language: navigator.language ?? null,
+        hardwareConcurrency: navigator.hardwareConcurrency ?? null,
+        deviceMemoryGB: navigator.deviceMemory ?? null,
+        screen: {
+          width: screen.width,
+          height: screen.height,
+          colorDepth: screen.colorDepth,
+          pixelRatio: devicePixelRatio,
+        },
+        crossOriginIsolated: !!globalThis.crossOriginIsolated,
+        sharedArrayBuffer: HAS_SAB,
+        features: {
+          videoDecoder: typeof VideoDecoder !== "undefined",
+          audioDecoder: typeof AudioDecoder !== "undefined",
+          videoEncoder: typeof VideoEncoder !== "undefined",
+          audioEncoder: typeof AudioEncoder !== "undefined",
+          webgpu: !!navigator.gpu,
+          offscreenCanvas: typeof OffscreenCanvas !== "undefined",
+        },
       },
+      source: {
+        kind: d.kind ?? lastMediaInfo?.kind ?? null,
+        sizeBytes: d.sizeBytes ?? lastMediaInfo?.sizeBytes ?? null,
+        duration: lastMediaInfo?.duration ?? totalTime ?? null,
+        url: shortUrl(d.url ?? lastMediaInfo?.url ?? null),
+        eof: !!d.eof,
+      },
+      mediaInfo: lastMediaInfo,
+      streams: lastInitStreams ?? availableStreams ?? null,
+      chapters: Array.isArray(chapters) ? chapters.slice() : lastChapters,
+      metadata: lastContainerMetadata ?? null,
       video: v ? {
+        index: v.index,
         codec: v.codec, width: v.width, height: v.height,
+        stream: v,
         decoder: st.vDec ?? null, decoderState: st.decState ?? null,
         packetQueue: st.vQ ?? null, packetQueueBytes: st.vQBytes ?? null,
+        queueTarget: st.vQTarget ?? null, heavySource: st.heavySource ?? null,
         frameBuffer: st.vBuf ?? null, frameMax: st.frameMax ?? null,
+        bufferHeadTs: st.vBuf0Ts ?? null, clockMs: st.vClockMs ?? null,
         decoderQueue: st.decQ ?? null, inFlight: st.inFlightFrames ?? null,
         fed: st.vFed ?? null, out: st.vOut ?? null,
         posted: st.posted ?? null, drawn: st.renderDrawn ?? null,
         droppedStale: st.staleDropped ?? null, droppedLate: st.lateDropped ?? null,
       } : null,
       audio: a ? {
+        index: a.index,
         codec: a.codec, channels: a.channelCount, sampleRate: a.sampleRate,
+        stream: a,
         fed: st.aFed ?? null, out: st.aOut ?? null,
         packetQueue: st.aQ ?? null, packetQueueBytes: st.aQBytes ?? null,
         ringSeconds: st.ringSecs ?? null,
         ringMinSeconds: st.ringMin ?? null, refillMs: st.aRefillMs ?? null,
         driftMs: st.avDriftMs ?? null,
+        fillAgoMs: st.aFillAgo ?? null,
         outputLatencyMs: audioContext
           ? Math.round(((audioContext.outputLatency ?? 0) + (audioContext.baseLatency ?? 0)) * 1000)
           : null,
       } : null,
       pipeline: {
-        demuxPos: d.pos ?? null, eof: !!d.eof,
-        ioRetries: d.ioRetries ?? null, ioRequests: d.ioRequests ?? null,
-        ioBytes: d.ioBytes ?? null, readRpcMs: st.readRpcMs ?? null,
-        readRpcs: st.readRpcs ?? null, staleClock: st.staleClock ?? null,
+        demuxPos: d.pos ?? null, readAheadPos: d.seqNext ?? null,
+        sizeBytes: d.sizeBytes ?? null, kind: d.kind ?? null,
+        eof: !!d.eof, ioElapsedMs: d.ioElapsedMs ?? null,
+        ioBytes: d.ioBytes ?? null, ioMbps,
+        ioRequests: d.ioRequests ?? null, ioRetries: d.ioRetries ?? null,
+        readRpcMs: st.readRpcMs ?? null, readRpcs: st.readRpcs ?? null,
+        staleClock: st.staleClock ?? null,
       },
       subtitles: {
         index: st.subIdx ?? -1,
-        title: sub?.title ?? sub?.metadata?.title ?? null,
-        packets: st.subPkts ?? null, cues: st.subCues ?? null,
+        title: s?.title ?? s?.metadata?.title ?? null,
+        stream: s ?? null,
+        mode: sub.mode ?? null,
+        packets: st.subPkts ?? null,
+        cues: st.subCues ?? null,
+        pending: sub.pending ?? null,
+        received: sub.received ?? null,
+        processed: sub.processed ?? null,
+        backlog: sub.backlog ?? null,
+        jsHeap: sub.jsHeap ?? null,
       },
       render: {
         backend: window.__renderBackend ?? null,
+        fps: r.fps ?? null,
+        avgFrameTime: r.avgFrameTime ?? null,
+        lastFrameTime: r.lastFrameTime ?? null,
+        totalLagEvents: r.totalLagEvents ?? null,
+        avOffsetMs: r.avOffsetMs ?? null,
+        frameTsUs: r.frameTsUs ?? null,
+        jsHeap: r.jsHeap ?? null,
         drawn: r.drawn ?? null, replaced: r.replaced ?? null,
+        inFlight: st.inFlightFrames ?? null,
         hasFrame: !!r.hasFrame,
       },
       browser: {
         userAgent: navigator.userAgent,
         platform: navigator.platform ?? null,
         sharedArrayBuffer: HAS_SAB,
-        heap: (() => {
-          const m = performance.memory;
-          return m ? { used: m.usedJSHeapSize, limit: m.jsHeapSizeLimit } : null;
-        })(),
-        workerHeaps: {
-          decode: st.jsHeap ?? null,
-          render: window.__renderStats?.jsHeap ?? null,
-          subtitle: window.__subStats?.jsHeap ?? null,
-        },
+        heap: performance.memory
+          ? { used: performance.memory.usedJSHeapSize, limit: performance.memory.jsHeapSizeLimit }
+          : null,
+        heaps: { main: memMain, decode: st.jsHeap ?? null, render: r.jsHeap ?? null, subtitle: sub.jsHeap ?? null, total: heap },
       },
-      history: Object.fromEntries(
+      summary: summarizeHistory(playbackHistory),
+      history: playbackHistory.slice(),
+      graphHistory: Object.fromEntries(
         Object.entries(statsHistory).map(([k, v]) => [k, v.slice(-STATS_HISTORY_MAX)]),
       ),
     };
   }
+
   function statRow(label, value, cls = "") {
     const row = document.createElement("div");
     row.className = "stats-row";
@@ -1312,11 +1400,53 @@ document.addEventListener("DOMContentLoaded", async function () {
     return section;
   }
   // --- live graphs ---------------------------------------------------------
-  const STATS_HISTORY_MAX = 120; // 120 × 500 ms = 60 s
+  const STATS_HISTORY_MAX = 120; // 120 × 500 ms = 60 s (graphs)
   const statsHistory = { av: [], avFrame: [], mem: [], buf: [], vq: [], aq: [], sq: [], bw: [] };
   window.__statsHistory = statsHistory;
   let statsLastAt = 0;
   let statsLastIoBytes = null;
+
+  // --- playback report -----------------------------------------------------
+  // A rolling 1 Hz history is kept while a source is playing. It is only
+  // sent after the user checks the consent box; the graphs keep their own
+  // 60 s window above.
+  const PLAYBACK_HISTORY_MAX = 7200; // 2 h at 1 sample/s
+  const playbackHistory = [];
+  window.__playbackHistory = playbackHistory;
+  let playbackId = null;
+  let playbackStartedAt = null;
+  let lastPlaybackSampleAt = 0;
+  let lastLiveSentIndex = 0;
+  let liveSeq = 0;
+  let liveReportTimer = null;
+  let liveReportEnabled = false;
+  let reportConsent = false;
+  let testLabel = (() => {
+    try { return localStorage.getItem("avera.testLabel") || ""; } catch { return ""; }
+  })();
+  let lastMediaInfo = null;
+  let lastContainerMetadata = null;
+  let lastInitStreams = null;
+  let lastChapters = [];
+
+  function currentBenchmarkRunId() {
+    try { return localStorage.getItem("avera.lastBenchmarkReportId") || null; } catch { return null; }
+  }
+  function newPlaybackId() {
+    try { return crypto.randomUUID(); } catch { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
+  }
+  function resetPlaybackReport() {
+    playbackHistory.length = 0;
+    playbackStartedAt = null;
+    lastPlaybackSampleAt = 0;
+    lastLiveSentIndex = 0;
+    liveSeq = 0;
+    playbackId = newPlaybackId();
+    if (!BENCH_MODE) {
+      try { localStorage.setItem("avera.lastPlaybackReportId", playbackId); } catch {}
+    }
+    updateReportUi();
+  }
 
   function resetStatsHistory() {
     for (const k of Object.keys(statsHistory)) statsHistory[k].length = 0;
@@ -1387,6 +1517,62 @@ document.addEventListener("DOMContentLoaded", async function () {
       statsLastIoBytes = io;
     }
     pushStatsSample(statsHistory.bw, bw);
+    recordPlaybackSample(st, { mem, bufferBytes, bw });
+  }
+
+  function recordPlaybackSample(st, computed = {}) {
+    const t = performance.now();
+    if (t - lastPlaybackSampleAt < 900) return;
+    lastPlaybackSampleAt = t;
+    if (!playbackId) return;
+    const n = (v) => {
+      const x = Number(v);
+      return Number.isFinite(x) ? x : null;
+    };
+    const r = window.__renderStats ?? {};
+    const sub = window.__subStats ?? {};
+    const d = st.demux ?? {};
+    const fps = Number(r.fps);
+    const mt = Number(getMediaTime());
+    const sample = {
+      t: Date.now(),
+      mt: Number.isFinite(mt) ? Number(mt.toFixed(3)) : null,
+      play: !!isPlaying,
+      av: n(st.avDriftMs),
+      avf: n(r.avOffsetMs),
+      mem: n(computed.mem),
+      buf: n(computed.bufferBytes),
+      vq: n(st.vQ),
+      aq: n(st.aQ),
+      sq: n(currentSubQueue(st)),
+      bw: n(computed.bw),
+      vb: n(st.vBuf),
+      dec: n(st.decQ),
+      ring: n(st.ringSecs),
+      ringMin: n(st.ringMin),
+      refill: n(st.aRefillMs),
+      rpc: n(st.readRpcMs),
+      ds: n(st.staleDropped),
+      dl: n(st.lateDropped),
+      vf: n(st.vFed),
+      vo: n(st.vOut),
+      af: n(st.aFed),
+      ao: n(st.aOut),
+      io: n(d.ioBytes),
+      req: n(d.ioRequests),
+      ret: n(d.ioRetries),
+      pos: n(d.pos),
+      read: n(d.seqNext),
+      fps: Number.isFinite(fps) && fps > 0 ? fps : null,
+      lag: n(r.totalLagEvents),
+      vdec: st.vDec ?? null,
+      subMode: sub.mode ?? null,
+      subBacklog: n(sub.backlog),
+      subCues: n(sub.cues),
+    };
+    playbackHistory.push(sample);
+    if (playbackHistory.length > PLAYBACK_HISTORY_MAX) playbackHistory.shift();
+    if (playbackStartedAt == null) playbackStartedAt = new Date().toISOString();
   }
 
   function statGraph({ label, value, series, min = 0, max = null, zero = null, log = false }) {
@@ -1607,6 +1793,219 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
   statsCopy?.addEventListener("click", copyStats);
   statsDownload?.addEventListener("click", downloadStats);
+
+  // --- playback report menu ------------------------------------------------
+  const reportLabel = byId("reportLabel");
+  const reportConsentBox = byId("reportConsent");
+  const reportLiveBox = byId("reportLive");
+  const reportSendBtn = byId("reportSend");
+  const reportCopyBtn = byId("reportCopy");
+  const reportDownloadBtn = byId("reportDownload");
+  const reportStatus = byId("reportStatus");
+  const reportPreviewBox = byId("reportPreviewBox");
+  const reportPreview = byId("reportPreview");
+
+  if (reportLabel) reportLabel.value = testLabel;
+  reportLabel?.addEventListener("input", () => {
+    testLabel = reportLabel.value.slice(0, 80);
+    try { localStorage.setItem("avera.testLabel", testLabel); } catch {}
+    updateReportUi();
+  });
+
+  function reportEndpoint() {
+    return validateEndpoint(PLAYBACK_ENDPOINT, location.href);
+  }
+  function reportReady() {
+    return !!playbackId && playbackHistory.length > 0;
+  }
+  function setReportStatus(text) {
+    if (reportStatus) reportStatus.textContent = text;
+  }
+  function updateReportUi() {
+    if (!reportConsentBox) return;
+    const ready = reportReady();
+    const consent = !!reportConsentBox.checked;
+    reportConsent = consent;
+    if (reportLiveBox) reportLiveBox.disabled = !consent || !ready;
+    if (reportSendBtn) reportSendBtn.disabled = !consent || !ready;
+    if (!consent && reportLiveBox) {
+      reportLiveBox.checked = false;
+      liveReportEnabled = false;
+      stopLiveReports();
+    }
+    if (reportStatus) {
+      if (!playbackId) reportStatus.textContent = "Load a video to start collecting.";
+      else if (!playbackHistory.length) reportStatus.textContent = "Collecting… play the video to get samples.";
+      else {
+        const secs = Math.round((Date.now() - Number(playbackHistory[0].t)) / 1000);
+        reportStatus.textContent =
+          `${playbackHistory.length} samples · ${secs}s · ` +
+          (reportEndpoint() ? "endpoint ready" : "no endpoint configured");
+      }
+    }
+  }
+  function buildPlaybackPayload(type = "final") {
+    if (!playbackId) return null;
+    const snapshot = statsSnapshot();
+    const base = {
+      schema: 1,
+      type,
+      playbackId,
+      testLabel: testLabel || null,
+      benchmarkRunId: currentBenchmarkRunId(),
+      createdAt: new Date().toISOString(),
+      app: snapshot.app,
+      environment: snapshot.environment,
+      source: snapshot.source,
+      streams: snapshot.streams,
+      chapters: snapshot.chapters,
+      metadata: snapshot.metadata,
+      summary: snapshot.summary,
+    };
+    if (type === "live") {
+      const samples = playbackHistory.slice(lastLiveSentIndex);
+      if (!samples.length) return null;
+      base.seq = ++liveSeq;
+      base.startIndex = lastLiveSentIndex;
+      base.samples = samples;
+      base.snapshot = { ...snapshot, history: undefined, graphHistory: undefined };
+      return base;
+    }
+    base.snapshot = snapshot;
+    base.text = formatPlaybackText(snapshot);
+    return base;
+  }
+  async function postPlayback(payload, { keepalive = false } = {}) {
+    const endpoint = reportEndpoint();
+    if (!endpoint) throw new Error("no endpoint configured");
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      keepalive,
+    });
+    if (!res.ok) {
+      const hint = [404, 405, 501].includes(res.status)
+        ? `endpoint not enabled on this server (HTTP ${res.status})`
+        : `HTTP ${res.status}`;
+      throw new Error(hint);
+    }
+    return res;
+  }
+  async function sendFinalReport() {
+    if (!reportConsentBox?.checked) { setReportStatus("Check the consent box first."); return; }
+    if (!reportReady()) { setReportStatus("Load and play a video first."); return; }
+    const payload = buildPlaybackPayload("final");
+    if (!payload) return;
+    setReportStatus("Sending playback report…");
+    try {
+      await postPlayback(payload);
+      try { localStorage.setItem("avera.lastPlaybackReportId", playbackId); } catch {}
+      setReportStatus(
+        `Sent ${payload.snapshot.history.length} samples ` +
+        `(${new TextEncoder().encode(payload.text).length} B text).`,
+      );
+    } catch (e) {
+      setReportStatus(`Send failed: ${e?.message ?? e}. Copy/download instead.`);
+    }
+  }
+  async function flushLiveReport() {
+    if (!liveReportEnabled || !reportConsentBox?.checked || !isPlaying) return;
+    const payload = buildPlaybackPayload("live");
+    if (!payload) return;
+    const count = payload.samples.length;
+    try {
+      await postPlayback(payload);
+      lastLiveSentIndex += count;
+      setReportStatus(`Live: sent ${count} samples (${playbackHistory.length} kept).`);
+    } catch (e) {
+      setReportStatus(`Live send failed: ${e?.message ?? e}.`);
+    }
+  }
+  function startLiveReports() {
+    if (liveReportTimer) return;
+    setReportStatus("Live: sending every 10 s.");
+    liveReportTimer = setInterval(() => { void flushLiveReport(); }, LIVE_INTERVAL_MS);
+    void flushLiveReport();
+  }
+  function stopLiveReports() {
+    if (liveReportTimer) { clearInterval(liveReportTimer); liveReportTimer = null; }
+  }
+  reportConsentBox?.addEventListener("change", () => {
+    reportConsent = !!reportConsentBox.checked;
+    if (!reportConsent) {
+      if (reportLiveBox) reportLiveBox.checked = false;
+      liveReportEnabled = false;
+      stopLiveReports();
+    }
+    updateReportUi();
+  });
+  reportLiveBox?.addEventListener("change", () => {
+    liveReportEnabled = !!reportLiveBox.checked && !!reportConsentBox?.checked;
+    if (liveReportEnabled) startLiveReports();
+    else stopLiveReports();
+    updateReportUi();
+  });
+  reportSendBtn?.addEventListener("click", () => { void sendFinalReport(); });
+  reportCopyBtn?.addEventListener("click", async () => {
+    if (!reportReady()) { setReportStatus("Load and play a video first."); return; }
+    const text = formatPlaybackText(statsSnapshot());
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    setReportStatus("Report text copied.");
+  });
+  reportDownloadBtn?.addEventListener("click", () => {
+    if (!reportReady()) { setReportStatus("Load and play a video first."); return; }
+    const payload = buildPlaybackPayload("final");
+    if (!payload) return;
+    const blob = new Blob([JSON.stringify({ ...payload, text: formatPlaybackText(statsSnapshot()) }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `avera-playback-${playbackId}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setReportStatus("Report downloaded.");
+  });
+  reportPreviewBox?.addEventListener("toggle", () => {
+    if (!reportPreviewBox.open || !reportPreview) return;
+    reportPreview.textContent = reportReady()
+      ? formatPlaybackText(statsSnapshot())
+      : "Load and play a video to collect a report.";
+  });
+  addEventListener("pagehide", () => {
+    if (!liveReportEnabled || !reportConsentBox?.checked || !reportReady()) return;
+    const payload = buildPlaybackPayload("final");
+    if (!payload) return;
+    const endpoint = reportEndpoint();
+    if (!endpoint) return;
+    const body = JSON.stringify(payload);
+    // fetch(keepalive) is capped (~64 KiB by browsers); the live NDJSON
+    // batches already preserve the session, so skip an oversized final here.
+    if (body.length > 60_000) return;
+    try {
+      fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
+  });
+  updateReportUi();
+
   statsClose?.addEventListener("click", () => {
     if (statsPipWindow) statsPipWindow.close();
     toggleStats(false);
@@ -1618,6 +2017,17 @@ document.addEventListener("DOMContentLoaded", async function () {
     try { renderWorker.postMessage({ type: "stats" }); } catch {}
     try { advancedSubtitleWorker?.postMessage({ type: "stats" }); } catch {}
   }, 500);
+
+  // Playback report sampler: one stats snapshot per second while playing
+  // (the stats panel already requests every 500 ms; recordPlaybackSample
+  // throttles to 1 Hz, so skip the extra work when it is open).
+  setInterval(() => {
+    if (!isPlaying || statsPanel?.classList.contains("open")) return;
+    try { worker.postMessage({ type: "stats" }); } catch {}
+    try { renderWorker.postMessage({ type: "stats" }); } catch {}
+    try { advancedSubtitleWorker?.postMessage({ type: "stats" }); } catch {}
+    if (settingsPanel?.classList.contains("open")) updateReportUi();
+  }, 1000);
 
   // Controls stay visible while a menu is open, while paused, or while an
   // overlay control has focus. During playback they fade after 5 s without
@@ -1666,6 +2076,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   settingsButton?.addEventListener("click", (e) => {
     e.stopPropagation();
     togglePanel(settingsPanel, settingsButton);
+    updateReportUi();
   });
   statsButton?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -2438,6 +2849,11 @@ document.addEventListener("DOMContentLoaded", async function () {
       byId("buffering").style.display = "none";
       byId("playStopButton").disabled = false;
       startStatsTimer();
+      lastInitStreams = e.data.availableStreams ?? null;
+      lastMediaInfo = e.data.mediaInfo ?? null;
+      lastContainerMetadata = e.data.metadata ?? null;
+      lastChapters = e.data.chapters ?? [];
+      resetPlaybackReport();
       totalTime = e.data.duration;
       byId("progressBar")?.setAttribute("aria-valuemax", totalTime.toFixed(1));
       chapters = e.data.chapters ?? [];
@@ -2609,6 +3025,9 @@ document.addEventListener("DOMContentLoaded", async function () {
       const playBtn = byId("playStopButton");
       if (playBtn) playBtn.disabled = true;
     } else if (e.data.type === "workerLagReport") {
+      // Merge the decoder-loop frame stats into the render stats snapshot so
+      // the stats panel and the playback report see FPS/frame time.
+      window.__renderStats = { ...(window.__renderStats ?? {}), ...e.data };
       const fpsCounter = byId("fpsCounter");
       const frameTimeCounter = byId("frameTimeCounter");
       const lagCounter = byId("lagCounter");

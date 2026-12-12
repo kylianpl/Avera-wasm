@@ -317,6 +317,8 @@ class MediaWorker {
           vOut: this._vOut ?? 0,
           vQ: this.videoPacketQueue.length,
           vQBytes: this.PACKET_QUEUE_BYTES_VIDEO,
+          vQTarget: this.PACKET_QUEUE_MIN_SIZE,
+          heavySource: !!this._heavyVideo,
           vBuf: this.videoFrameBuffer.length,
           vBuf0Ts: (() => { try { return this.videoFrameBuffer.length ? this.videoFrameBuffer[0].timestamp : null; } catch { return null; } })(),
           vClockMs: (() => { try { return Math.round(this.currentVideoTime()); } catch { return null; } })(),
@@ -581,6 +583,7 @@ class MediaWorker {
         availableStreams: this.availableStreams,
         duration: duration,
         mediaInfo,
+        metadata,
         audioDisabled: !!this.audioDisabled,
         chapters: chapterList,
       });

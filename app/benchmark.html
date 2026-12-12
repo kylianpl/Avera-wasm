@@ -50,6 +50,14 @@
     font-size: 12px; color: #b8e6b8; margin: 8px 0 0; max-height: 180px;
     overflow: auto;
   }
+  .pipeline-preview:empty { display: none; }
+  .pipeline-preview {
+    margin: 12px 0; border: 1px solid #2d2d2d; border-radius: 8px;
+    overflow: hidden; background: #0b0b0b;
+  }
+  .pipeline-preview iframe {
+    display: block; width: 100%; aspect-ratio: 16 / 9; border: 0;
+  }
   #preview {
     white-space: pre-wrap; word-break: break-word; background: #0b0b0b;
     border: 1px solid #2d2d2d; border-radius: 6px; padding: 10px 12px;
@@ -86,11 +94,17 @@
         <input type="checkbox" id="heavy" />
         Include the libass subtitle renderer (heavier)
       </label>
+      <label class="check" style="margin:0">
+        <input type="checkbox" id="pipeline" checked />
+        Include the real-player pipeline (fixtures downloaded separately)
+      </label>
     </div>
     <div class="progress"><div id="bar"></div></div>
     <p class="muted" id="status" aria-live="polite">Ready. Nothing is sent automatically.</p>
     <pre id="log" class="log" aria-live="polite"></pre>
   </div>
+
+  <div id="pipelinePreview" class="pipeline-preview" aria-live="polite"></div>
 
   <div id="results"></div>
 

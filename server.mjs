@@ -4,7 +4,7 @@
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { readFileSync, statSync, createReadStream } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, appendFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { extname, join, normalize, sep } from "node:path";
 
@@ -16,7 +16,9 @@ const port = Number(argv("--port", 8899));
 const useTls = argv("--tls", null) !== null;
 const ROOT = new URL(".", import.meta.url).pathname;
 const BENCH_DIR = process.env.BENCHMARK_DIR || join(ROOT, "benchmarks");
+const PLAYBACK_DIR = process.env.PLAYBACK_DIR || join(ROOT, "playback");
 const lastBenchPost = new Map(); // IP -> timestamp (basic spam guard)
+const lastPlaybackPost = new Map();
 const MIME = {
   ".js": "text/javascript", ".mjs": "text/javascript", ".html": "text/html",
   ".json": "application/json", ".mkv": "video/x-matroska", ".webm": "video/webm",
@@ -41,7 +43,7 @@ const handler = async (req, res) => {
       const chunks = [];
       for await (const chunk of req) {
         total += chunk.length;
-        if (total > 256 * 1024) {
+        if (total > 1024 * 1024) {
           res.writeHead(413, { "Content-Type": "text/plain" }).end("report too large");
           return;
         }
@@ -68,6 +70,48 @@ const handler = async (req, res) => {
       );
       console.log(`[benchmark] stored ${file}`);
       res.writeHead(201, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ ok: true }));
+      return;
+    }
+    // Playback reports: live batches (NDJSON) + final text/JSON.
+    if (req.method === "POST" && url.pathname === "/api/playback") {
+      const ip = req.socket.remoteAddress ?? "unknown";
+      let total = 0;
+      const chunks = [];
+      for await (const chunk of req) {
+        total += chunk.length;
+        if (total > 8 * 1024 * 1024) {
+          res.writeHead(413, { "Content-Type": "text/plain" }).end("report too large");
+          return;
+        }
+        chunks.push(chunk);
+      }
+      let data = null;
+      try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
+      const id = String(data?.playbackId ?? "");
+      if (!data || typeof data !== "object" || data.schema !== 1 ||
+          !/^[A-Za-z0-9_-]{8,64}$/.test(id) ||
+          (data.type !== "live" && data.type !== "final")) {
+        res.writeHead(400, { "Content-Type": "text/plain" }).end("not a playback report");
+        return;
+      }
+      if (Date.now() - (lastPlaybackPost.get(ip) ?? 0) < 1000) {
+        res.writeHead(429, { "Content-Type": "text/plain" }).end("too many reports");
+        return;
+      }
+      lastPlaybackPost.set(ip, Date.now());
+      await mkdir(PLAYBACK_DIR, { recursive: true });
+      const record = JSON.stringify({ receivedAt: new Date().toISOString(), report: data });
+      if (data.type === "live") {
+        const file = join(PLAYBACK_DIR, `${id}.jsonl`);
+        await appendFile(file, record + "\n", { mode: 0o600 });
+        console.log(`[playback] live ${id} → ${file}`);
+      } else {
+        const file = join(PLAYBACK_DIR, `${id}.final.json`);
+        await writeFile(file, record + "\n", { mode: 0o600 });
+        console.log(`[playback] final ${id} → ${file}`);
+      }
+      res.writeHead(202, { "Content-Type": "application/json" })
         .end(JSON.stringify({ ok: true }));
       return;
     }
