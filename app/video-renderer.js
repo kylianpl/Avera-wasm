@@ -379,6 +379,9 @@ class WebGPURenderer {
     passEncoder.draw(6, 1, 0, 0);
     passEncoder.end();
     this.#device.queue.submit([commandEncoder.finish()]);
+    // Keep the source VideoFrame valid until the GPU consumed the external
+    // texture; the render worker closes it after this promise settles.
+    await this.#device.queue.onSubmittedWorkDone();
   }
 
   async clear() {

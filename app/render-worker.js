@@ -21,6 +21,15 @@ let capture = false;
 let lastCapture = 0;
 const CAPTURE_INTERVAL = 40; // ~25 fps
 
+// The frame sent by the decode worker is a payload {source, timestamp, ...},
+// not the VideoFrame itself. Close the actual source, otherwise every frame
+// leaks and the hardware decoder stalls after a few frames ("A VideoFrame was
+// garbage collected without being closed").
+function closeFrame(frame) {
+  const source = frame?.source || frame?.bitmap || frame;
+  try { source?.close?.(); } catch {}
+}
+
 function maybeCapture() {
   if (!capture || !canvas) return;
   const now = performance.now();
@@ -37,6 +46,7 @@ function maybeCapture() {
 // Current image (transferred): redisplayed on every tick, replaced on
 // every new frame, dropped on 'clear'. No queue (decode decides).
 let inflight = null;
+let inflightDraw = null; // pending draw promise for `inflight` (WebGPU)
 let lastFrameTsUs = null;
 // Dedicated rAF loop: redisplays the current image (required in WebGL without
 // preserveDrawingBuffer — the compositor may invalidate the backbuffer).
@@ -122,22 +132,36 @@ async function onPortMessage(d) {
     // immediately (the loop then redisplays it on every tick).
     if (!renderer || !d.frame) {
       // Always acknowledge: the decode worker limits frames in flight (2).
-      try { d.frame?.close?.(); } catch {}
+      closeFrame(d.frame);
       try { port?.postMessage({ type: "drawn" }); } catch {}
       return;
     }
-    if (inflight) { try { inflight.close(); } catch {} replaced++; }
+    if (inflight) {
+      const prev = inflight;
+      const prevDraw = inflightDraw;
+      // WebGPU may still be using the previous external texture; close after
+      // its draw promise settles. WebGL/Canvas2D close immediately.
+      if (prevDraw) prevDraw.finally(() => closeFrame(prev)).catch(() => {});
+      else closeFrame(prev);
+      replaced++;
+    }
     inflight = d.frame;
     lastFrameTsUs = Number.isFinite(d.frame.timestamp) ? d.frame.timestamp : null;
     if (lastFrameTsUs != null) {
       try { self.postMessage({ type: "framePts", ptsUs: lastFrameTsUs }); } catch {}
     }
     try {
+      inflightDraw = null;
       const r = renderer.draw(inflight);
       maybeCapture();
       drawn++;
       if (r && typeof r.then === "function") {
-        r.then(() => port?.postMessage({ type: "drawn" }));
+        inflightDraw = Promise.resolve(r);
+        inflightDraw.then(() => port?.postMessage({ type: "drawn" }))
+          .catch((err) => {
+            console.error("Renderer draw promise error:", err);
+            try { port?.postMessage({ type: "drawn" }); } catch {}
+          });
       } else {
         port?.postMessage({ type: "drawn" });
       }
@@ -163,14 +187,24 @@ async function onPortMessage(d) {
       console.log(`[render] HDR (${colorState.mode}): WebGL render + tone mapping`);
     }
     if (inflight) {
-      try { renderer.draw(inflight); } catch {}
+      try {
+        const r = renderer.draw(inflight);
+        inflightDraw = r && typeof r.then === "function" ? Promise.resolve(r) : null;
+      } catch {}
     }
     return;
   }
   if (d.type === "clear") {
     // Forget the image (seek/track-change) WITHOUT clearing the canvas — parity
     // with the original (old pixels remain until the next frames).
-    if (inflight) { try { inflight.close(); } catch {} inflight = null; }
+    if (inflight) {
+      const prev = inflight;
+      const prevDraw = inflightDraw;
+      inflight = null;
+      inflightDraw = null;
+      if (prevDraw) prevDraw.finally(() => closeFrame(prev)).catch(() => {});
+      else closeFrame(prev);
+    }
     return;
   }
 }

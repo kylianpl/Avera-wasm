@@ -4,6 +4,33 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.1] — 2026-12-12
+
+### Fixed
+
+- **VideoFrame leak in the render worker.** It closed the `{source, …}`
+  payload object instead of the actual `VideoFrame`/`ImageBitmap`, so every
+  displayed frame leaked. On hardware decoders this exhausts the frame pool
+  after ~1 s (video stops; Chrome logs "A VideoFrame was garbage collected
+  without being closed"), and 4K tabs could crash (Brave Android). The
+  render worker now closes the real source on replace/clear and on a failed
+  post.
+- **Mobile memory budgets.** Phones/tablets use an 80 MiB frame buffer and a
+  48 MiB decoder queue (desktop: 160/64) so a 4K source is far less likely to
+  crash the tab.
+
+### Docs
+
+- `BROWSERS.md` now records the measured devices: Edge HEVC is gated by the
+  paid Windows extension, Firefox Windows needs the OS decoder in addition to
+  the pref, Firefox Android falls back to WASM, iOS 18 decodes H.264/HEVC,
+  and Android TV has no secure-context browser.
+
+### Tests
+
+- 159 unit tests, 247/247 E2E checks (+3 skipped); a 30 s Chromium playback
+  runs with no VideoFrame/GC warnings.
+
 ## [0.2.0] — 2026-12-12
 
 ### Added
@@ -162,6 +189,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.1
 [0.2.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.0
 [0.1.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.5
 [0.1.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.4

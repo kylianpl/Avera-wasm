@@ -91,6 +91,10 @@ class MediaWorker {
     // (observed: 3/s capped at 5, 145/s in flood). Presentation (due/stale)
     // sorts outputs; no artificial freshness gate here.
     this.FRAME_BUFFER_TARGET_SIZE = 5;
+    // Phones/tablets have much less memory headroom: a 4K VideoFrame is
+    // ~13.5 MiB, so the desktop caps (11 buffered + 4 in the decoder) can
+    // exhaust a mobile tab. Use a tighter budget there.
+    this._mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
     // Read-ahead target. 60 packets (~2 s of video) was too small for a
     // remote read that stalls for seconds (Bad Apple: readRpc 3.3 s, queues
     // dropped to 0, video fell 4.6 s behind audio). Normal sources use 240
@@ -2565,24 +2569,27 @@ class MediaWorker {
     return w > 0 && h > 0 ? w * h * 1.5 : 0;
   }
 
-  /** Memory cap of the frame buffer (4K = 13.5 MiB → 11 frames). */
+  /** Memory cap of the frame buffer (4K desktop = 13.5 MiB → 11 frames;
+   * mobile budget is lower to avoid tab crashes on phones/tablets). */
   frameBufferMax() {
     const b = this.frameBytes();
     if (!b) return this.FRAME_BUFFER_TARGET_SIZE + 8;
+    const budget = this._mobile ? 80 : 160;
     return Math.max(
       this.FRAME_BUFFER_TARGET_SIZE,
-      Math.min(24, Math.floor((160 * 1024 * 1024) / b)),
+      Math.min(24, Math.floor((budget * 1024 * 1024) / b)),
     );
   }
 
-  /** WebCodecs decoder depth (4K → 4, 1080p → 12).
+  /** WebCodecs decoder depth (4K → 4 desktop / 3 mobile, 1080p → 12).
    * A deep decoder lets ~1 s out ahead → buffer full. */
   decoderQueueMax() {
     const b = this.frameBytes();
     if (!b) return 12;
+    const budget = this._mobile ? 48 : 64;
     return Math.max(
-      4,
-      Math.min(12, Math.floor((64 * 1024 * 1024) / b)),
+      this._mobile ? 3 : 4,
+      Math.min(12, Math.floor((budget * 1024 * 1024) / b)),
     );
   }
 
@@ -2767,6 +2774,9 @@ class MediaWorker {
       this.videoFrameBuffer.shift();
     } catch {
       this._lastSentPts = null;
+      // A failed post must not leave the head (and its VideoFrame) dangling.
+      const bad = this.videoFrameBuffer.shift();
+      try { (bad?.source || bad?.bitmap || bad)?.close?.(); } catch {}
     }
   }
 

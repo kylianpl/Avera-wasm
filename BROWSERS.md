@@ -54,6 +54,28 @@ pref above; the Windows WebCodecs enablement is tracked upstream in Bug
 1942421. A VM without the extension/hardware reports HEVC false even with the
 pref.
 
+## Measured devices (2026-12-12)
+
+These rows come from the in-player benchmark (settings → **Benchmark this
+device**) and its real-player fixture runs. `isConfigSupported` is only a
+capability probe: a `false` HEVC row often still plays through the WASM
+fallback.
+
+| Device / browser | H.264 WebCodecs | HEVC WebCodecs | Real-player notes |
+|---|---|---|---|
+| Firefox 162, Linux, Radeon R9 | yes | yes | H.264 ~60 fps; HEVC ~60 fps on the small fixture |
+| Firefox 161, Android 16, Mali-T760 | probe false | probe false | WASM fallback: H.264 ~118 fps, HEVC ~103 fps (small fixture); audio not measured |
+| Brave (Chromium 158), Android 10 | yes | yes | H.264 ~120 fps; software fallback had high drops; BBB 4K crashed before the VideoFrame-close fix |
+| Firefox 162, Windows, GTX 980 | yes | **no, even with `dom.media.webcodecs.h265.enabled=true`** | HEVC plays in WASM (~60 fps small fixture) |
+| Edge 159, Windows, RTX 2080 Super | yes | **no without the paid HEVC Video Extensions** | HEVC plays in WASM (~60 fps small fixture) |
+| Safari, iOS 18.3.1 | yes | yes | audio not validated by the benchmark iframe (no user activation) |
+| Android TV | — | — | no browser found with a secure context; unsupported for now |
+
+The Firefox Windows caveat is platform-level: the pref only exposes HEVC if
+the OS/FFmpeg side has a decoder. Edge follows the Windows Media Foundation
+HEVC extension (paid in many regions). Neither is a player limitation; both
+fall back to the WASM decoder when the source is small enough.
+
 ## Software fallbacks
 
 When WebCodecs is missing or a codec is unsupported, the player can use
