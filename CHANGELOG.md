@@ -25,8 +25,8 @@ breaking changes.
 
 ### Tests
 
-- 157 unit tests (benchmark report helpers); 247 E2E checks with 4 skipped
-  in the latest headless run (audio device unavailable).
+- 157 unit tests (benchmark report helpers); 247/247 E2E checks
+  (+3 skipped: headless audio).
 
 ## [0.1.2] — 2026-12-12
 
