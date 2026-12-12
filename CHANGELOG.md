@@ -4,6 +4,21 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.1.2] — 2026-12-12
+
+### Fixed
+
+- **4K-class sources keep a shallow packet read-ahead (60 packets).** The
+  240/480-packet target kept the demux far ahead of playback on a heavy
+  source and starved the audio refill, producing bursts of stale frames and
+  an occasional fallback. Normal sources keep 240 packets for remote-stall
+  resilience (Bad Apple). The decoder log now shows `queue N`.
+
+### Tests
+
+- 151 unit tests (packet-queue policy case added), 247 E2E checks
+  (+3 skips).
+
 ## [0.1.1] — 2026-12-11
 
 ### Fixed
@@ -70,5 +85,6 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.1.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.2
 [0.1.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.1
 [0.1.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.0
