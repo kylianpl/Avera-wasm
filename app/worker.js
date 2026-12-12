@@ -1,5 +1,11 @@
 import { RingBuffer } from "./libs/ringbuf.js";
-import { canAutoSoftwareFallback, isHeavyVideoSource, stallWindowMs } from "./video-fallback-policy.js";
+import {
+  isHeavyVideoSource,
+  canAutoSoftwareFallback,
+  stallWindowMs,
+  packetQueueTarget,
+  PACKET_QUEUE_DEFAULT,
+} from "./video-fallback-policy.js";
 import * as LibAVJSWebCodecs from "../packages/wc-bridge/src/bridge.js";
 import { parseSrtPacket, parseAssPacket, parseAssStyledPacket, parseTx3gSample, packetToCue, sanitizeAssHeader } from "../packages/sub-decode/src/index.js";
 import { hdrMode, toWebCodecsColorSpace } from "../packages/color-meta/src/index.js";
@@ -87,9 +93,11 @@ class MediaWorker {
     this.FRAME_BUFFER_TARGET_SIZE = 5;
     // Read-ahead target. 60 packets (~2 s of video) was too small for a
     // remote read that stalls for seconds (Bad Apple: readRpc 3.3 s, queues
-    // dropped to 0, video fell 4.6 s behind audio). 480 packets gives ~8 s
-    // at 60 fps / ~16 s at 30 fps; the byte cap below still bounds 4K memory.
-    this.PACKET_QUEUE_MIN_SIZE = 480;
+    // dropped to 0, video fell 4.6 s behind audio). Normal sources use 240
+    // (~4-8 s); 4K-class sources use 60 so the demux does not run far ahead
+    // and starve the audio refill (seen on 4K BBB). The byte cap below still
+    // bounds memory.
+    this.PACKET_QUEUE_MIN_SIZE = PACKET_QUEUE_DEFAULT;
     this.PACKET_QUEUE_MAX_BYTES = 16 * 1024 * 1024;
     this.PACKET_QUEUE_BYTES_VIDEO = 0;
     this.PACKET_QUEUE_BYTES_AUDIO = 0;
@@ -117,6 +125,7 @@ class MediaWorker {
     this._stallRecovering = false;
     this._heavyVideo = false;
     this._heavyStallNotified = false;
+    this.PACKET_QUEUE_MIN_SIZE = PACKET_QUEUE_DEFAULT;
     // User A/V calibration (ms): negative shows video earlier, positive later.
     this.avOffsetMs = 0;
     // Fallback FIFO for decoded samples that do not fit in
@@ -418,6 +427,7 @@ class MediaWorker {
     this._stallRecovering = false;
     this._heavyVideo = false;
     this._heavyStallNotified = false;
+    this.PACKET_QUEUE_MIN_SIZE = PACKET_QUEUE_DEFAULT;
     this.clearPacketQueues();
     this.audioPrerollTargetSeconds = null;
     this.pausedVideoTime = 0;
@@ -563,6 +573,9 @@ class MediaWorker {
           };
         })
         .filter((c) => Number.isFinite(c.start) && c.start >= 0);
+      // Apply the read-ahead policy before the first refill: 4K-class
+      // sources use a shallow packet queue (see video-fallback-policy.js).
+      this.applyPacketQueuePolicy();
       self.postMessage({
         type: "initFinished",
         availableStreams: this.availableStreams,
@@ -1600,6 +1613,13 @@ class MediaWorker {
     }
   }
 
+  applyPacketQueuePolicy() {
+    const vs = this.availableStreams?.video?.find((v) => v.selected)
+      ?? this.availableStreams?.video?.[0];
+    this._heavyVideo = isHeavyVideoSource(vs?.width, vs?.height);
+    this.PACKET_QUEUE_MIN_SIZE = packetQueueTarget({ heavy: this._heavyVideo });
+  }
+
   announceVideoDecoder(mode, videoConfig, vs) {
     this.videoDecoderMode = mode;
     self.postMessage({
@@ -1635,9 +1655,10 @@ class MediaWorker {
     const vs = this.availableStreams.video.find(
       (v) => v.index === this.videoStreamIndex,
     );
-    // 4K-class sources are too heavy for the WASM software decoders: never
-    // switch to them automatically on a stall (the user can force it).
-    this._heavyVideo = isHeavyVideoSource(vs?.width, vs?.height);
+    // 4K-class sources are too heavy for the WASM software decoders and for
+    // a deep packet queue: never switch them to software automatically, and
+    // keep the read-ahead shallow (see video-fallback-policy.js).
+    this.applyPacketQueuePolicy();
     const forceFallbackVideo = this._forceFallback &&
       /^(avc1|avc3|hvc1|hev1|mp4v|h263|mjpeg|mpeg2video)/i.test(videoConfig.codec || "");
     if (webCodecsSupported && !forceFallbackVideo) {
@@ -1651,7 +1672,8 @@ class MediaWorker {
       console.info(
         `[video] ${videoConfig.codec} ${vs?.width ?? "?"}x${vs?.height ?? "?"}` +
           ` → WebCodecs (${this._forceSW ? "software forced" : "HW preferred"}),` +
-          ` frame max ${this.frameBufferMax()}, decQ max ${this.decoderQueueMax()}`,
+          ` frame max ${this.frameBufferMax()}, decQ max ${this.decoderQueueMax()},` +
+          ` queue ${this.PACKET_QUEUE_MIN_SIZE}`,
       );
       if (this._heavyVideo && !this._forceSW) {
         console.warn(

@@ -5,7 +5,10 @@ import {
   isHeavyVideoSource,
   canAutoSoftwareFallback,
   stallWindowMs,
+  packetQueueTarget,
   HEAVY_PIXEL_THRESHOLD,
+  PACKET_QUEUE_DEFAULT,
+  PACKET_QUEUE_HEAVY,
 } from "../app/video-fallback-policy.js";
 
 describe("video fallback policy", () => {
@@ -37,5 +40,13 @@ describe("video fallback policy", () => {
     assert.equal(stallWindowMs({ heavy: true, previousStalls: 1 }), 8000);
     assert.equal(stallWindowMs({ heavy: false, previousStalls: 0 }), 6000);
     assert.equal(stallWindowMs({ heavy: false, previousStalls: 1 }), 4000);
+  });
+
+  it("uses a shallow packet queue for heavy sources", () => {
+    assert.equal(packetQueueTarget({ heavy: true }), PACKET_QUEUE_HEAVY);
+    assert.equal(packetQueueTarget({ heavy: false }), PACKET_QUEUE_DEFAULT);
+    assert.ok(PACKET_QUEUE_HEAVY < PACKET_QUEUE_DEFAULT);
+    assert.equal(PACKET_QUEUE_HEAVY, 60);
+    assert.equal(PACKET_QUEUE_DEFAULT, 240);
   });
 });

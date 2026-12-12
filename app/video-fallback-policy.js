@@ -25,3 +25,14 @@ export function stallWindowMs({ heavy, previousStalls }) {
   if (heavy) return previousStalls > 0 ? 8000 : 10000;
   return previousStalls > 0 ? 4000 : 6000;
 }
+
+// Packet-queue read-ahead target. 60 packets (~2 s of video) was too small
+// for a remote read that stalls for seconds (Bad Apple), but a deep queue on
+// a 4K source keeps the demux far ahead and starves the audio refill. Keep
+// the larger target for normal sources and a shallow one for 4K-class.
+export const PACKET_QUEUE_DEFAULT = 240;
+export const PACKET_QUEUE_HEAVY = 60;
+
+export function packetQueueTarget({ heavy }) {
+  return heavy ? PACKET_QUEUE_HEAVY : PACKET_QUEUE_DEFAULT;
+}
