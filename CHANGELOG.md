@@ -4,6 +4,30 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.1.3] — 2026-12-12
+
+### Added
+
+- **Device benchmark page** (`app/benchmark.html`): browser/OS/GPU and codec
+  capabilities, WebCodecs encode/decode, WebGL2/WebGPU/Canvas2D
+  upload/render, offline audio, optional libass subtitle rendering, memory,
+  and the last player counters.
+- The report is previewed locally and can be downloaded/copied; sending is
+  opt-in (consent checkbox) and goes to `POST /api/benchmark`, configured in
+  `app/benchmark-config.js`. It contains no media URLs, cookies, or
+  credentials.
+- `server.mjs` stores consented reports under `benchmarks/` (JSON, mode
+  0600, 256 KiB cap, basic rate limit).
+- The player keeps a URL-free last-stats snapshot in `sessionStorage` for the
+  benchmark report.
+- Links to the benchmark page from the settings menu and the troubleshooting
+  page.
+
+### Tests
+
+- 157 unit tests (benchmark report helpers); 247 E2E checks with 4 skipped
+  in the latest headless run (audio device unavailable).
+
 ## [0.1.2] — 2026-12-12
 
 ### Fixed
@@ -85,6 +109,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.1.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.3
 [0.1.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.2
 [0.1.1]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.1
 [0.1.0]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.1.0

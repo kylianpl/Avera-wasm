@@ -17,3 +17,7 @@ node_modules/
 # Demo release artifact + demo-only sample list
 /dist/
 /samples.demo.json
+
+# Benchmark reports collected by `server.mjs` (never commit: they contain
+# device data)
+/benchmarks/

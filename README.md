@@ -50,6 +50,18 @@ The Rust demux WASM is optional (the app falls back to the JS demux). To
 build it, install Rust with the `wasm32-unknown-unknown` target plus
 `wasm-pack`, then run `tools/build-demux-wasm.sh`.
 
+## Benchmark / device report
+
+[`app/benchmark.html`](./app/benchmark.html) runs synthetic WebCodecs,
+render/upload, audio and libass benchmarks and collects the browser/GPU/codec
+capabilities. Nothing is sent automatically: the report is previewed locally
+and can be downloaded, copied, or sent only after an explicit consent
+checkbox. `server.mjs` stores consented reports under `benchmarks/` through
+`POST /api/benchmark` (override the directory with `BENCHMARK_DIR`); the
+endpoint is configured in
+[`app/benchmark-config.js`](./app/benchmark-config.js). The report contains
+no media URLs, cookies, or credentials.
+
 ## Status
 
 `v0.1.0` is the first public beta. It targets **Chromium and Firefox on

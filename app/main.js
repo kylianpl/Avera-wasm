@@ -326,6 +326,39 @@ document.addEventListener("DOMContentLoaded", async function () {
     );
   }
 
+  let lastStatsRememberAt = 0;
+  function rememberStats(st) {
+    // Keep a small, URL-free snapshot for the benchmark page (local only).
+    const t = performance.now();
+    if (t - lastStatsRememberAt < 5000) return;
+    lastStatsRememberAt = t;
+    try {
+      const keep = {
+        at: new Date().toISOString(),
+        vDec: st.vDec ?? null,
+        vQ: st.vQ ?? null,
+        aQ: st.aQ ?? null,
+        vBuf: st.vBuf ?? null,
+        frameMax: st.frameMax ?? null,
+        decQ: st.decQ ?? null,
+        ringSecs: st.ringSecs ?? null,
+        ringMin: st.ringMin ?? null,
+        aRefillMs: st.aRefillMs ?? null,
+        readRpcMs: st.readRpcMs ?? null,
+        readRpcs: st.readRpcs ?? null,
+        staleDropped: st.staleDropped ?? null,
+        lateDropped: st.lateDropped ?? null,
+        vFed: st.vFed ?? null,
+        vOut: st.vOut ?? null,
+        aFed: st.aFed ?? null,
+        aOut: st.aOut ?? null,
+        avDriftMs: st.avDriftMs ?? null,
+        staleClock: st.staleClock ?? null,
+      };
+      localStorage.setItem("avera.lastPlayback", JSON.stringify(keep));
+    } catch {}
+  }
+
   function startStatsTimer() {
     if (!DEBUG_STATS || statsTimerId) return;
     statsTimerId = setInterval(() => {
@@ -2320,6 +2353,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   worker.onmessage = async function (e) {
     if (e.data.type === "statsReport") {
       window.__avStats = e.data;
+      rememberStats(e.data);
       recordStatsSample(e.data);
       if (statsPanel?.classList.contains("open")) renderStatsPanel();
       if (window.__statsResolve) {

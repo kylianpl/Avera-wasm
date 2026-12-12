@@ -4,6 +4,8 @@
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { readFileSync, statSync, createReadStream } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { extname, join, normalize, sep } from "node:path";
 
 const argv = (k, d) => {
@@ -13,6 +15,8 @@ const argv = (k, d) => {
 const port = Number(argv("--port", 8899));
 const useTls = argv("--tls", null) !== null;
 const ROOT = new URL(".", import.meta.url).pathname;
+const BENCH_DIR = process.env.BENCHMARK_DIR || join(ROOT, "benchmarks");
+const lastBenchPost = new Map(); // IP -> timestamp (basic spam guard)
 const MIME = {
   ".js": "text/javascript", ".mjs": "text/javascript", ".html": "text/html",
   ".json": "application/json", ".mkv": "video/x-matroska", ".webm": "video/webm",
@@ -23,13 +27,50 @@ const MIME = {
   ".webp": "image/webp",
 };
 
-const handler = (req, res) => {
+const handler = async (req, res) => {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Accept-Ranges", "bytes");
   try {
     const url = new URL(req.url, "http://x");
+    // Benchmark reports: append-only JSON files, explicit consent on the page.
+    if (req.method === "POST" && url.pathname === "/api/benchmark") {
+      const ip = req.socket.remoteAddress ?? "unknown";
+      let total = 0;
+      const chunks = [];
+      for await (const chunk of req) {
+        total += chunk.length;
+        if (total > 256 * 1024) {
+          res.writeHead(413, { "Content-Type": "text/plain" }).end("report too large");
+          return;
+        }
+        chunks.push(chunk);
+      }
+      let data = null;
+      try { data = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
+      if (!data || typeof data !== "object" || data.schema !== 1) {
+        res.writeHead(400, { "Content-Type": "text/plain" }).end("not a benchmark report");
+        return;
+      }
+      if (Date.now() - (lastBenchPost.get(ip) ?? 0) < 5000) {
+        res.writeHead(429, { "Content-Type": "text/plain" }).end("too many reports");
+        return;
+      }
+      lastBenchPost.set(ip, Date.now());
+      await mkdir(BENCH_DIR, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const file = join(BENCH_DIR, `${stamp}-${randomUUID()}.json`);
+      await writeFile(
+        file,
+        JSON.stringify({ receivedAt: new Date().toISOString(), report: data }, null, 2) + "\n",
+        { mode: 0o600 },
+      );
+      console.log(`[benchmark] stored ${file}`);
+      res.writeHead(201, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ ok: true }));
+      return;
+    }
     let p = normalize(join(ROOT, decodeURIComponent(url.pathname)));
     if (!p.startsWith(ROOT)) { res.writeHead(403).end(); return; }
     let st = null;
