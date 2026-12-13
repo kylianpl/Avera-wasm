@@ -89,7 +89,9 @@ class MediaWorker {
     this.DECODER_QUEUE_SIZE_MAX = 24; // deep decoder queue (~1s): decoders
     // that emit in bursts get stuck when fed bit by bit
     // (observed: 3/s capped at 5, 145/s in flood). Presentation (due/stale)
-    // sorts outputs; no artificial freshness gate here.
+    // sorts outputs; no artificial freshness gate here. This target counts
+    // frames already buffered PLUS decode requests in flight, so a decoder
+    // cannot run ahead of the display (see feedVideoDecoderInternal).
     this.FRAME_BUFFER_TARGET_SIZE = 5;
     // Phones/tablets have much less memory headroom: a 4K VideoFrame is
     // ~13.5 MiB, so the desktop caps (11 buffered + 4 in the decoder) can
@@ -107,6 +109,12 @@ class MediaWorker {
     this.PACKET_QUEUE_BYTES_AUDIO = 0;
 
     this.videoFrameBuffer = [];
+    // Decode requests submitted to WebCodecs but not yet output. On Android
+    // decodeQueueSize drops as soon as MediaCodec accepts the input, so it
+    // does not reflect the codec's internal pipeline (2 in Blink + several
+    // input/output buffers in MediaCodec). Without this, feeding runs far
+    // ahead and the frame buffer overflows in bursts.
+    this._videoDecodeInFlight = 0;
     this.videoFillInProgress = false;
     this.audioFillInProgress = false;
     this.queueFillInProgress = false;
@@ -328,6 +336,7 @@ class MediaWorker {
         self.postMessage({          type: "statsReport",
           vFed: this._vFed ?? 0,
           vOut: this._vOut ?? 0,
+          decInFlight: this._videoDecodeInFlight ?? 0,
           rv: {
             calls: this._rvCalls ?? 0,
             empty: this._rvEmpty ?? 0,
@@ -338,6 +347,11 @@ class MediaWorker {
             inFlight: this._rvInFlight ?? 0,
             posted: this._rvPosted ?? 0,
             stale: this._rvStale ?? 0,
+            leadN: this._rvLeadN ?? 0,
+            leadAvgMs: this._rvLeadN ? Math.round((this._rvLeadSum / this._rvLeadN) / 100) / 10 : null,
+            leadMaxMs: this._rvLeadMax != null ? Math.round(this._rvLeadMax / 100) / 10 : null,
+            leadMinMs: this._rvLeadMin != null ? Math.round(this._rvLeadMin / 100) / 10 : null,
+            frozen: !!this._clockFrozen,
           },
           vQ: this.videoPacketQueue.length,
           vQBytes: this.PACKET_QUEUE_BYTES_VIDEO,
@@ -813,10 +827,12 @@ class MediaWorker {
   closeVideoFrames() {
     this.videoFrameBuffer.forEach((frame) => frame.close());
     this.videoFrameBuffer = [];
+    this._videoDecodeInFlight = 0;
     this.postRenderClear();
   }
 
   async resetDecodersForSeek() {
+    this._videoDecodeInFlight = 0;
     if (this.WCVideoDecoder && this.WCVideoDecoder.state === "configured") {
       this.WCVideoDecoder.reset();
       if (this.videoConfig) this.WCVideoDecoder.configure(this.videoConfig);
@@ -1187,6 +1203,7 @@ class MediaWorker {
     this.clearPacketQueues();
     this.videoFrameBuffer.forEach((frame) => frame.close());
     this.videoFrameBuffer = [];
+    this._videoDecodeInFlight = 0;
     this.postRenderClear();
     if (this.ringbuffer) {
       this.ringbuffer.pop(new Float32Array(this.ringbuffer.available_read()));
@@ -1622,6 +1639,7 @@ class MediaWorker {
     this.PACKET_QUEUE_BYTES_VIDEO = 0;
     this.videoFrameBuffer.forEach((frame) => frame.close());
     this.videoFrameBuffer = [];
+    this._videoDecodeInFlight = 0;
     this.postRenderClear();
   }
 
@@ -2460,7 +2478,10 @@ class MediaWorker {
       if (!this.videoUseWebCodecs && !this.VideoDecoderCodecContext) {
         return;
       }
-      if (this.videoFrameBuffer.length > this.FRAME_BUFFER_TARGET_SIZE) {
+      if (
+        this.videoFrameBuffer.length + (this._videoDecodeInFlight ?? 0) >=
+        this.FRAME_BUFFER_TARGET_SIZE
+      ) {
         return;
       }
       if (
@@ -2471,7 +2492,10 @@ class MediaWorker {
         if (ep !== this.seekSerial) return; // seek in the meantime: stale packets
       }
       let packet = null;
-      while (this.videoFrameBuffer.length < this.FRAME_BUFFER_TARGET_SIZE) {
+      while (
+        this.videoFrameBuffer.length + (this._videoDecodeInFlight ?? 0) <
+        this.FRAME_BUFFER_TARGET_SIZE
+      ) {
         if (
           this.videoUseWebCodecs &&
           this.WCVideoDecoder &&
@@ -2501,7 +2525,13 @@ class MediaWorker {
             this.streams[this.videoStreamIndex],
           );
           this._vFed = (this._vFed ?? 0) + 1;
-          this.WCVideoDecoder.decode(new EncodedVideoChunk(chunk));
+          this._videoDecodeInFlight = (this._videoDecodeInFlight ?? 0) + 1;
+          try {
+            this.WCVideoDecoder.decode(new EncodedVideoChunk(chunk));
+          } catch (e) {
+            this._videoDecodeInFlight = Math.max(0, this._videoDecodeInFlight - 1);
+            throw e;
+          }
         } else {
           this._vFed = (this._vFed ?? 0) + 1;
           const frames = await this.libav.ff_decode_multi(
@@ -2541,6 +2571,7 @@ class MediaWorker {
       this._lastSentPts = null;
       this.videoFrameBuffer.forEach((f) => { try { f.close(); } catch {} });
       this.videoFrameBuffer = [];
+      this._videoDecodeInFlight = 0;
 
       const vs = this.availableStreams.video.find((v) => v.index === this.videoStreamIndex);
       const family = this.streams?.[this.videoStreamIndex]?.codecpar?.family;
@@ -2597,13 +2628,17 @@ class MediaWorker {
     return w > 0 && h > 0 ? w * h * 1.5 : 0;
   }
 
-  /** Memory cap of the frame buffer (4K desktop = 13.5 MiB → 11 frames;
-   * mobile budget is lower to avoid tab crashes on phones/tablets). */
+  /** Hard memory cap of the frame buffer (4K = 13.5 MiB/frame).
+   *
+   * This is a safety valve, not the primary backpressure: feeding is bounded
+   * by `videoFrameBuffer.length + _videoDecodeInFlight < target`, so normal
+   * occupancy is target-minus-in-flight (2-3 frames). The cap only has to
+   * absorb one render slot: mobile 80 MiB = 6 frames (target 5 + 1), desktop
+   * 320 MiB keeps headroom for unusual decoder bursts without crashing a
+   * phone tab. */
   frameBufferMax() {
     const b = this.frameBytes();
     if (!b) return this.FRAME_BUFFER_TARGET_SIZE + 8;
-    // Desktop 4K bursts need room: 12 frames (160 MiB) overflowed before
-    // the renderer could post them, dropping ~9-15 fps. 320 MiB ~= 23 frames.
     const budget = this._mobile ? 80 : 320;
     return Math.max(
       this.FRAME_BUFFER_TARGET_SIZE,
@@ -2631,6 +2666,7 @@ class MediaWorker {
         "bufferVideoFrame called while seeking (output of video decoder)",
       );
     this._vOut = (this._vOut ?? 0) + 1;
+    if ((this._videoDecodeInFlight ?? 0) > 0) this._videoDecodeInFlight--;
     this._lastVOutT = performance.now();
     // No hard drop on input: when the software 4K decoder is slower
     // than real time, ALL frames are late and dropping them
@@ -2778,7 +2814,15 @@ class MediaWorker {
     // Allow up to one frame of lead: a 2 ms window is narrower than the
     // rAF interval (6.9 ms at 144 Hz), so the renderer missed due frames,
     // the buffer filled and the 12-frame cap dropped ~9-15 fps.
-    if (pts > currentTime + 16000) { this._rvEarly = (this._rvEarly ?? 0) + 1; return; } // µs (lead 16 ms)
+    if (pts > currentTime + 16000) {
+      this._rvEarly = (this._rvEarly ?? 0) + 1;
+      const lead = pts - currentTime;
+      this._rvLeadN = (this._rvLeadN ?? 0) + 1;
+      this._rvLeadSum = (this._rvLeadSum ?? 0) + lead;
+      this._rvLeadMax = Math.max(this._rvLeadMax ?? 0, lead);
+      this._rvLeadMin = Math.min(this._rvLeadMin ?? Infinity, lead);
+      return;
+    } // µs (lead 16 ms)
     // Backpressure: one 4K frame = 13.5 MiB. Without a cap, if the renderer
     // draws slower than we post, the MessagePort accumulates everything
     // (+750 MiB/s observed until crash): we keep ≤2 frames in flight.

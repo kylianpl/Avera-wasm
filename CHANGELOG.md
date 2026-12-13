@@ -4,6 +4,36 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.6] — 2026-12-13
+
+### Fixed
+
+- **Mobile 4K still dropped thousands of frames.** The decoder was fed from
+  `decodeQueueSize`, but Chromium's Android decoder reports a chunk as done
+  as soon as MediaCodec accepts it (`GetMaxDecodeRequests() == 2`; see
+  `media_codec_video_decoder.cc`), while MediaCodec keeps a deeper internal
+  input/output pipeline. The app therefore queued far ahead, the 6-frame
+  mobile buffer filled with future frames, and every new frame was dropped
+  from the tail (`lateDropped` ~40/s on Android). Feeding is now bounded by
+  `videoFrameBuffer.length + _videoDecodeInFlight`, i.e. chunks submitted but
+  not yet output, so the decoder cannot run ahead of the display. The 80 MiB
+  (6-frame) mobile cap is kept and now only acts as a safety valve: 5 frames
+  target + one render slot. The same backpressure also lowers the desktop
+  buffer from ~10 to ~2 frames (lower latency).
+- Add `decInFlight`, early-lead (`leadAvgMs`/`leadMaxMs`) and `frozen` to the
+  diagnostics so a future report shows whether the decoder or the clock is
+  ahead.
+
+### Tests
+
+- 159/159 unit tests, 247/247 E2E checks (+3 skipped).
+- Wayland/Chromium 4K (RX 6800): `vOut 1163`, `posted 1142`,
+  `lateDropped 0`, buffer 2/24.
+- Android-UA 4K emulation (448×998, DPR 2.25, 4× CPU throttle):
+  `vOut 1164`, `posted 1144`, `lateDropped 0`, buffer 2/6 (before:
+  `posted 343`, `lateDropped 817`, buffer 6/6, lead 88 ms avg / 658 ms max).
+  The same result holds for WebGL2, WebGPU and Canvas2D.
+
 ## [0.2.5] — 2026-12-13
 
 ### Fixed
@@ -270,6 +300,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.6]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.6
 [0.2.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.5
 [0.2.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.4
 [0.2.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.3
