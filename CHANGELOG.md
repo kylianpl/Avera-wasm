@@ -4,6 +4,39 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.9] — 2026-12-13
+
+### Added
+
+- **Opt-in threaded software HEVC decoder (#45).** A pthread-enabled
+  libde265 build (`packages/sw-decode/vendor/libde265-threaded/`, Emscripten
+  `-pthread`, bounded 4-worker pool) is selected by the new decoder controls
+  or `?hevcThreads=1..4` when the page is cross-origin isolated and
+  `SharedArrayBuffer` is available. The single-thread build remains the
+  default and the automatic fallback. Decoder microbenchmarks: 1080p 8-bit
+  36.5→98.8 fps (2.71×), 4K 10-bit 8.5→20.7 fps (2.44×) at 4 threads in
+  Chromium, pixel-identical output; 4K is still not real-time. See
+  `vendor/libde265-threaded/BUILD.md` for the recipe and browser requirements.
+- **Decoder controls in the player.** Video and audio can independently use
+  **WebCodecs HW**, **WebCodecs SW** or **WASM**. HEVC WASM exposes a
+  **0–4 thread** selector. Choices persist in localStorage and are also
+  available as `?vdec=hw|sw|wasm`, `?adec=hw|sw|wasm` and
+  `?hevcThreads=0..4`; changing a select reloads the player. The old
+  `?sw`/`?fallback` flags still work.
+- **Benchmark page: WASM HEVC threads.** A decoder-only microbenchmark
+  decodes the same 1080p HEVC access units with the single-thread module and
+  the 4-worker pthread build, excluding module load and warmup, and reports
+  decode fps + speedup. On the reference machine: 62→133–141 fps
+  (≈2.1–2.3×).
+
+### Tests
+
+- 160/160 unit tests, 286/286 E2E checks (+3 skipped).
+- New E2E decoder scenario: WebCodecs SW video + WASM audio, WASM HEVC with
+  2 worker threads, thread selector enabled/disabled states.
+- Benchmark run verified in Chromium: 1080p HEVC single-thread 62.2 fps,
+  4 threads 133–141 fps (≈2.1–2.3×).
+
 ## [0.2.8] — 2026-12-13
 
 ### Changed
@@ -56,18 +89,6 @@ breaking changes.
   volume wheel, PiP and existing playback paths unchanged.
 
 ## [0.2.6] — 2026-12-13
-
-### Added
-
-- **Opt-in threaded software HEVC decoder.** A pthread-enabled libde265
-  build (`packages/sw-decode/vendor/libde265-threaded/`, Emscripten
-  `-pthread`, bounded 4-worker pool) is selected with `?hevcThreads=1..4`
-  when the page is cross-origin isolated and `SharedArrayBuffer` is
-  available. The single-thread build remains the default and the automatic
-  fallback. Decoder microbenchmarks: 1080p 8-bit 36.5→98.8 fps (2.71×),
-  4K 10-bit 8.5→20.7 fps (2.44×) at 4 threads in Chromium, pixel-identical
-  output; 4K is still not real-time. See `vendor/libde265-threaded/BUILD.md`
-  for the recipe, browser requirements and player-pipeline results.
 
 ### Fixed
 
@@ -363,6 +384,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.9]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.9
 [0.2.8]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.8
 [0.2.7]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.7
 [0.2.6]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.6

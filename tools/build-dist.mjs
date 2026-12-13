@@ -87,6 +87,7 @@ const BENCH_FIXTURES = [
   "av-sync-10s.mkv",
   "mkv-sub-srt-ass.mkv",
   "hevc-sample.mkv",
+  "hevc-1080p-sample.mkv",
   "avi-h264-aac.avi",
   "ts-h264-aac.ts",
   "ogg-opus.ogg",

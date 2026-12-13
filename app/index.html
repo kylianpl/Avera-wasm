@@ -1041,10 +1041,33 @@
                     </div>
                     <div id="settingsPanel" class="overlay-popover" role="dialog" aria-label="Settings">
                         <div class="popover-title">Settings</div>
-                        <label class="menu-row" title="Force software (CPU) decoding instead of GPU. Workaround for the Firefox &lt;157 padded-H264/VA-API stretch bug.">
-                            <input type="checkbox" id="forceSW" />
-                            Software decoding
+                        <label class="menu-row" title="Video decoder. WebCodecs HW prefers the GPU; WebCodecs SW forces the browser's software decoder; WASM uses the bundled software decoders (HEVC via libde265).">
+                            Video decoder
+                            <select id="videoDecoder">
+                                <option value="hw">WebCodecs HW</option>
+                                <option value="sw">WebCodecs SW</option>
+                                <option value="wasm">WASM</option>
+                            </select>
                         </label>
+                        <label class="menu-row" title="Audio decoder. WebCodecs HW/SW use AudioDecoder; WASM uses the bundled FFmpeg/Opus decoders.">
+                            Audio decoder
+                            <select id="audioDecoder">
+                                <option value="hw">WebCodecs HW</option>
+                                <option value="sw">WebCodecs SW</option>
+                                <option value="wasm">WASM</option>
+                            </select>
+                        </label>
+                        <label class="menu-row" title="Number of libde265 pthread workers for WASM HEVC. Requires SharedArrayBuffer/COOP-COEP; falls back to single-thread when unavailable.">
+                            HEVC WASM threads
+                            <select id="hevcThreads">
+                                <option value="0">Single-thread</option>
+                                <option value="1">1 thread</option>
+                                <option value="2">2 threads</option>
+                                <option value="3">3 threads</option>
+                                <option value="4">4 threads</option>
+                            </select>
+                        </label>
+                        <p class="track-hint">Decoder changes reload the player.</p>
                         <label class="menu-row">Subtitle size
                             <select id="subtitleSize">
                                 <option value="0.85">Small</option>

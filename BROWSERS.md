@@ -112,8 +112,11 @@ single-thread build. Verified in Chromium 158 and Firefox (Playwright
 1543): 1080p 8-bit decoder throughput ~2.7× at 4 threads and 4K 10-bit
 ~2.4×, with pixel-identical output, but 4K remains below real-time
 (20–21 fps decoder-only). The default stays single-thread until the build is
-validated on GPU-backed Chrome/Edge and Safari/mobile. See the vendor
-`BUILD.md` for the recipe, worker-pool size and full benchmark table.
+validated on GPU-backed Chrome/Edge and Safari/mobile. The player's
+Settings menu exposes WebCodecs HW / WebCodecs SW / WASM per video and audio,
+plus a 0–4 HEVC WASM thread selector; the benchmark page has a decoder-only
+1080p single-vs-multi-thread run. See the vendor `BUILD.md` for the recipe,
+worker-pool size and full benchmark table.
 
 ## In-player troubleshooting page
 

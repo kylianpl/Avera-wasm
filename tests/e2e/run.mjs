@@ -267,6 +267,10 @@ async function statsFrom(page) {
       fps: lag.length ? lag[lag.length - 1].fps : null,
       captureFrames: window.__capture?.frames ?? 0,
       vDec: last.vDec ?? null,
+      vDecMode: last.vDecMode ?? null,
+      vDecAccel: last.vDecAccel ?? null,
+      aDec: last.aDec ?? null,
+      aDecMode: last.aDecMode ?? null,
     };
   });
 }
@@ -1211,6 +1215,59 @@ async function scenarioMobile(browser, name) {
   return { ui, afterTap, fs };
 }
 
+async function scenarioDecoders(browser, name) {
+  console.log(`\n== [${name}] Decoder selection controls`);
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+  const page = await ctx.newPage();
+  const logs = [];
+  const errors = [];
+  page.on("console", (m) => {
+    logs.push(m.text());
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(INIT);
+
+  await openPlayer(page, FIX("av-sync-10s.mkv"), "&capture=1&vdec=sw&adec=wasm");
+  const ui1 = await page.evaluate(() => ({
+    video: document.getElementById("videoDecoder").value,
+    audio: document.getElementById("audioDecoder").value,
+    threads: document.getElementById("hevcThreads").value,
+    threadsDisabled: document.getElementById("hevcThreads").disabled,
+  }));
+  check("decoders: query selects WebCodecs SW video", ui1.video === "sw", ui1.video);
+  check("decoders: query selects WASM audio", ui1.audio === "wasm", ui1.audio);
+  check("decoders: HEVC threads disabled outside WASM video", ui1.threadsDisabled === true, String(ui1.threadsDisabled));
+  await play(page);
+  await page.waitForTimeout(1200);
+  const st1 = await statsFrom(page);
+  check("decoders: video uses WebCodecs SW", st1.vDecMode === "sw" && st1.vDecAccel === "prefer-software",
+    `${st1.vDecMode}/${st1.vDecAccel}`);
+  check("decoders: audio uses WASM", st1.aDecMode === "wasm", String(st1.aDecMode));
+  check("decoders: frames decode", st1.vOut > 0 && st1.aOut > 0, `vOut=${st1.vOut} aOut=${st1.aOut}`);
+
+  logs.length = 0;
+  await openPlayer(page, FIX("hevc-sample.mkv"), "&capture=1&vdec=wasm&hevcThreads=2");
+  const ui2 = await page.evaluate(() => ({
+    video: document.getElementById("videoDecoder").value,
+    threads: document.getElementById("hevcThreads").value,
+    threadsDisabled: document.getElementById("hevcThreads").disabled,
+  }));
+  check("decoders: WASM video + 2 threads selected", ui2.video === "wasm" && ui2.threads === "2",
+    `${ui2.video}/${ui2.threads}`);
+  check("decoders: HEVC threads enabled for WASM video", ui2.threadsDisabled === false, String(ui2.threadsDisabled));
+  await play(page);
+  await page.waitForTimeout(1800);
+  const st2 = await statsFrom(page);
+  check("decoders: HEVC uses WASM", st2.vDecMode === "wasm", String(st2.vDecMode));
+  check("decoders: threaded libde265 active", logs.some((l) => /libde265: 2 worker threads/.test(l)),
+    logs.filter((l) => /libde265|thread/i.test(l)).slice(0, 2).join(" | "));
+  check("decoders: HEVC frames decode", st2.vOut > 0, `vOut=${st2.vOut}`);
+  check("decoders: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return { st1, st2 };
+}
+
 async function scenarioPlayback(browser, name) {
   console.log(`\n== [${name}] playback + seek + rate (beta-60s.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
@@ -1575,6 +1632,7 @@ for (const name of BROWSERS) {
     if (SCENARIO === "all" || SCENARIO === "nosab") entry.nosab = await scenarioNoSab(browser, name);
     if (SCENARIO === "all" || SCENARIO === "ui") entry.ui = await scenarioUi(browser, name);
     if (name === "chromium" && (SCENARIO === "all" || SCENARIO === "mobile")) entry.mobile = await scenarioMobile(browser, name);
+    if (name === "chromium" && (SCENARIO === "all" || SCENARIO === "decoders")) entry.decoders = await scenarioDecoders(browser, name);
     if (SCENARIO === "all" || SCENARIO === "playback") entry.playback = await scenarioPlayback(browser, name);
     if (SCENARIO === "all" || SCENARIO === "hdr") entry.hdr = await scenarioHdr(browser, name);
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);

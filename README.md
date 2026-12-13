@@ -24,6 +24,9 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 - **Bitmap subtitles** PGS and VobSub via FFmpeg/WASM
 - **OS integration**: Media Session metadata/controls (media keys, lock
   screens, notifications) and Screen Wake Lock during playback
+- **Decoder controls**: WebCodecs HW/SW or WASM independently for video and
+  audio; HEVC WASM thread count (0–4); benchmark page compares single vs
+  multi-thread libde265
 - **Mobile touch UI**: tap-to-show controls (no accidental pause), mute
   instead of the OS volume slider, landscape fullscreen orientation lock
 - **Overlay controls** with 5 s auto-hide + cursor hiding, a pinned

@@ -777,14 +777,65 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   // Beta: ?src=<url> adds/selects a local source
   const srcParam = new URLSearchParams(location.search).get("src");
-  // HEVC software-decoder worker count (?hevcThreads=1..4; 0 = single-thread
-  // vendor build). Threads need cross-origin isolation + SharedArrayBuffer;
-  // the decode worker falls back to single-thread when unavailable.
-  const HEVC_THREADS = (() => {
-    const raw = new URLSearchParams(location.search).get("hevcThreads");
-    const n = Math.floor(Number(raw));
-    return raw != null && Number.isFinite(n) && n > 0 ? Math.min(4, n) : 0;
+  // Decoder preferences. Video/audio can independently use WebCodecs HW,
+  // WebCodecs SW or the WASM fallback; HEVC WASM can use 0 (single-thread)
+  // to 4 pthread workers. URL parameters win over persisted UI choices.
+  const decoderQs = new URLSearchParams(location.search);
+  const DECODER_MODES = new Set(["hw", "sw", "wasm"]);
+  const detectOldFirefoxSW = () => {
+    try {
+      const ua = navigator.userAgent;
+      if (!/Firefox\/\d+/.test(ua)) return false;
+      const m = ua.match(/(?:rv|Firefox)[:/](\d+)/);
+      const v = m ? parseInt(m[1], 10) : 999;
+      return /Linux/.test(ua) && v < 157;
+    } catch {
+      return false;
+    }
+  };
+  const storedDecoderMode = (key) => {
+    try {
+      const value = localStorage.getItem(key);
+      return DECODER_MODES.has(value) ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  const queryDecoderMode = (key) => {
+    const value = decoderQs.get(key);
+    return DECODER_MODES.has(value) ? value : null;
+  };
+  const nowasm = decoderQs.get("nowasm") === "1";
+  const legacyForceSW = (() => {
+    try { return localStorage.getItem("forceSW"); } catch { return null; }
   })();
+  let videoDecoderMode =
+    queryDecoderMode("vdec") ??
+    (decoderQs.get("sw") === "1" ? "sw" :
+      decoderQs.get("sw") === "0" ? "hw" :
+      storedDecoderMode("avera.videoDecoder") ??
+      (legacyForceSW === "1" ? "sw" :
+        legacyForceSW === "0" ? "hw" :
+        detectOldFirefoxSW() ? "sw" : "hw"));
+  let audioDecoderMode =
+    queryDecoderMode("adec") ??
+    (storedDecoderMode("avera.audioDecoder") ?? "hw");
+  if (nowasm && videoDecoderMode === "wasm") videoDecoderMode = "hw";
+  if (nowasm && audioDecoderMode === "wasm") audioDecoderMode = "hw";
+  const clampThreads = (value) => {
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) ? Math.min(4, Math.max(0, n)) : 0;
+  };
+  let hevcThreads = (() => {
+    const raw = decoderQs.get("hevcThreads");
+    if (raw != null) return clampThreads(raw);
+    try { return clampThreads(localStorage.getItem("avera.hevcThreads")); } catch { return 0; }
+  })();
+  if (nowasm) hevcThreads = 0;
+  const VIDEO_DECODER_MODE = videoDecoderMode;
+  const AUDIO_DECODER_MODE = audioDecoderMode;
+  const HEVC_THREADS = hevcThreads;
+  const forceSW = VIDEO_DECODER_MODE === "sw";
   try {
     if (srcParam) {
       const sel = byId("video");
@@ -1029,6 +1080,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       wasm: new URLSearchParams(location.search).get("nowasm") !== "1",
       forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
       hevcThreads: HEVC_THREADS,
+      videoDecoderMode: VIDEO_DECODER_MODE,
+      audioDecoderMode: AUDIO_DECODER_MODE,
     });
   renderWorker.postMessage({ type: "clear" });
   void loadStoryboardFor(event.target.value);
@@ -1377,6 +1430,9 @@ document.addEventListener("DOMContentLoaded", async function () {
         playing: !!isPlaying,
         avOffsetMs: Number(avOffset?.value) || 0,
         forceSW: !!forceSW,
+        videoDecoderMode: st.vDecMode ?? VIDEO_DECODER_MODE,
+        audioDecoderMode: st.aDecMode ?? AUDIO_DECODER_MODE,
+        hevcThreads: HEVC_THREADS,
         forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
         version: window.__demoVersion?.version ?? null,
         commit: window.__demoVersion?.commit ?? null,
@@ -2838,38 +2894,56 @@ document.addEventListener("DOMContentLoaded", async function () {
   const wantWasm = new URLSearchParams(location.search).get("nowasm") !== "1";
   // Renderer choice (diagnostic/workaround): ?render=webgl|canvas2d|webgpu
   const renderPref = new URLSearchParams(location.search).get("render") ?? "";
-  // Firefox bug #2054811 workaround (VA-API stretching on padded H264,
-  // fixed in branch 157): force software decoding. Priority: ?sw=1/0, then
-  // persisted user choice, then auto-detect (Firefox Linux <157).
-  const qs = new URLSearchParams(location.search);
-  const detectOldFirefoxSW = () => {
-    try {
-      const ua = navigator.userAgent;
-      if (!/Firefox\/\d+/.test(ua)) return false;
-      const m = ua.match(/(?:rv|Firefox)[:/](\d+)/);
-      const v = m ? parseInt(m[1], 10) : 999;
-      return /Linux/.test(ua) && v < 157;
-    } catch {
-      return false;
+  // Decoder controls (settings panel). Changing a mode reloads the player:
+  // the worker opens the decoders during init, so a live switch would leave
+  // half-decoded state behind.
+  const videoDecoderSelect = byId("videoDecoder");
+  const audioDecoderSelect = byId("audioDecoder");
+  const hevcThreadsSelect = byId("hevcThreads");
+  if (videoDecoderSelect) videoDecoderSelect.value = VIDEO_DECODER_MODE;
+  if (audioDecoderSelect) audioDecoderSelect.value = AUDIO_DECODER_MODE;
+  if (hevcThreadsSelect) hevcThreadsSelect.value = String(HEVC_THREADS);
+  if (nowasm) {
+    for (const select of [videoDecoderSelect, audioDecoderSelect]) {
+      select?.querySelector('option[value="wasm"]')?.setAttribute("disabled", "");
+    }
+  }
+  const syncHevcThreadsControl = () => {
+    if (hevcThreadsSelect) {
+      hevcThreadsSelect.disabled = !videoDecoderSelect || videoDecoderSelect.value !== "wasm";
     }
   };
-  let forceSW;
-  if (qs.get("sw") === "1") forceSW = true;
-  else if (qs.get("sw") === "0") forceSW = false;
-  else {
-    const saved = localStorage.getItem("forceSW");
-    forceSW = saved !== null ? saved === "1" : detectOldFirefoxSW();
-  }
-  const swBox = byId("forceSW");
-  if (swBox) {
-    swBox.checked = forceSW;
-    swBox.addEventListener("change", () => {
-      localStorage.setItem("forceSW", swBox.checked ? "1" : "0");
-      location.reload(); // applied when the decoders are opened
-    });
-  }
+  syncHevcThreadsControl();
+  const applyDecoderControls = () => {
+    if (nowasm && (videoDecoderSelect?.value === "wasm" || audioDecoderSelect?.value === "wasm")) {
+      return;
+    }
+    try {
+      localStorage.setItem("avera.videoDecoder", videoDecoderSelect?.value ?? VIDEO_DECODER_MODE);
+      localStorage.setItem("avera.audioDecoder", audioDecoderSelect?.value ?? AUDIO_DECODER_MODE);
+      localStorage.setItem("avera.hevcThreads", hevcThreadsSelect?.value ?? String(HEVC_THREADS));
+      // Keep the old workaround key in sync for older links/settings.
+      localStorage.setItem("forceSW", videoDecoderSelect?.value === "sw" ? "1" : "0");
+    } catch {}
+    const url = new URL(location.href);
+    if (videoDecoderSelect) url.searchParams.set("vdec", videoDecoderSelect.value);
+    if (audioDecoderSelect) url.searchParams.set("adec", audioDecoderSelect.value);
+    if (hevcThreadsSelect) url.searchParams.set("hevcThreads", hevcThreadsSelect.value);
+    url.searchParams.delete("sw");
+    url.searchParams.delete("fallback");
+    location.href = url.href;
+  };
+  videoDecoderSelect?.addEventListener("change", () => {
+    syncHevcThreadsControl();
+    applyDecoderControls();
+  });
+  audioDecoderSelect?.addEventListener("change", applyDecoderControls);
+  hevcThreadsSelect?.addEventListener("change", applyDecoderControls);
   if (forceSW) {
-    console.log("[decode] software decoding forced (?sw=1 / toggle / auto Firefox<157) — workaround https://bugzilla.mozilla.org/show_bug.cgi?id=2054811");
+    console.log("[decode] video decoder = WebCodecs SW (manual or Firefox<157 workaround)");
+  }
+  if (HEVC_THREADS > 0) {
+    console.log(`[decode] HEVC WASM threads requested: ${HEVC_THREADS}`);
   }
   renderWorker.postMessage(
     {
@@ -2918,6 +2992,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       forceSW,
       forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
       hevcThreads: HEVC_THREADS,
+      videoDecoderMode: VIDEO_DECODER_MODE,
+      audioDecoderMode: AUDIO_DECODER_MODE,
       avOffset: Number(avOffset?.value) || 0,
       sabAvailable: HAS_SAB,
       rawFrames: new URLSearchParams(location.search).get("raw") === "1",

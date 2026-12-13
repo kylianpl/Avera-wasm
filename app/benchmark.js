@@ -733,6 +733,89 @@ async function benchDecodeAll() {
   return out;
 }
 
+// ---------------------------------------------------------------- WASM HEVC threads
+
+/** Decode the same HEVC access units repeatedly with the single-thread
+ *  libde265 module and with the 4-worker pthread build. This isolates the
+ *  decoder from playback/render pacing (a 640x360 clip is already real-time
+ *  in the player, so the pipeline numbers cannot show the thread gain). */
+async function benchWasmHevcThreads() {
+  const fixture = await fetchFixture("hevc-1080p-sample.mkv");
+  const [
+    { CompatLib, ff_init_demuxer_file, ff_read_frame_multi, AVERROR_EOF, AVMEDIA_TYPE_VIDEO },
+    { createHEVCSession },
+  ] = await Promise.all([
+    import("../packages/demux-compat/src/compat.js"),
+    import("../packages/sw-decode/src/index.js"),
+  ]);
+  const data = new Uint8Array(fixture.buf);
+  const lib = new CompatLib();
+  const name = "hevc-bench.mkv";
+  await lib.mkblockreaderdev(name, data.length);
+  lib.onblockread = async (filename, pos) => {
+    const start = Math.floor(pos / 1048576) * 1048576;
+    const end = Math.min(data.length, start + 1048576);
+    await lib.ff_block_reader_dev_send(name, start, data.subarray(start, end));
+  };
+  const [session, streams] = await ff_init_demuxer_file(lib, name);
+  const video = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO);
+  if (!video) throw new Error("HEVC fixture has no video stream");
+  const packets = [];
+  let eof = false;
+  while (!eof && packets.length < 20000) {
+    const [res, dict] = await ff_read_frame_multi(session, {}, { limit: 262144 });
+    if (res === AVERROR_EOF) { eof = true; break; }
+    if (res !== 0) break;
+    for (const p of dict[video.index] ?? []) packets.push(p);
+  }
+  if (!packets.length) throw new Error("HEVC fixture produced no packets");
+
+  const decodePass = async (requestedThreads, passes) => {
+    let actualThreads = 0;
+    const runOnce = async () => {
+      const ctx = await createHEVCSession(video.codecpar, { threads: requestedThreads });
+      actualThreads = Math.max(actualThreads, ctx.threads ?? 0);
+      let frames = 0;
+      for (const packet of packets) {
+        if (stopRequested) break;
+        frames += ctx.decode(packet.data, packet.pts).length;
+      }
+      if (!stopRequested) frames += ctx.flush().length;
+      ctx.destroy();
+      return frames;
+    };
+    await runOnce(); // warmup: module/worker-pool load, first-frame costs
+    const t0 = now();
+    let frames = 0;
+    let done = 0;
+    for (let i = 0; i < passes && !stopRequested; i++) {
+      frames += await runOnce();
+      done++;
+    }
+    const ms = now() - t0;
+    return {
+      requestedThreads,
+      threads: actualThreads,
+      passes: done,
+      frames,
+      ms: round(ms),
+      fps: round((frames * 1000) / Math.max(1, ms), 1),
+    };
+  };
+
+  const one = await decodePass(0, 2);
+  const four = await decodePass(4, 2);
+  return {
+    fixture: "hevc-1080p-sample.mkv",
+    width: video.width ?? video.codecpar?.width ?? null,
+    height: video.height ?? video.codecpar?.height ?? null,
+    accessUnits: packets.length,
+    one,
+    four,
+    speedup: one.fps > 0 ? round(four.fps / one.fps, 2) : null,
+  };
+}
+
 // ---------------------------------------------------------------- audio
 
 async function benchAudio() {
@@ -940,6 +1023,8 @@ async function runPlayerFixture(fixture) {
       samples.push({
         mt: last.mt ?? null,
         av: last.av ?? st?.avDriftMs ?? null,
+        vo: last.vo ?? st?.vOut ?? null,
+        vf: last.vf ?? st?.vFed ?? null,
         vq: last.vq ?? st?.vQ ?? null,
         aq: last.aq ?? st?.aQ ?? null,
         ring: last.ring ?? st?.ringSecs ?? null,
@@ -949,6 +1034,7 @@ async function runPlayerFixture(fixture) {
         dl: last.dl ?? st?.lateDropped ?? null,
         rpc: last.rpc ?? st?.readRpcMs ?? null,
         vDec: last.vdec ?? st?.vDec ?? null,
+        vDecMode: st?.vDecMode ?? null,
         fps: last.fps ?? w.__renderStats?.fps ?? null,
         subMode: sub.mode ?? null,
         subPkts: st?.subPkts ?? null,
@@ -969,15 +1055,22 @@ async function runPlayerFixture(fixture) {
       if (b && !b.classList.contains("paused")) b.click();
     } catch {}
     const finalSample = samples[samples.length - 1] ?? {};
+    const elapsedSec = Math.max(0.001, (now() - started) / 1000);
+    const decoded = finalSample.vo ?? snapshot?.video?.out ?? null;
     return {
       id: fixture.id,
       file: fixture.file,
       bytes: buf.byteLength,
       query: fixture.query || "",
       decoder: finalSample.vDec ?? snapshot?.video?.decoder ?? null,
+      decoderMode: finalSample.vDecMode ?? null,
       demuxKind: snapshot?.source?.kind ?? null,
       fps: finalSample.fps ?? snapshot?.render?.fps ?? null,
+      decoded,
+      elapsedSec: round(elapsedSec, 2),
+      decodeFps: decoded != null ? round(decoded / elapsedSec, 1) : null,
       drops: finalSample.ds ?? null,
+      late: finalSample.dl ?? null,
       ring: finalSample.ring ?? null,
       readRpcMs: finalSample.rpc ?? null,
       samples,
@@ -1152,6 +1245,33 @@ function renderResults() {
         <table><thead><tr><th>Clip</th><th>Size</th><th>Encode</th><th>HW decode</th><th>HW</th><th>SW decode</th><th>SW</th></tr></thead><tbody>${rows}</tbody></table>
       </div>`);
   }
+  if (benchmarks?.wasmHevc) {
+    const w = benchmarks.wasmHevc;
+    if (w.error) {
+      cards.push(`
+        <div class="card">
+          <h2>WASM HEVC decoder threads</h2>
+          <p class="bad">${escaped(w.error)}</p>
+        </div>`);
+    } else {
+      const rows = [w.one, w.four].filter(Boolean).map((r) =>
+        `<tr><td>${r.requestedThreads === 0 ? "Single-thread" : `${escaped(r.requestedThreads)} threads`}</td><td>${escaped(r.threads ?? 0)}</td><td>${escaped(r.passes ?? "—")}</td><td>${escaped(r.frames ?? "—")}</td><td>${escaped(r.ms ?? "—")} ms</td><td>${escaped(r.fps ?? "—")} fps</td></tr>`).join("");
+      cards.push(`
+        <div class="card">
+          <h2>WASM HEVC decoder threads</h2>
+          <p class="muted">
+            Same ${escaped(w.accessUnits ?? "?")} HEVC access units
+            (${escaped(w.width ?? "?")}×${escaped(w.height ?? "?")}) decoded
+            repeatedly by libde265, excluding module load and first-frame
+            warmup. Single-thread uses the vendored single-thread module;
+            4 threads use the pthread build. Requires SharedArrayBuffer and
+            COOP/COEP for the threaded build.
+            <b>4T / 1T speedup: ${escaped(w.speedup ?? "—")}×</b>
+          </p>
+          <table><thead><tr><th>Mode</th><th>Active threads</th><th>Passes</th><th>Frames</th><th>Time</th><th>Decode</th></tr></thead><tbody>${rows}</tbody></table>
+        </div>`);
+    }
+  }
   if (benchmarks?.audio) {
     const a = benchmarks.audio.offlineRender;
     cards.push(`
@@ -1256,6 +1376,10 @@ async function runAll() {
     const audio = await benchAudio();
     if (stopRequested) throw new Error("stopped");
 
+    status("WASM HEVC thread benchmark…", 72);
+    const wasmHevc = await benchWasmHevcThreads().catch((e) => ({ error: String(e?.message ?? e) }));
+    if (stopRequested) throw new Error("stopped");
+
     let pipeline = [];
     if (els.pipeline?.checked) {
       status("Real-player pipeline (fixtures)…", 78);
@@ -1275,6 +1399,7 @@ async function runAll() {
       render,
       decode,
       audio,
+      wasmHevc,
       pipeline,
       subtitles,
       memory: collectMemory(),
@@ -1291,7 +1416,7 @@ async function runAll() {
       status("Stopped.", null);
       log("Stopped.");
       if (environment) {
-        benchmarks = { render: [], decode: [], audio: null, pipeline: [], subtitles: [], memory: collectMemory(), lastPlayback: readLastPlayback() };
+        benchmarks = { render: [], decode: [], audio: null, wasmHevc: null, pipeline: [], subtitles: [], memory: collectMemory(), lastPlayback: readLastPlayback() };
         buildReport();
         renderResults();
         updatePreview();

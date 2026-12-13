@@ -68,13 +68,17 @@ class MediaWorker {
     this.audioUseWebCodecs = false;
     this.videoUseWebCodecs = false;
     this._sabAvailable = true;
-    this._hevcThreads = 0; // ?hevcThreads=0..4: libde265 pthread build (opt-in)
+    this._hevcThreads = 0; // 0..4: libde265 pthread workers (opt-in)
+    this._videoDecoderMode = "hw"; // hw | sw | wasm
+    this._audioDecoderMode = "hw"; // hw | sw | wasm
     this._forceRawFrames = false;
     this.audioDisabled = false;
     this.audioConfig = null;
     this.videoConfig = null;
     this.WCAudioDecoder = null;
     this.WCVideoDecoder = null;
+    this.audioDecoderMode = null;
+    this.videoDecoderMode = null;
 
     this.AudioDecoderCodecContext = null;
     this.AudioDecoderPacket = null;
@@ -392,6 +396,10 @@ class MediaWorker {
           subPkts: this._subPkts ?? 0,
           subCues: this._subProgress?.size ?? 0,
           vDec: this.videoDecoderMode ?? null,
+          vDecMode: this.videoDecoderRequested ?? this._videoDecoderMode ?? null,
+          vDecAccel: this.videoConfig?.hardwareAcceleration ?? null,
+          aDec: this.audioUseWebCodecs ? "webcodecs" : (this.audioDecoderMode === "wasm" ? "wasm" : null),
+          aDecMode: this.audioDecoderMode ?? null,
           ringSecs: (() => { try {
             return this.ringbuffer ? (this.ringbuffer.capacity() - this.ringbuffer.available_write()) / (this.channelCount * this.audioSampleRate) : null;
           } catch { return null; } })(),
@@ -412,6 +420,8 @@ class MediaWorker {
     if (data && data.avOffset !== undefined) this.avOffsetMs = Number(data.avOffset) || 0;
     if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
     if (data && data.hevcThreads !== undefined) this._hevcThreads = Number(data.hevcThreads) || 0;
+    if (data && data.videoDecoderMode !== undefined) this._videoDecoderMode = String(data.videoDecoderMode);
+    if (data && data.audioDecoderMode !== undefined) this._audioDecoderMode = String(data.audioDecoderMode);
     if (data && data.demuxPort) this.demuxPort = data.demuxPort;
     if (data && data.renderPort) {
       this.renderPort = data.renderPort;
@@ -440,6 +450,8 @@ class MediaWorker {
     if (data && data.forceFallback !== undefined) this._forceFallback = !!data.forceFallback;
     if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
     if (data && data.hevcThreads !== undefined) this._hevcThreads = Number(data.hevcThreads) || 0;
+    if (data && data.videoDecoderMode !== undefined) this._videoDecoderMode = String(data.videoDecoderMode);
+    if (data && data.audioDecoderMode !== undefined) this._audioDecoderMode = String(data.audioDecoderMode);
     this.cancelRenderLoop();
     this.isPlaying = false;
     self.postMessage({ type: "videoStatus", isPlaying: false });
@@ -1565,10 +1577,21 @@ class MediaWorker {
     } else {
       console.info("[audio] AudioDecoder unavailable → LibAV.js fallback");
     }
-    const forceFallbackAudio = this._forceFallback &&
-      /^(mp4a|opus|ac-3|ec-3|dts|pcm)/i.test(audioConfig.codec || "");
+    const requestedAudioMode = this._audioDecoderMode === "sw" ? "sw" :
+      this._audioDecoderMode === "wasm" ? "wasm" : "hw";
+    const wasmAudioCodec = /^(mp4a|opus|ac-3|ec-3|dts|pcm)/i.test(audioConfig.codec || "");
+    const forceFallbackAudio = wasmAudioCodec &&
+      (requestedAudioMode === "wasm" || this._forceFallback);
+    if (requestedAudioMode === "wasm" && !wasmAudioCodec) {
+      console.warn(
+        `[audio] ${audioConfig.codec}: no WASM decoder, using WebCodecs`,
+      );
+    }
     if (audioWebCodecsSupported && !forceFallbackAudio) {
+      const effectiveAudioMode = requestedAudioMode === "wasm" ? "hw" : requestedAudioMode;
       this.audioUseWebCodecs = true;
+      this.audioDecoderMode = `webcodecs-${effectiveAudioMode}`;
+      console.info(`[audio] → WebCodecs (${effectiveAudioMode === "sw" ? "software requested" : "HW preferred"})`);
       this.WCAudioDecoder = new AudioDecoder({
         output: this.bufferAudioSamples.bind(this),
         error: (e) => {
@@ -1584,7 +1607,10 @@ class MediaWorker {
       });
       this.WCAudioDecoder.configure(audioConfig);
     } else {
-      if (forceFallbackAudio) console.log("[audio] fallback forced (?fallback=1)");
+      this.audioDecoderMode = "wasm";
+      if (forceFallbackAudio) {
+        console.log(`[audio] WASM decoder selected (${requestedAudioMode === "wasm" ? "user choice" : "?fallback=1"})`);
+      }
       await this.setupFallbackAudioDecoder();
     }
     self.postMessage({
@@ -1597,6 +1623,7 @@ class MediaWorker {
 
   async setupFallbackAudioDecoder() {
     this.audioUseWebCodecs = false;
+    this.audioDecoderMode = "wasm";
     this._audioDebugCount = 0;
     this._audioDecodeWarn = 0;
     if (this.WCAudioDecoder) {
@@ -1673,15 +1700,18 @@ class MediaWorker {
     this.FRAME_BUFFER_TARGET_SIZE = this._heavyVideo ? 4 : 5;
   }
 
-  announceVideoDecoder(mode, videoConfig, vs) {
+  announceVideoDecoder(mode, videoConfig, vs, requestedMode = null) {
     this.videoDecoderMode = mode;
+    this.videoDecoderRequested = requestedMode ?? this._videoDecoderMode;
     self.postMessage({
       type: "videoDecoderMode",
       mode,
+      requestedMode: this.videoDecoderRequested,
+      hardwareAcceleration: videoConfig?.hardwareAcceleration ?? null,
       codec: videoConfig?.codec ?? null,
       width: vs?.width ?? null,
       height: vs?.height ?? null,
-      softwareForced: !!this._forceSW,
+      softwareForced: this.videoDecoderRequested === "sw",
     });
   }
 
@@ -1690,14 +1720,17 @@ class MediaWorker {
     let videoConfig = await LibAVJSWebCodecs.videoStreamToConfig(
       this.streams[this.videoStreamIndex].codecpar,
     );
-    // Firefox bug #2054811 workaround (VA-API stretching on padded H264,
-    // fixed in branch 157): forced software decoding (toggle/?sw=1/auto FF<157).
-    // https://bugzilla.mozilla.org/show_bug.cgi?id=2054811
-    if (this._forceSW) {
+    const requestedVideoMode = this._videoDecoderMode === "wasm" ? "wasm" :
+      this._videoDecoderMode === "sw" ? "sw" :
+      this._forceSW ? "sw" : "hw";
+    if (requestedVideoMode === "sw") {
+      // Firefox bug #2054811 workaround (VA-API stretching on padded H264,
+      // fixed in branch 157): force the browser's software decoder.
+      // https://bugzilla.mozilla.org/show_bug.cgi?id=2054811
       videoConfig = { ...videoConfig, hardwareAcceleration: "prefer-software" };
-      console.log("[decode] software forced (Firefox #2054811 workaround)");
+    } else if (requestedVideoMode === "hw") {
+      videoConfig = { ...videoConfig, hardwareAcceleration: "prefer-hardware" };
     }
-    this.videoConfig = videoConfig;
     this.sendColorState();
     let webCodecsSupported = false;
     try {
@@ -1705,6 +1738,18 @@ class MediaWorker {
     } catch (e) {
       console.warn("WebCodecs video config not supported, using LibAV.js fallback:", e);
     }
+    // "prefer-hardware" is only a hint; if the browser rejects it, retry the
+    // neutral config before giving up on WebCodecs.
+    if (!webCodecsSupported && requestedVideoMode === "hw") {
+      try {
+        const neutral = { ...videoConfig, hardwareAcceleration: "no-preference" };
+        if ((await VideoDecoder.isConfigSupported(neutral)).supported) {
+          videoConfig = neutral;
+          webCodecsSupported = true;
+        }
+      } catch {}
+    }
+    this.videoConfig = videoConfig;
     const vs = this.availableStreams.video.find(
       (v) => v.index === this.videoStreamIndex,
     );
@@ -1712,35 +1757,45 @@ class MediaWorker {
     // a deep packet queue: never switch them to software automatically, and
     // keep the read-ahead shallow (see video-fallback-policy.js).
     this.applyPacketQueuePolicy();
-    const forceFallbackVideo = this._forceFallback &&
+    const wasmVideoCodec =
       /^(avc1|avc3|hvc1|hev1|mp4v|h263|mjpeg|mpeg2video)/i.test(videoConfig.codec || "");
+    const forceFallbackVideo = wasmVideoCodec &&
+      (requestedVideoMode === "wasm" || this._forceFallback);
+    if (requestedVideoMode === "wasm" && !wasmVideoCodec) {
+      console.warn(
+        `[video] ${videoConfig.codec}: no WASM decoder, using WebCodecs`,
+      );
+    }
     if (webCodecsSupported && !forceFallbackVideo) {
       this.videoUseWebCodecs = true;
       this.WCVideoDecoder = new VideoDecoder({
         output: this.bufferVideoFrame.bind(this),
         error: (e) => console.error("VideoDecoder error:", e),
       });
+      const effectiveMode = requestedVideoMode === "wasm" ? "hw" : requestedVideoMode;
       this.WCVideoDecoder.configure(videoConfig);
-      this.announceVideoDecoder("webcodecs", videoConfig, vs);
+      this.announceVideoDecoder("webcodecs", videoConfig, vs, effectiveMode);
       console.info(
         `[video] ${videoConfig.codec} ${vs?.width ?? "?"}x${vs?.height ?? "?"}` +
-          ` → WebCodecs (${this._forceSW ? "software forced" : "HW preferred"}),` +
+          ` → WebCodecs (${effectiveMode === "sw" ? "software requested" : "HW preferred"}),` +
           ` frame max ${this.frameBufferMax()}, decQ max ${this.decoderQueueMax()},` +
           ` queue ${this.PACKET_QUEUE_MIN_SIZE}`,
       );
-      if (this._heavyVideo && !this._forceSW) {
+      if (this._heavyVideo && effectiveMode !== "sw") {
         console.warn(
           `[video] source ${vs?.width}x${vs?.height}: heavy decode + upload` +
             " — late frames will be dropped (audio stays in sync)",
         );
       }
     } else {
-      if (forceFallbackVideo) console.log("[video] fallback forced (?fallback=1)");
+      if (forceFallbackVideo) {
+        console.log(`[video] WASM decoder selected (${requestedVideoMode === "wasm" ? "user choice" : "?fallback=1"})`);
+      }
       console.warn(
-        `[video] ${videoConfig.codec} not supported by WebCodecs → WASM software decoder (slow)`,
+        `[video] ${videoConfig.codec} → WASM software decoder (${requestedVideoMode === "wasm" ? "user choice" : "WebCodecs unavailable"})`,
       );
       await this.setupFallbackVideoDecoder();
-      this.announceVideoDecoder("wasm", videoConfig, vs);
+      this.announceVideoDecoder("wasm", videoConfig, vs, "wasm");
     }
   }
 
