@@ -83,7 +83,7 @@ FFmpeg/WASM decoders:
 
 | Codec | Vendor | Notes |
 |---|---|---|
-| HEVC/H.265 | libde265 | 8/10-bit I420, main/most profiles |
+| HEVC/H.265 | libde265 | 8/10-bit I420, main/most profiles; single-thread by default, opt-in pthread build via `?hevcThreads=1..4` (needs SAB/COOP-COEP) |
 | H.264/AVC | `vendor/h264` | 8-bit I420, AVCC→Annex B, avcC extradata |
 | AAC | `vendor/aacopus` | 2/5.1 etc., AudioSpecificConfig extradata |
 | Opus | `vendor/aacopus` | OpusHead extradata, 48 kHz |
@@ -99,6 +99,21 @@ FFmpeg/WASM decoders:
 `?fallback=1` forces the software path for codecs that have a fallback
 (diagnostics/E2E only). It does not force VP9/AV1 onto a missing decoder.
 Build recipes and LGPL attribution are next to each vendor.
+
+### Threaded software HEVC (opt-in)
+
+`?hevcThreads=1..4` selects the pthread-enabled libde265 build
+(`packages/sw-decode/vendor/libde265-threaded/`). It requires WASM threads:
+`SharedArrayBuffer`, cross-origin isolation (`COOP: same-origin` +
+`COEP: require-corp`, which the player already needs for its audio ring
+buffer) and a browser with growable shared memory. When any requirement is
+missing, or the module fails to load, the player automatically uses the
+single-thread build. Verified in Chromium 158 and Firefox (Playwright
+1543): 1080p 8-bit decoder throughput ~2.7× at 4 threads and 4K 10-bit
+~2.4×, with pixel-identical output, but 4K remains below real-time
+(20–21 fps decoder-only). The default stays single-thread until the build is
+validated on GPU-backed Chrome/Edge and Safari/mobile. See the vendor
+`BUILD.md` for the recipe, worker-pool size and full benchmark table.
 
 ## In-player troubleshooting page
 

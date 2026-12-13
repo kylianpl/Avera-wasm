@@ -15,7 +15,7 @@
 //   layout:[{offset,stride}], pts (µs, Number), time_base_num:1,
 //   time_base_den:1000000 } — consistent with the worker's frameTimestampUs().
 
-import initialize from "../vendor/libde265/libde265.mjs";
+import initializeSingleThread from "../vendor/libde265/libde265.mjs";
 import { splitAnnexB, avccToAnnexB } from "../../mkv-demux/src/annexb.js";
 
 export { EAC3Session, createEAC3Session } from "./eac3.js";
@@ -31,33 +31,77 @@ export { BitmapSubtitleSession, createBitmapSubtitleSession } from "./bitmap.js"
 export { splitAc3Frames, ac3FrameSize, ac3FrameSamples, ac3Bsid } from "./ac3frames.js";
 
 const WASM_URL = new URL("../vendor/libde265/libde265.wasm", import.meta.url);
+const THREADED_WASM_URL = new URL(
+  "../vendor/libde265-threaded/libde265.wasm",
+  import.meta.url,
+);
+// The threaded build preallocates exactly this many worker threads
+// (PTHREAD_POOL_SIZE in packages/sw-decode/vendor/libde265-threaded/BUILD.md).
+// Starting more libde265 threads than the pool has workers aborts the module,
+// so this is also the upper bound for ?hevcThreads=. Keep the worker pool
+// small: it must coexist with the decode, demux and render workers.
+export const HEVC_MAX_THREADS = 4;
 
-let modulePromise = null;
+const modulePromises = new Map();
 
-async function loadWasmBytes() {
-  if (WASM_URL.protocol === "file:") {
+/** Requested libde265 worker count. Opt-in: ?hevcThreads=1..4.
+ *  The single-thread build stays the default until the threaded build has
+ *  been validated on the target browsers (see vendor BUILD.md). */
+export function requestedHEVCThreads() {
+  let raw = null;
+  try {
+    raw = new URLSearchParams(globalThis.location?.search ?? "").get("hevcThreads");
+  } catch {}
+  if (raw == null) return 0;
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(HEVC_MAX_THREADS, n);
+}
+
+/** WASM threads need SharedArrayBuffer, which needs cross-origin isolation
+ *  (COOP: same-origin + COEP: require-corp) — the player already requires it
+ *  for its ring buffer. Node (unit tests) has no Worker global: use single. */
+export function canUseThreadedHEVC(threads = requestedHEVCThreads()) {
+  return (
+    threads > 0 &&
+    typeof SharedArrayBuffer === "function" &&
+    typeof Worker === "function" &&
+    typeof self !== "undefined" &&
+    globalThis.crossOriginIsolated !== false
+  );
+}
+
+async function loadWasmBytes(url) {
+  if (url.protocol === "file:") {
     // Node fallback (unit tests under node --test): direct read.
     const { readFile } = await import("node:fs/promises");
-    return (await readFile(WASM_URL)).buffer;
+    return (await readFile(url)).buffer;
   }
-  const res = await fetch(WASM_URL, { credentials: "same-origin" });
-  if (!res.ok) throw new Error(`libde265 wasm: HTTP ${res.status} (${WASM_URL.href})`);
+  const res = await fetch(url, { credentials: "same-origin" });
+  if (!res.ok) throw new Error(`libde265 wasm: HTTP ${res.status} (${url.href})`);
   return await res.arrayBuffer();
 }
 
-async function loadModule() {
-  if (!modulePromise) {
-    modulePromise = (async () => {
-      const wasmBytes = await loadWasmBytes();
-      return initialize({
-        instantiateWasm(info, receive) {
-          WebAssembly.instantiate(wasmBytes, info).then((r) => receive(r.instance, r.module));
-          return {};
-        },
-      });
-    })();
+async function loadModule(threaded) {
+  const key = threaded ? "threaded" : "single";
+  if (!modulePromises.has(key)) {
+    modulePromises.set(
+      key,
+      (async () => {
+        const wasmBytes = await loadWasmBytes(threaded ? THREADED_WASM_URL : WASM_URL);
+        const initialize = threaded
+          ? (await import("../vendor/libde265-threaded/libde265.mjs")).default
+          : initializeSingleThread;
+        return initialize({
+          instantiateWasm(info, receive) {
+            WebAssembly.instantiate(wasmBytes, info).then((r) => receive(r.instance, r.module));
+            return {};
+          },
+        });
+      })(),
+    );
   }
-  return modulePromise;
+  return modulePromises.get(key);
 }
 
 function isStartCode(b, p) {
@@ -171,9 +215,26 @@ function imageToI420Frame(img, ptsUs) {
 
 /** HEVC decoding session (one per video stream). */
 export class HEVCSession {
-  constructor(Module, codecpar) {
+  constructor(Module, codecpar, opts = {}) {
     this.m = Module;
     this.dec = new Module.Decoder();
+    this.threads = 0;
+    if (opts.threads > 0) {
+      try {
+        const err = this.dec.startWorkerThreads(opts.threads);
+        if (Module.isOk(err)) {
+          this.threads = opts.threads;
+          console.log(`[sw-dec] libde265: ${opts.threads} worker threads`);
+        } else {
+          console.warn(
+            `[sw-dec] libde265 startWorkerThreads(${opts.threads}) failed: ` +
+              `${Module.getErrorText(err)} (${err}) — single-thread decode`,
+          );
+        }
+      } catch (e) {
+        console.warn("[sw-dec] libde265 startWorkerThreads failed:", e?.message ?? e);
+      }
+    }
     this._warned = new Set();
     this._pending = []; // frames output by libde265, held until finalization
     // Out-of-band VPS/SPS/PPS (MKV CodecPrivate = hvcC): some muxers
@@ -268,8 +329,31 @@ export class HEVCSession {
 }
 
 /** Create an HEVC session. codecpar provides the hvcC (out-of-band VPS/SPS/PPS).
- *  Otherwise libde265 decodes the parameters in-band. */
-export async function createHEVCSession(codecpar) {
-  const Module = await loadModule();
-  return new HEVCSession(Module, codecpar);
+ *  Otherwise libde265 decodes the parameters in-band.
+ *
+ *  opts.threads (or ?hevcThreads=1..4) selects the pthread-enabled build.
+ *  When threads are requested but unavailable (no SAB/COOP-COEP, no module,
+ *  Node unit tests), the single-thread build is used instead. */
+export async function createHEVCSession(codecpar, opts = {}) {
+  const requested = opts.threads ?? requestedHEVCThreads();
+  let Module;
+  let threads = 0;
+  if (requested > 0 && canUseThreadedHEVC(requested)) {
+    try {
+      Module = await loadModule(true);
+      threads = requested;
+    } catch (e) {
+      console.warn(
+        "[sw-dec] libde265 threaded module unavailable, using single-thread:",
+        e?.message ?? e,
+      );
+    }
+  } else if (requested > 0) {
+    console.warn(
+      `[sw-dec] libde265 threads requested (${requested}) but unavailable ` +
+        "(SharedArrayBuffer/Worker/COOP-COEP) — single-thread fallback",
+    );
+  }
+  if (!Module) Module = await loadModule(false);
+  return new HEVCSession(Module, codecpar, { threads });
 }

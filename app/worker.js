@@ -68,6 +68,7 @@ class MediaWorker {
     this.audioUseWebCodecs = false;
     this.videoUseWebCodecs = false;
     this._sabAvailable = true;
+    this._hevcThreads = 0; // ?hevcThreads=0..4: libde265 pthread build (opt-in)
     this._forceRawFrames = false;
     this.audioDisabled = false;
     this.audioConfig = null;
@@ -410,6 +411,7 @@ class MediaWorker {
     if (data && data.forceFallback !== undefined) this._forceFallback = !!data.forceFallback;
     if (data && data.avOffset !== undefined) this.avOffsetMs = Number(data.avOffset) || 0;
     if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
+    if (data && data.hevcThreads !== undefined) this._hevcThreads = Number(data.hevcThreads) || 0;
     if (data && data.demuxPort) this.demuxPort = data.demuxPort;
     if (data && data.renderPort) {
       this.renderPort = data.renderPort;
@@ -437,6 +439,7 @@ class MediaWorker {
     if (data && data.forceSW !== undefined) this._forceSW = !!data.forceSW;
     if (data && data.forceFallback !== undefined) this._forceFallback = !!data.forceFallback;
     if (data && data.sabAvailable !== undefined) this._sabAvailable = !!data.sabAvailable;
+    if (data && data.hevcThreads !== undefined) this._hevcThreads = Number(data.hevcThreads) || 0;
     this.cancelRenderLoop();
     this.isPlaying = false;
     self.postMessage({ type: "videoStatus", isPlaying: false });
@@ -1755,6 +1758,7 @@ class MediaWorker {
     ] = await this.libav.ff_init_decoder(
       this.streams[this.videoStreamIndex].codec_id,
       this.streams[this.videoStreamIndex].codecpar,
+      { threads: this._hevcThreads },
     );
     console.log("Using LibAV.js video decoder fallback");
   }
