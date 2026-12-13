@@ -4,6 +4,26 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.5] — 2026-12-13
+
+### Fixed
+
+- **Chrome/Wayland 4K micro-lag.** The 12-frame frame-buffer cap was too
+  small for the hardware decoder's bursts: the renderer presented ~51 fps
+  while the decoder produced 60 fps, so the cap dropped ~9–15 frames/s
+  (`lateDropped` 1073/120 s in the v0.2.4 report). Desktop 4K now uses a
+  **320 MiB** budget (~24 frames) and the presentation lead is **16 ms**
+  (one frame) instead of 2 ms, which was narrower than the 6.9 ms rAF
+  interval at 144 Hz. The buffer absorbs bursts and `posted` tracks `vOut`;
+  the Wayland test (Chromium 159, RX 6800) went to **0 late drops**.
+- Mobile keeps the 80 MiB budget (6 frames) to avoid 4K tab crashes;
+  1080p desktop is unchanged (already 24 frames).
+
+### Tests
+
+- 159 unit tests, 247/247 E2E checks (+3 skipped). Wayland/Chromium 4K:
+  `vOut 1178`, `posted 1152`, `lateDropped 0`, buffer 10/24.
+
 ## [0.2.4] — 2026-12-13
 
 ### Fixed
@@ -250,6 +270,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.5
 [0.2.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.4
 [0.2.3]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.3
 [0.2.2]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.2

@@ -328,6 +328,17 @@ class MediaWorker {
         self.postMessage({          type: "statsReport",
           vFed: this._vFed ?? 0,
           vOut: this._vOut ?? 0,
+          rv: {
+            calls: this._rvCalls ?? 0,
+            empty: this._rvEmpty ?? 0,
+            skipEmpty: this._rvSkipEmpty ?? 0,
+            noHead: this._rvNoHead ?? 0,
+            same: this._rvSame ?? 0,
+            early: this._rvEarly ?? 0,
+            inFlight: this._rvInFlight ?? 0,
+            posted: this._rvPosted ?? 0,
+            stale: this._rvStale ?? 0,
+          },
           vQ: this.videoPacketQueue.length,
           vQBytes: this.PACKET_QUEUE_BYTES_VIDEO,
           vQTarget: this.PACKET_QUEUE_MIN_SIZE,
@@ -2591,7 +2602,9 @@ class MediaWorker {
   frameBufferMax() {
     const b = this.frameBytes();
     if (!b) return this.FRAME_BUFFER_TARGET_SIZE + 8;
-    const budget = this._mobile ? 80 : 160;
+    // Desktop 4K bursts need room: 12 frames (160 MiB) overflowed before
+    // the renderer could post them, dropping ~9-15 fps. 320 MiB ~= 23 frames.
+    const budget = this._mobile ? 80 : 320;
     return Math.max(
       this.FRAME_BUFFER_TARGET_SIZE,
       Math.min(24, Math.floor((budget * 1024 * 1024) / b)),
@@ -2711,7 +2724,8 @@ class MediaWorker {
   }
 
   renderVideo() {
-    if (this.videoFrameBuffer.length == 0) return;
+    this._rvCalls = (this._rvCalls ?? 0) + 1;
+    if (this.videoFrameBuffer.length == 0) { this._rvEmpty = (this._rvEmpty ?? 0) + 1; return; }
     const currentTime = this.currentVideoTime() * 1000 -
       (this.avOffsetMs || 0) * 1000;
     // Post-switch catch-up: drop frames older than the resume point
@@ -2730,7 +2744,7 @@ class MediaWorker {
       ) {
         this._skipVideoBeforeUs = null;
       }
-      if (this.videoFrameBuffer.length === 0) return;
+      if (this.videoFrameBuffer.length === 0) { this._rvSkipEmpty = (this._rvSkipEmpty ?? 0) + 1; return; }
     }
     // Staleness tolerance in MICROSECONDS (frame.timestamp is in µs,
     // currentTime too: currentVideoTime() is in ms × 1000). The old
@@ -2744,6 +2758,7 @@ class MediaWorker {
       let staleFrame = this.videoFrameBuffer.shift();
       try { staleFrame.close(); } catch {}
       this._staleDropped = (this._staleDropped ?? 0) + 1;
+      this._rvStale = (this._rvStale ?? 0) + 1;
     }
 
     // Send to the render worker (zero-copy transfer) ONLY if the head has
@@ -2752,19 +2767,22 @@ class MediaWorker {
     // Note: after transfer the local handle is neutralized — reading
     // .timestamp is guarded (unreadable = already displayed = we do not re-post).
     const head = this.videoFrameBuffer[0];
-    if (!head || !this.renderPort) return;
+    if (!head || !this.renderPort) { this._rvNoHead = (this._rvNoHead ?? 0) + 1; return; }
     let pts = null;
-    try { pts = head.timestamp; } catch { return; }
-    if (pts === this._lastSentPts) return;
+    try { pts = head.timestamp; } catch { this._rvNoHead = (this._rvNoHead ?? 0) + 1; return; }
+    if (pts === this._lastSentPts) { this._rvSame = (this._rvSame ?? 0) + 1; return; }
     // On-time presentation: do NOT send a frame early. The decoder
     // emits up to ~1 s ahead (queue + burst); posting it immediately
     // made video play ahead of audio (visible flashes ~1 s too
     // early, A/V drift not caught by the internal clock).
-    if (pts > currentTime + 2000) return; // µs (lead 2 ms)
+    // Allow up to one frame of lead: a 2 ms window is narrower than the
+    // rAF interval (6.9 ms at 144 Hz), so the renderer missed due frames,
+    // the buffer filled and the 12-frame cap dropped ~9-15 fps.
+    if (pts > currentTime + 16000) { this._rvEarly = (this._rvEarly ?? 0) + 1; return; } // µs (lead 16 ms)
     // Backpressure: one 4K frame = 13.5 MiB. Without a cap, if the renderer
     // draws slower than we post, the MessagePort accumulates everything
     // (+750 MiB/s observed until crash): we keep ≤2 frames in flight.
-    if ((this._framesInFlight ?? 0) > 2) return;
+    if ((this._framesInFlight ?? 0) > 2) { this._rvInFlight = (this._rvInFlight ?? 0) + 1; return; }
     this._lastSentPts = pts;
     try {
       // Payload without functions: SW wrappers carry close() (not
@@ -2786,6 +2804,7 @@ class MediaWorker {
       else if (source && source.kind === "rgba" && source.data?.buffer) xfer.push(source.data.buffer);
       this.renderPort.postMessage(payload, xfer);
       this._posted = (this._posted ?? 0) + 1;
+      this._rvPosted = (this._rvPosted ?? 0) + 1;
       this._framesInFlight = (this._framesInFlight ?? 0) + 1;
       // The head is gone (transferred): advance it immediately so
       // the next one becomes head and is presented at ITS time.
