@@ -1032,7 +1032,7 @@ function enrichColor(t) {
   else delete t.color;
 }
 
-export async function ff_init_decoder(codec_id, codecpar) {
+export async function ff_init_decoder(codec_id, codecpar, opts = {}) {
   const name = avcodec_get_name(Number(codec_id));
   if (name !== "hevc") {
     if (name === "ac3" || name === "eac3") {
@@ -1106,8 +1106,12 @@ export async function ff_init_decoder(codec_id, codecpar) {
     }
     throw new Error(`SW fallback not migrated for ${name} (Phase 4: HEVC + (E)AC3/DTS/TrueHD + PCM + MPEG-4/H.263/MJPEG/MPEG-2 + AAC/Opus/H.264)`);
   }
-  const ctx = await SW.createHEVCSession(codecpar);
-  console.log("[sw-dec] libde265: HEVC software decoding enabled (WASM)");
+  const ctx = await SW.createHEVCSession(codecpar, opts);
+  console.log(
+    ctx.threads > 0
+      ? `[sw-dec] libde265: HEVC software decoding enabled (WASM, ${ctx.threads} threads)`
+      : "[sw-dec] libde265: HEVC software decoding enabled (WASM, single-thread)",
+  );
   return [null, ctx, {}, {}];
 }
 export async function ff_decode_multi(ctx, _packet, _frame, packets) {

@@ -11,7 +11,7 @@ next to the components.
 | Component | Version | License | Location | Source |
 |---|---|---|---|---|
 | FFmpeg (`libavcodec`, `libavutil`, `libswresample`) | 8.1.2 | LGPL-2.1-or-later | `packages/sw-decode/vendor/{aacopus,bitmap,dca,eac3,h264,mp4v,mpeg2,truehd}/` | https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz |
-| libde265 WebAssembly build (`@yume-chan/libde265`) | 1.0.0 | LGPL-3.0 | `packages/sw-decode/vendor/libde265/` | https://github.com/yume-chan/libde265 |
+| libde265 WebAssembly build (`@yume-chan/libde265`, single-thread + opt-in pthread) | 1.0.0 | LGPL-3.0 | `packages/sw-decode/vendor/{libde265,libde265-threaded}/` | https://github.com/yume-chan/libde265 |
 | libass | 0.17.5 | ISC | `packages/sw-decode/vendor/libass/` | https://github.com/libass/libass |
 | FreeType (Emscripten port) | — | FTL (or GPLv2) | linked into `libass.mjs` | https://freetype.org/ |
 | FriBidi | 1.0.16 | LGPL-2.1-or-later | linked into `libass.mjs` | https://github.com/fribidi/fribidi |

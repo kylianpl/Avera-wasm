@@ -777,6 +777,14 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   // Beta: ?src=<url> adds/selects a local source
   const srcParam = new URLSearchParams(location.search).get("src");
+  // HEVC software-decoder worker count (?hevcThreads=1..4; 0 = single-thread
+  // vendor build). Threads need cross-origin isolation + SharedArrayBuffer;
+  // the decode worker falls back to single-thread when unavailable.
+  const HEVC_THREADS = (() => {
+    const raw = new URLSearchParams(location.search).get("hevcThreads");
+    const n = Math.floor(Number(raw));
+    return raw != null && Number.isFinite(n) && n > 0 ? Math.min(4, n) : 0;
+  })();
   try {
     if (srcParam) {
       const sel = byId("video");
@@ -1020,6 +1028,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       file: localSourceFiles.get(event.target.value) ?? null,
       wasm: new URLSearchParams(location.search).get("nowasm") !== "1",
       forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
+      hevcThreads: HEVC_THREADS,
     });
   renderWorker.postMessage({ type: "clear" });
   void loadStoryboardFor(event.target.value);
@@ -2908,6 +2917,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       wasm: wantWasm,
       forceSW,
       forceFallback: new URLSearchParams(location.search).get("fallback") === "1",
+      hevcThreads: HEVC_THREADS,
       avOffset: Number(avOffset?.value) || 0,
       sabAvailable: HAS_SAB,
       rawFrames: new URLSearchParams(location.search).get("raw") === "1",

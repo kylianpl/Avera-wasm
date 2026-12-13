@@ -8,6 +8,7 @@ import {
   ff_init_decoder, ff_decode_multi, ff_free_decoder, avcodec_flush_buffers, avcodec_get_name,
   AVMEDIA_TYPE_VIDEO, AVERROR_EOF,
 } from "../packages/demux-compat/src/compat.js";
+import { createHEVCSession } from "../packages/sw-decode/src/index.js";
 
 const FIXTURE = new URL("./fixtures/hevc-sample.mkv", import.meta.url);
 
@@ -74,6 +75,19 @@ describe("sw-decode (Phase 4 : libde265 WASM)", () => {
 
     await avcodec_flush_buffers(ctx);
     await ff_free_decoder(ctx);
+  });
+
+  it("threaded request falls back to single-thread when workers are unavailable", async () => {
+    const { session, streams } = await openFile(FIXTURE);
+    const v = streams.find((s) => s.codec_type === AVMEDIA_TYPE_VIDEO);
+    const ctx = await createHEVCSession(v.codecpar, { threads: 4 });
+    assert.equal(ctx.threads, 0, "Node has no browser Worker/SAB setup → single-thread");
+    const [res, dict] = await ff_read_frame_multi(session, {}, { limit: 262144 });
+    assert.equal(res, 0);
+    const pkts = dict[v.index] ?? [];
+    const out = ctx.decode(pkts[0].data, 0);
+    assert.ok(Array.isArray(out));
+    ctx.destroy();
   });
 
   it("SW session accepts seek/reset without breaking subsequent reads", async () => {

@@ -57,6 +57,18 @@ breaking changes.
 
 ## [0.2.6] — 2026-12-13
 
+### Added
+
+- **Opt-in threaded software HEVC decoder.** A pthread-enabled libde265
+  build (`packages/sw-decode/vendor/libde265-threaded/`, Emscripten
+  `-pthread`, bounded 4-worker pool) is selected with `?hevcThreads=1..4`
+  when the page is cross-origin isolated and `SharedArrayBuffer` is
+  available. The single-thread build remains the default and the automatic
+  fallback. Decoder microbenchmarks: 1080p 8-bit 36.5→98.8 fps (2.71×),
+  4K 10-bit 8.5→20.7 fps (2.44×) at 4 threads in Chromium, pixel-identical
+  output; 4K is still not real-time. See `vendor/libde265-threaded/BUILD.md`
+  for the recipe, browser requirements and player-pipeline results.
+
 ### Fixed
 
 - **Mobile 4K still dropped thousands of frames.** The decoder was fed from
