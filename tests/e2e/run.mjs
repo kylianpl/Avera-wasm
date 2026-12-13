@@ -523,8 +523,12 @@ async function scenarioUi(browser, name) {
   await page.locator("#volumeControl").hover();
   await page.mouse.wheel(0, -120);
   await page.waitForTimeout(150);
-  const wheelVolume = await page.evaluate(() => document.getElementById("volumeControl").value);
-  check("UI: wheel on the volume", wheelVolume === "0.55", wheelVolume);
+  const wheelVolume = await page.evaluate(() => ({
+    value: document.getElementById("volumeControl").value,
+    level: document.getElementById("muteButton").dataset.level,
+  }));
+  check("UI: wheel on the volume", wheelVolume.value === "0.55", wheelVolume.value);
+  check("UI: volume icon has two waves above 50%", wheelVolume.level === "high", wheelVolume.level);
 
   await page.mouse.move(5, 5);
   await page.waitForTimeout(3000);
@@ -1043,13 +1047,18 @@ async function scenarioMobile(browser, name) {
   await openPlayer(page, MEDIA("beta-60s.mkv"), "&capture=1");
   const ui = await page.evaluate(() => ({
     touch: document.documentElement.classList.contains("touch-ui"),
-    volume: getComputedStyle(document.getElementById("volumeControl")).display,
+    volume: getComputedStyle(document.querySelector(".volume-slider-popover")).display,
     mute: getComputedStyle(document.getElementById("muteButton")).display,
+    level: document.getElementById("muteButton").dataset.level,
+    tapHighlight: getComputedStyle(document.documentElement).webkitTapHighlightColor,
     os: window.__averaDebug.osIntegration(),
   }));
   check("mobile: touch UI active", ui.touch === true, String(ui.touch));
   check("mobile: volume slider hidden", ui.volume === "none", ui.volume);
   check("mobile: mute button visible", ui.mute !== "none", ui.mute);
+  check("mobile: volume icon level (high)", ui.level === "high", String(ui.level));
+  check("mobile: Android tap highlight disabled",
+    /rgba\(0, 0, 0, 0\)|transparent/.test(ui.tapHighlight), ui.tapHighlight);
   const fit = await page.evaluate(() => {
     const s = document.getElementById("playerStage").getBoundingClientRect();
     const c = document.querySelector(".overlay-controls").getBoundingClientRect();
@@ -1109,6 +1118,19 @@ async function scenarioMobile(browser, name) {
   check("mobile: timeline tap seeks without pausing",
     seek.playing && seek.now > 20 && seek.now < 40, JSON.stringify(seek));
 
+  await page.evaluate(() => {
+    const v = document.getElementById("volumeControl");
+    v.value = "0.3";
+    v.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const lowLevel = await page.evaluate(() => document.getElementById("muteButton").dataset.level);
+  check("mobile: volume icon level (low)", lowLevel === "low", String(lowLevel));
+  await page.evaluate(() => {
+    const v = document.getElementById("volumeControl");
+    v.value = "1";
+    v.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
   await page.tap("#muteButton");
   await page.waitForTimeout(150);
   const muted = await page.evaluate(() => ({
@@ -1116,8 +1138,10 @@ async function scenarioMobile(browser, name) {
     saved: localStorage.getItem("avera.muted"),
     cls: document.getElementById("muteButton").className,
   }));
-  check("mobile: mute button + persisted state", muted.pressed === "true" && muted.saved === "1" && /is-muted/.test(muted.cls),
-    `${muted.pressed}/${muted.saved}/${muted.cls}`);
+  const mutedLevel = await page.evaluate(() => document.getElementById("muteButton").dataset.level);
+  check("mobile: mute button + persisted state",
+    muted.pressed === "true" && muted.saved === "1" && /is-muted/.test(muted.cls) && mutedLevel === "muted",
+    `${muted.pressed}/${muted.saved}/${muted.cls}/${mutedLevel}`);
   await page.tap("#muteButton");
   const unmuted = await page.evaluate(() => ({
     pressed: document.getElementById("muteButton").getAttribute("aria-pressed"),
@@ -1149,6 +1173,41 @@ async function scenarioMobile(browser, name) {
   }
   check("mobile: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
+
+  // Small screen with a real pointer: the volume icon stays inline; a
+  // vertical slider appears on hover and is absent without hover.
+  const smallCtx = await browser.newContext({ viewport: { width: 448, height: 998 } });
+  const smallPage = await smallCtx.newPage();
+  await smallPage.addInitScript(INIT);
+  await openPlayer(smallPage, MEDIA("beta-60s.mkv"), "&capture=1");
+  const compactBefore = await smallPage.evaluate(() => ({
+    touch: document.documentElement.classList.contains("touch-ui"),
+    popover: getComputedStyle(document.querySelector(".volume-slider-popover")).display,
+  }));
+  await smallPage.hover("#muteButton");
+  await smallPage.waitForTimeout(250);
+  const compactHover = await smallPage.evaluate(() => {
+    const pop = document.querySelector(".volume-slider-popover");
+    const slider = document.getElementById("volumeControl");
+    const r = slider.getBoundingClientRect();
+    return {
+      popover: getComputedStyle(pop).display,
+      writingMode: getComputedStyle(slider).writingMode,
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+    };
+  });
+  await smallPage.mouse.move(5, 5);
+  await smallPage.waitForTimeout(250);
+  const compactAfter = await smallPage.evaluate(() =>
+    getComputedStyle(document.querySelector(".volume-slider-popover")).display);
+  check("compact + mouse: no touch UI", compactBefore.touch === false, String(compactBefore.touch));
+  check("compact + mouse: volume slider hidden until hover", compactBefore.popover === "none", compactBefore.popover);
+  check("compact + mouse: vertical slider on hover",
+    compactHover.popover === "flex" && compactHover.height > compactHover.width && /vertical/.test(compactHover.writingMode),
+    JSON.stringify(compactHover));
+  check("compact + mouse: slider hides when leaving", compactAfter === "none", compactAfter);
+  await smallCtx.close();
   return { ui, afterTap, fs };
 }
 

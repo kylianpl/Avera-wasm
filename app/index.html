@@ -6,6 +6,11 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>AVera Player</title>
         <style>
+            html {
+                /* Android Chrome/Brave paint a blue/grey tap highlight on
+                   tappable surfaces; the player provides its own feedback. */
+                -webkit-tap-highlight-color: transparent;
+            }
             :root {
                 color-scheme: dark;
                 --av-bg: #07080b;
@@ -237,22 +242,29 @@
                 flex-wrap: wrap;
             }
             .control-button {
-                min-width: 78px;
-                height: var(--av-btn);
-                padding: 0 18px;
-                border: 1px solid transparent;
-                border-radius: var(--av-r-pill);
-                background: var(--av-accent);
-                color: #05060a;
+                min-width: 40px;
+                width: 40px;
+                height: 34px;
+                padding: 0;
+                border: 1px solid rgba(255,255,255,.14);
+                border-radius: var(--av-r-sm);
+                background: rgba(16,18,24,.55);
+                color: rgba(255,255,255,.9);
                 font: inherit;
-                font-size: 13px;
-                font-weight: 700;
                 cursor: pointer;
-                transition: background var(--av-dur-1) var(--av-ease), transform var(--av-dur-1) var(--av-ease);
+                backdrop-filter: blur(8px);
+                transition:
+                    background var(--av-dur-1) var(--av-ease),
+                    border-color var(--av-dur-1) var(--av-ease),
+                    color var(--av-dur-1) var(--av-ease),
+                    transform var(--av-dur-1) var(--av-ease);
             }
-            .control-button:hover { background: var(--av-accent-hover); }
+            .control-button:hover {
+                background: rgba(111,140,255,.22);
+                border-color: var(--av-accent);
+                color: #fff;
+            }
             .control-button:active { transform: translateY(1px); }
-            .control-button:not(.paused) { background: var(--av-surface-2); color: var(--av-text); border-color: var(--av-border-strong); }
             .control-button:disabled { opacity: .45; cursor: not-allowed; }
             .timecode {
                 display: flex;
@@ -267,29 +279,36 @@
             .timecode .sep { color: var(--av-text-3); }
             #currentTime, #duration { font-family: var(--av-mono) !important; }
             .volume {
+                position: relative;
                 display: flex;
                 align-items: center;
                 gap: var(--av-space-2);
                 margin-left: auto;
-                min-width: 160px;
+                min-width: 0;
             }
             .volume-label { color: var(--av-text-3); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+            .volume-button { display: inline-flex; }
+            .volume-button .icon-volume-low,
+            .volume-button .icon-volume-high,
+            .volume-button .icon-volume-muted { display: none; }
+            .volume-button[data-level="low"] .icon-volume-low { display: block; }
+            .volume-button[data-level="high"] .icon-volume-high { display: block; }
+            .volume-button[data-level="muted"] .icon-volume-muted { display: block; }
+            .volume-slider-popover { display: flex; align-items: center; }
             #volumeControl { width: 110px; accent-color: var(--av-accent); }
-            /* Touch devices keep only mute/unmute; the OS owns the volume. */
-            .volume-button { display: none; }
-            .volume-button .icon-muted { display: none; }
-            .volume-button.is-muted .icon-volume { display: none; }
-            .volume-button.is-muted .icon-muted { display: block; }
-            .touch-ui #volumeControl { display: none; }
-            .touch-ui .volume .volume-icon { display: none; }
-            .touch-ui .volume-button { display: inline-flex; }
-            .touch-ui .volume { min-width: 0; margin-left: 0; }
+
+            /* Touch-only devices: no hover, no volume slider, and no sticky
+               hover highlight after a tap. */
             @media (hover: none), (pointer: coarse) {
-                #volumeControl { display: none; }
-                .volume .volume-icon { display: none; }
-                .volume-button { display: inline-flex; }
-                .volume { min-width: 0; margin-left: 0; }
+                .volume-slider-popover { display: none !important; }
+                .control-button:hover,
+                .icon-button:hover:not([aria-expanded="true"]) {
+                    background: rgba(16,18,24,.55);
+                    border-color: rgba(255,255,255,.14);
+                    color: rgba(255,255,255,.9);
+                }
             }
+            .touch-ui .volume-slider-popover { display: none !important; }
             .source-row, .tracks, .options-row {
                 display: flex;
                 align-items: center;
@@ -480,7 +499,7 @@
                 gap: 10px;
                 min-height: 38px;
             }
-            .control-row .control-button { height: 34px; min-width: 66px; padding: 0 13px; font-size: 12px; }
+            .control-row .control-button { height: 34px; min-width: 40px; width: 40px; padding: 0; }
             .control-row .timecode { color: rgba(255,255,255,.78); }
             .control-row .timecode #currentTime { color: #fff; }
             .control-row .volume { min-width: 130px; margin-left: 0; }
@@ -691,7 +710,6 @@
             .icon-button svg { width: 18px; height: 18px; fill: currentColor; display: block; }
             .icon-button .icon-exit-fullscreen, #fullscreenButton.is-fullscreen .icon-enter-fullscreen { display: none; }
             #fullscreenButton.is-fullscreen .icon-exit-fullscreen { display: block; }
-            .volume-icon { width: 17px; height: 17px; fill: rgba(255,255,255,.7); flex: none; }
             .track-group { display: flex; flex-direction: column; gap: 5px; }
             .track-group-title { color: var(--av-text-3); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
             .track-list { display: flex; flex-direction: column; gap: 4px; }
@@ -837,36 +855,74 @@
 
             @container (max-width: 760px) {
                 .transport { gap: var(--av-space-2); }
-                .volume { margin-left: 0; width: 100%; }
-                #volumeControl { flex: 1; width: auto; }
+                .volume { margin-left: 0; }
                 .tracks { grid-template-columns: 1fr; }
                 .player-toolbar { padding: var(--av-space-3); }
                 .player-footer { flex-direction: column; align-items: flex-start; }
             }
             @container (max-width: 480px) {
                 .player-topbar { margin-bottom: var(--av-space-1); }
-                .control-button { height: var(--av-btn-mobile); min-width: 64px; }
+                .control-button { height: var(--av-btn-mobile); min-width: 40px; width: 40px; }
                 .source-row label { display: none; }
                 #lagStats { display: none; }
                 .control-row {
                     display: grid;
-                    grid-template-columns: auto 1fr auto auto auto auto;
-                    grid-template-areas:
-                        "play time pip tracks settings full"
-                        "volume volume volume volume volume volume";
+                    grid-template-columns: auto auto 1fr auto auto auto auto;
+                    grid-template-areas: "play volume time pip tracks settings full";
                     gap: 6px;
                     min-height: 0;
                 }
-                .control-row > #playStopButton { grid-area: play; }
+                .control-row > #playStopButton {
+                    grid-area: play;
+                    width: 40px;
+                    height: var(--av-btn-mobile);
+                }
                 .control-row > .timecode { grid-area: time; justify-self: start; font-size: 10px; }
-                .control-row > .volume { grid-area: volume; min-width: 0; width: 100%; }
-                .control-row > #volumeControl { width: auto; flex: 1; }
+                .control-row > .volume { grid-area: volume; min-width: 0; width: auto; }
+                /* Compact screens with a real pointer: vertical slider on
+                   hover/focus, icon inline next to play. Touch-only devices
+                   keep the slider hidden by the media query above. */
+                .volume-slider-popover {
+                    position: absolute;
+                    left: 50%;
+                    bottom: calc(100% + 6px);
+                    transform: translateX(-50%);
+                    display: none;
+                    padding: 8px;
+                    border: 1px solid var(--av-border-strong);
+                    border-radius: var(--av-r-md);
+                    background: rgba(15,17,23,.97);
+                    box-shadow: 0 18px 45px rgba(0,0,0,.55);
+                    z-index: 5;
+                }
+                .volume:hover .volume-slider-popover,
+                .volume:focus-within .volume-slider-popover { display: flex; }
+                .volume-slider-popover::after {
+                    content: "";
+                    position: absolute;
+                    left: 0;
+                    right: 0;
+                    bottom: -7px;
+                    height: 7px;
+                }
+                .volume-slider-popover #volumeControl {
+                    width: 24px;
+                    height: 110px;
+                    writing-mode: vertical-lr;
+                    direction: rtl;
+                    accent-color: var(--av-accent);
+                }
                 .control-row > #pipButton { grid-area: pip; }
                 .control-row > #tracksButton { grid-area: tracks; }
                 .control-row > #settingsButton { grid-area: settings; }
                 .control-row > #fullscreenButton { grid-area: full; }
                 .control-row > .control-spacer { display: none; }
-                .control-row .icon-button { padding: 0 7px; font-size: 11px; }
+                .control-row .icon-button {
+                    width: 40px;
+                    height: var(--av-btn-mobile);
+                    padding: 0;
+                    font-size: 11px;
+                }
                 .volume-label { display: none; }
                 .overlay-popover { right: 8px; bottom: 92px; width: calc(100% - 16px); }
             }
@@ -925,12 +981,24 @@
                             </button>
                             <div class="timecode"><a id="currentTime">--:--</a><span class="sep">/</span><a id="duration">--:--</a></div>
                             <div class="volume">
-                                <button id="muteButton" class="icon-button volume-button" type="button" aria-label="Mute" title="Mute" aria-pressed="false">
-                                    <svg class="icon-volume" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
-                                    <svg class="icon-muted" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3z"/><path d="M16 9l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                                <button id="muteButton" class="icon-button volume-button" type="button" aria-label="Mute" title="Mute" aria-pressed="false" data-level="high">
+                                    <svg class="icon-volume-low" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M3 9v6h4l5 4V5L7 9H3z"/>
+                                        <path d="M15.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    </svg>
+                                    <svg class="icon-volume-high" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M3 9v6h4l5 4V5L7 9H3z"/>
+                                        <path d="M15 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                        <path d="M17.5 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    </svg>
+                                    <svg class="icon-volume-muted" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M3 9v6h4l5 4V5L7 9H3z"/>
+                                        <path d="M16 9l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                    </svg>
                                 </button>
-                                <svg class="volume-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
-                                <input type="range" id="volumeControl" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
+                                <div class="volume-slider-popover">
+                                    <input type="range" id="volumeControl" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
+                                </div>
                             </div>
                             <div class="control-spacer"></div>
                             <button id="tracksButton" class="icon-button" type="button" aria-expanded="false" aria-label="Tracks" title="Tracks">

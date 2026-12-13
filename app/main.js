@@ -72,9 +72,11 @@ function updateVolumeUi() {
   }
   const button = byId("muteButton");
   if (button) {
-    button.classList.toggle("is-muted", muted);
-    button.setAttribute("aria-pressed", String(muted));
-    const label = muted ? "Unmute" : "Mute";
+    const isMuted = muted || volumeLevel <= 0;
+    button.classList.toggle("is-muted", isMuted);
+    button.dataset.level = isMuted ? "muted" : volumeLevel <= 0.5 ? "low" : "high";
+    button.setAttribute("aria-pressed", String(isMuted));
+    const label = isMuted ? "Unmute" : "Mute";
     button.setAttribute("aria-label", label);
     button.title = label;
   }

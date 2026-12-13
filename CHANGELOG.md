@@ -4,6 +4,29 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.8] — 2026-12-13
+
+### Changed
+
+- **Play/pause button styling.** It now uses the same square, bordered,
+  translucent style as the other control icons instead of the accent
+  pill/circle. Focus/hover states match the rest of the overlay.
+- **Volume control.** The single volume icon now has three states: crossed
+  at 0 %/mute, one wave at ≤ 50 %, two waves above 50 %. On compact screens
+  the icon stays inline next to play (no second full-width volume row). On
+  devices with a fine pointer, hovering/focusing the icon reveals a vertical
+  slider above it; touch-only devices never show a slider and only toggle
+  mute. Volume/mute persistence is unchanged.
+- **Android tap highlight.** Disabled the default blue/grey
+  `-webkit-tap-highlight-color` on the player surface, which Brave/Chrome
+  Android painted when tapping the video canvas.
+
+### Tests
+
+- 159/159 unit tests, 274/274 E2E checks (+3 skipped).
+- New checks: compact + mouse vertical slider on hover, touch-only no slider,
+  volume icon levels (high/low/muted), disabled tap highlight.
+
 ## [0.2.7] — 2026-12-13
 
 ### Added
@@ -328,6 +351,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.8]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.8
 [0.2.7]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.7
 [0.2.6]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.6
 [0.2.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.5
