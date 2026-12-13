@@ -22,6 +22,10 @@ and played through WebAudio. Inspired by the WebCodecs spec's audio/video sample
 - **ASS/SSA** via libass/WASM (embedded Matroska fonts, colours, positioning,
   vector drawing), rendered once per displayed video frame (~60 fps) like mpv
 - **Bitmap subtitles** PGS and VobSub via FFmpeg/WASM
+- **OS integration**: Media Session metadata/controls (media keys, lock
+  screens, notifications) and Screen Wake Lock during playback
+- **Mobile touch UI**: tap-to-show controls (no accidental pause), mute
+  instead of the OS volume slider, landscape fullscreen orientation lock
 - **Overlay controls** with 5 s auto-hide + cursor hiding, a pinned
   Stats-for-nerds HUD with live A/V-drift, memory, queue and download
   graphs, an A/V sync calibration slider, and **Document Picture-in-Picture**

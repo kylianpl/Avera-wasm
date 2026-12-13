@@ -458,7 +458,7 @@ async function scenarioUi(browser, name) {
   page.on("console", (m) => {
     if (m.type() !== "error") return;
     // The deliberate CORS probe below is expected to fail in the browser.
-    if (/Cross-Origin Request Blocked|CORS request did not succeed|ERR_CONNECTION_REFUSED/i.test(m.text())) return;
+    if (/Cross-Origin Request Blocked|CORS request did not succeed|CORS policy|ERR_CONNECTION_REFUSED|net::ERR_FAILED/i.test(m.text())) return;
     // Optional storyboard sidecars are probed for every source; 404 is normal.
 
     errors.push(m.text());
@@ -482,6 +482,14 @@ async function scenarioUi(browser, name) {
   check("UI: tracks in the overlay", initial.tracksInside === true, "");
   check("UI: stats for nerds in the menu", initial.statsButton === true, "");
 
+  const os = await page.evaluate(() => window.__averaDebug.osIntegration());
+  if (os.mediaSession) {
+    check("UI: Media Session metadata", !!os.metadata?.title && os.metadata.artwork > 0,
+      `${os.metadata?.title ?? "—"} / artwork ${os.metadata?.artwork ?? 0}`);
+  } else {
+    skip("UI: Media Session metadata", "Media Session unsupported");
+  }
+
   const stageBox = await page.locator("#playerStage").boundingBox();
   const centerX = stageBox.x + stageBox.width / 2;
   const centerY = stageBox.y + stageBox.height / 2;
@@ -490,6 +498,11 @@ async function scenarioUi(browser, name) {
   const playingAfterClick = await page.evaluate(() =>
     document.querySelector(".player-shell").classList.contains("is-playing"));
   check("UI: single click play/pause", playingAfterClick === true, String(playingAfterClick));
+  if (os.mediaSession) {
+    const osPlaying = await page.evaluate(() => window.__averaDebug.osIntegration());
+    check("UI: Media Session playback state", osPlaying.playbackState === "playing",
+      String(osPlaying.playbackState));
+  }
 
   await page.mouse.move(centerX, centerY);
   await page.waitForTimeout(200);
@@ -1000,6 +1013,145 @@ async function scenarioTroubleshoot(browser, name) {
   return { last: v };
 }
 
+async function scenarioMobile(browser, name) {
+  console.log(`\n== [${name}] Mobile touch UI / OS integration`);
+  const ctx = await browser.newContext({
+    viewport: { width: 448, height: 998 },
+    deviceScaleFactor: 2.25,
+    isMobile: true,
+    hasTouch: true,
+    userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await page.addInitScript(INIT);
+  await page.addInitScript(() => {
+    window.__orientationLocks = [];
+    try {
+      const so = screen.orientation;
+      if (so && so.lock) {
+        const orig = so.lock.bind(so);
+        so.lock = (o) => {
+          window.__orientationLocks.push(o);
+          return orig(o).catch(() => {});
+        };
+      }
+    } catch {}
+  });
+  await openPlayer(page, MEDIA("beta-60s.mkv"), "&capture=1");
+  const ui = await page.evaluate(() => ({
+    touch: document.documentElement.classList.contains("touch-ui"),
+    volume: getComputedStyle(document.getElementById("volumeControl")).display,
+    mute: getComputedStyle(document.getElementById("muteButton")).display,
+    os: window.__averaDebug.osIntegration(),
+  }));
+  check("mobile: touch UI active", ui.touch === true, String(ui.touch));
+  check("mobile: volume slider hidden", ui.volume === "none", ui.volume);
+  check("mobile: mute button visible", ui.mute !== "none", ui.mute);
+  const fit = await page.evaluate(() => {
+    const s = document.getElementById("playerStage").getBoundingClientRect();
+    const c = document.querySelector(".overlay-controls").getBoundingClientRect();
+    return {
+      left: c.left >= s.left - 1,
+      right: c.right <= s.right + 1,
+      top: c.top >= s.top - 1,
+      bottom: c.bottom <= s.bottom + 1,
+    };
+  });
+  check("mobile: controls fit the stage", fit.left && fit.right && fit.top && fit.bottom,
+    JSON.stringify(fit));
+  if (ui.os.mediaSession) {
+    check("mobile: Media Session metadata", !!ui.os.metadata?.title && ui.os.metadata.artwork > 0,
+      `${ui.os.metadata?.title ?? "—"} / artwork ${ui.os.metadata?.artwork ?? 0}`);
+  } else {
+    skip("mobile: Media Session metadata", "Media Session unsupported");
+  }
+
+  await page.tap("#playStopButton");
+  await page.waitForFunction(() => document.querySelector(".player-shell").classList.contains("is-playing"),
+    null, { timeout: 10000 });
+  await page.waitForTimeout(600);
+  const beforeTap = await page.evaluate(() => ({
+    playing: document.querySelector(".player-shell").classList.contains("is-playing"),
+    controls: document.querySelector(".player-shell").classList.contains("controls-visible"),
+    os: window.__averaDebug.osIntegration(),
+  }));
+  if (beforeTap.os.wakeLockSupported) {
+    check("mobile: wake lock acquired while playing", beforeTap.os.wakeLockActive === true,
+      String(beforeTap.os.wakeLockActive));
+  } else {
+    skip("mobile: wake lock acquired while playing", "Wake Lock unsupported");
+  }
+  if (beforeTap.os.mediaSession) {
+    check("mobile: Media Session playing", beforeTap.os.playbackState === "playing",
+      String(beforeTap.os.playbackState));
+  }
+
+  const box = await page.locator("#playerStage").boundingBox();
+  await page.touchscreen.tap(box.x + box.width * 0.2, box.y + box.height * 0.3);
+  await page.waitForTimeout(450);
+  const afterTap = await page.evaluate(() => ({
+    playing: document.querySelector(".player-shell").classList.contains("is-playing"),
+    controls: document.querySelector(".player-shell").classList.contains("controls-visible"),
+  }));
+  check("mobile: tap reveals controls without pausing", afterTap.playing && afterTap.controls,
+    `playing=${afterTap.playing} controls=${afterTap.controls}`);
+
+  const barBox = await page.locator("#progressBar").boundingBox();
+  await page.touchscreen.tap(barBox.x + barBox.width * 0.5, barBox.y + barBox.height / 2);
+  await page.waitForTimeout(400);
+  const seek = await page.evaluate(() => ({
+    playing: document.querySelector(".player-shell").classList.contains("is-playing"),
+    now: Number(document.getElementById("progressBar").getAttribute("aria-valuenow")),
+  }));
+  check("mobile: timeline tap seeks without pausing",
+    seek.playing && seek.now > 20 && seek.now < 40, JSON.stringify(seek));
+
+  await page.tap("#muteButton");
+  await page.waitForTimeout(150);
+  const muted = await page.evaluate(() => ({
+    pressed: document.getElementById("muteButton").getAttribute("aria-pressed"),
+    saved: localStorage.getItem("avera.muted"),
+    cls: document.getElementById("muteButton").className,
+  }));
+  check("mobile: mute button + persisted state", muted.pressed === "true" && muted.saved === "1" && /is-muted/.test(muted.cls),
+    `${muted.pressed}/${muted.saved}/${muted.cls}`);
+  await page.tap("#muteButton");
+  const unmuted = await page.evaluate(() => ({
+    pressed: document.getElementById("muteButton").getAttribute("aria-pressed"),
+    saved: localStorage.getItem("avera.muted"),
+  }));
+  check("mobile: unmute restores state", unmuted.pressed === "false" && unmuted.saved === "0",
+    `${unmuted.pressed}/${unmuted.saved}`);
+
+  await page.tap("#fullscreenButton").catch(() => {});
+  await page.waitForTimeout(700);
+  const fs = await page.evaluate(() => ({
+    fullscreen: !!document.fullscreenElement,
+    locks: window.__orientationLocks ?? [],
+  }));
+  if (fs.fullscreen) {
+    check("mobile: landscape orientation lock requested", fs.locks.includes("landscape"),
+      JSON.stringify(fs.locks));
+    await page.evaluate(() => document.exitFullscreen?.()).catch(() => {});
+  } else {
+    skip("mobile: landscape orientation lock requested", "Fullscreen unavailable in this browser");
+  }
+
+  await page.tap("#playStopButton");
+  await page.waitForTimeout(300);
+  const paused = await page.evaluate(() => window.__averaDebug.osIntegration());
+  if (paused.wakeLockSupported) {
+    check("mobile: wake lock released on pause", paused.wakeLockActive === false,
+      String(paused.wakeLockActive));
+  }
+  check("mobile: no console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+  return { ui, afterTap, fs };
+}
+
 async function scenarioPlayback(browser, name) {
   console.log(`\n== [${name}] playback + seek + rate (beta-60s.mkv)`);
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
@@ -1363,6 +1515,7 @@ for (const name of BROWSERS) {
     if (SCENARIO === "all" || SCENARIO === "troubleshoot") entry.troubleshoot = await scenarioTroubleshoot(browser, name);
     if (SCENARIO === "all" || SCENARIO === "nosab") entry.nosab = await scenarioNoSab(browser, name);
     if (SCENARIO === "all" || SCENARIO === "ui") entry.ui = await scenarioUi(browser, name);
+    if (name === "chromium" && (SCENARIO === "all" || SCENARIO === "mobile")) entry.mobile = await scenarioMobile(browser, name);
     if (SCENARIO === "all" || SCENARIO === "playback") entry.playback = await scenarioPlayback(browser, name);
     if (SCENARIO === "all" || SCENARIO === "hdr") entry.hdr = await scenarioHdr(browser, name);
     if (SCENARIO === "all" || SCENARIO === "subs") entry.subs = await scenarioSubs(browser, name);

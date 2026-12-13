@@ -4,12 +4,30 @@ import { formatPlaybackText, summarizeHistory } from "./playback-report-core.mjs
 
 const BENCH_MODE = new URLSearchParams(location.search).get("bench") === "1";
 
+// Touch UI: phones/tablets get tap-to-show controls, mute instead of the OS
+// volume slider, and landscape fullscreen when the video is horizontal.
+const TOUCH_MEDIA = window.matchMedia?.("(hover: none), (pointer: coarse)");
+let touchUi = !!TOUCH_MEDIA?.matches;
+function refreshTouchUi() {
+  touchUi = !!TOUCH_MEDIA?.matches;
+  document.documentElement.classList.toggle("touch-ui", touchUi);
+}
+refreshTouchUi();
+TOUCH_MEDIA?.addEventListener?.("change", refreshTouchUi);
+
 var gainNode;
 var readerNode;
 var audioContext;
 var audioWorkletScript;
 var totalTime = 0;
 var lastOffsetMediaTime = 0;
+var currentSourceLabel = "";
+var volumeLevel = 1;
+var lastNonZeroVolume = 1;
+var muted = false;
+let wakeLockSentinel = null;
+let wakeLockPending = null;
+let wakeLockWarned = false;
 var audioStreamActivated = false;
 var HAS_SAB = typeof SharedArrayBuffer !== "undefined";
 var audioGenerationBuffer = HAS_SAB ? new SharedArrayBuffer(4) : null;
@@ -34,6 +52,71 @@ function activeElement() {
 }
 
 byId("playStopButton").disabled = true;
+
+// Volume + mute state. On touch devices the slider is hidden (the OS owns
+// the volume) and only the mute button is shown; the slider remains on
+// desktop/keyboard. Both values persist across reloads.
+function clampVolume(v) {
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+}
+function saveVolumePrefs() {
+  try {
+    localStorage.setItem("avera.volume", String(volumeLevel));
+    localStorage.setItem("avera.muted", muted ? "1" : "0");
+  } catch {}
+}
+function updateVolumeUi() {
+  const input = byId("volumeControl");
+  if (input && input.value !== String(volumeLevel)) {
+    input.value = String(volumeLevel);
+  }
+  const button = byId("muteButton");
+  if (button) {
+    button.classList.toggle("is-muted", muted);
+    button.setAttribute("aria-pressed", String(muted));
+    const label = muted ? "Unmute" : "Mute";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+}
+function applyVolumeToGain() {
+  updateVolumeUi();
+  if (!gainNode || !audioContext) return;
+  const target = muted ? 0 : volumeLevel;
+  try {
+    gainNode.gain.setValueAtTime(target, audioContext.currentTime);
+  } catch {
+    try { gainNode.gain.value = target; } catch {}
+  }
+}
+function setVolumeLevel(value, persist = true) {
+  volumeLevel = clampVolume(Number(value));
+  if (volumeLevel > 0) {
+    lastNonZeroVolume = volumeLevel;
+    muted = false;
+  } else {
+    muted = true;
+  }
+  applyVolumeToGain();
+  if (persist) saveVolumePrefs();
+}
+function toggleMute() {
+  muted = !muted;
+  if (!muted && volumeLevel === 0) volumeLevel = lastNonZeroVolume || 1;
+  applyVolumeToGain();
+  saveVolumePrefs();
+}
+function loadVolumePrefs() {
+  try {
+    const savedVolume = parseFloat(localStorage.getItem("avera.volume"));
+    if (Number.isFinite(savedVolume)) {
+      volumeLevel = clampVolume(savedVolume);
+      if (volumeLevel > 0) lastNonZeroVolume = volumeLevel;
+    }
+    muted = localStorage.getItem("avera.muted") === "1";
+  } catch {}
+  updateVolumeUi();
+}
 
 function URLFromFiles(files) {
   // merge multiple files into one blob URL
@@ -155,10 +238,7 @@ async function initializeAudio(channelCount, sampleRate, sharedArrayBuffer) {
     console.log(`[audio] new gainNode`);
     gainNode = audioContext.createGain();
   }
-  gainNode.gain.setValueAtTime(
-    byId("volumeControl").value,
-    audioContext.currentTime,
-  );
+  applyVolumeToGain();
   readerNode.port.onmessage = (e) => {
     if (e.data.type === "partialReads") {
       console.warn(`[audio] Partial reads: ${e.data.count} (read ${e.data.read}/${e.data.expected})`);
@@ -418,6 +498,22 @@ document.addEventListener("DOMContentLoaded", async function () {
       let abs = null;
       try { abs = src ? new URL(src, location.href).href : null; } catch {}
       return { src, url: abs };
+    },
+    osIntegration() {
+      const md = navigator.mediaSession?.metadata;
+      return {
+        mediaSession: "mediaSession" in navigator,
+        metadata: md ? {
+          title: md.title ?? null,
+          artist: md.artist ?? null,
+          album: md.album ?? null,
+          artwork: md.artwork?.length ?? 0,
+        } : null,
+        playbackState: navigator.mediaSession?.playbackState ?? null,
+        wakeLockSupported: "wakeLock" in navigator,
+        wakeLockActive: !!wakeLockSentinel,
+        touchUi,
+      };
     },
   };
   console.info(
@@ -826,6 +922,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
     previewTimeline(target, ratio);
     timelineBar?.setAttribute("aria-valuemax", totalTime.toFixed(1));
+    updateMediaSessionPosition(target);
   }
   function ratioAt(event) {
     const rect = timelineBar.getBoundingClientRect();
@@ -952,6 +1049,9 @@ document.addEventListener("DOMContentLoaded", async function () {
     videoSelect.value = value;
     videoSelect.dispatchEvent(new Event("change", { bubbles: true }));
     setSourceMeta(label || value);
+    currentSourceLabel = label || value || "";
+    lastContainerMetadata = null;
+    updateMediaSessionMetadata();
   }
   function useFile(file) {
     if (!file) return;
@@ -1028,6 +1128,9 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
     if (sourceWarning) sourceWarning.hidden = true;
     setSourceMeta("");
+    currentSourceLabel = "";
+    lastContainerMetadata = null;
+    updateMediaSessionMetadata();
     const first = videoSelect.options[0];
     if (first) {
       videoSelect.value = first.value;
@@ -1102,6 +1205,10 @@ document.addEventListener("DOMContentLoaded", async function () {
     byId("centerPlayButton")?.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
     playerShell?.classList.toggle("is-playing", isPlaying);
     playerStage?.classList.toggle("is-playing", isPlaying);
+    updateMediaSessionPlaybackState();
+    updateMediaSessionPosition();
+    if (isPlaying) void acquireWakeLock();
+    else void releaseWakeLock();
     showOverlay();
   }
 
@@ -1150,6 +1257,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (savedPos && subtitlePosition) subtitlePosition.value = savedPos;
     if (savedOffset != null && avOffset) avOffset.value = savedOffset;
   } catch {}
+  loadVolumePrefs();
   applySubtitlePrefs();
   applyAvOffset();
   avOffset?.addEventListener("input", () => {
@@ -2071,9 +2179,18 @@ document.addEventListener("DOMContentLoaded", async function () {
       if (!controlsShouldStay()) setControlsVisible(false);
     }, 500);
   }
+  let lastPointerType = "mouse";
   playerStage?.addEventListener("pointermove", showOverlay);
-  playerStage?.addEventListener("pointerdown", showOverlay);
-  playerStage?.addEventListener("pointerleave", hideOverlaySoon);
+  playerStage?.addEventListener("pointerdown", (event) => {
+    lastPointerType = event.pointerType || "mouse";
+    showOverlay();
+  });
+  playerStage?.addEventListener("pointerleave", (event) => {
+    // A touch tap also emits pointerleave on some mobile browsers; it must
+    // not hide the controls after 500 ms. Keep the normal 5 s idle timer.
+    if (event.pointerType === "touch" || event.pointerType === "pen") return;
+    hideOverlaySoon();
+  });
   document.addEventListener("keydown", showOverlay);
   centerPlayButton?.addEventListener("click", () => playStopButton.click());
   tracksButton?.addEventListener("click", (e) => {
@@ -2089,6 +2206,31 @@ document.addEventListener("DOMContentLoaded", async function () {
     e.stopPropagation();
     toggleStats();
   });
+  function currentVideoIsLandscape() {
+    const streams = availableStreams?.video ?? lastInitStreams?.video ?? [];
+    const selected = streams.find((s) => s.selected) ?? streams[0];
+    const canvas = byId("videoCanvas");
+    const w = Number(selected?.width) || Number(canvas?.width) || 0;
+    const h = Number(selected?.height) || Number(canvas?.height) || 0;
+    return w > 0 && h > 0 && w > h;
+  }
+  async function syncFullscreenOrientation() {
+    if (!document.fullscreenElement) {
+      try { screen.orientation?.unlock?.(); } catch {}
+      return;
+    }
+    if (!touchUi || !currentVideoIsLandscape()) {
+      try { screen.orientation?.unlock?.(); } catch {}
+      return;
+    }
+    try {
+      await screen.orientation?.lock?.("landscape");
+    } catch (e) {
+      // Safari/iOS and some embedded browsers do not support orientation
+      // locking; fullscreen still works in the current orientation.
+      console.debug("[ui] orientation lock unavailable:", e?.message ?? e);
+    }
+  }
   async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -2102,6 +2244,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (!fullscreenButton) return;
     fullscreenButton.classList.toggle("is-fullscreen", !!document.fullscreenElement);
     fullscreenButton.setAttribute("aria-label", document.fullscreenElement ? "Exit fullscreen" : "Enter fullscreen");
+    void syncFullscreenOrientation();
   });
   // --- Document Picture-in-Picture ----------------------------------------
   // The stage (video canvas + subtitle canvas + controls + panels) is moved
@@ -2325,6 +2468,9 @@ document.addEventListener("DOMContentLoaded", async function () {
   playerStage?.addEventListener("click", (e) => {
     if (isPlayerChrome(e.target)) return;
     if (query(".overlay-popover.open")) return;
+    // Touch/pen: a tap only reveals the controls. Play/pause stays on the
+    // explicit button so a tap on the video never surprises the user.
+    if (lastPointerType === "touch" || lastPointerType === "pen") return;
     if (videoClickTimer) {
       clearTimeout(videoClickTimer);
       videoClickTimer = null;
@@ -2338,6 +2484,8 @@ document.addEventListener("DOMContentLoaded", async function () {
   playerStage?.addEventListener("dblclick", (e) => {
     if (isPlayerChrome(e.target)) return;
     if (query(".overlay-popover.open")) return;
+    // Double-tap is reserved for now (no seek/fullscreen surprise).
+    if (lastPointerType === "touch" || lastPointerType === "pen") return;
     clearTimeout(videoClickTimer);
     videoClickTimer = null;
     toggleFullscreen();
@@ -2862,6 +3010,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       lastChapters = e.data.chapters ?? [];
       resetPlaybackReport();
       totalTime = e.data.duration;
+      updateMediaSessionMetadata();
+      updateMediaSessionPosition();
       byId("progressBar")?.setAttribute("aria-valuemax", totalTime.toFixed(1));
       chapters = e.data.chapters ?? [];
       mediaClockStartSeconds = 0;
@@ -2961,6 +3111,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       updateSubtitleOverlay(getMediaTime());
       renderAllTracks();
       renderChapters();
+      void syncFullscreenOrientation();
     } else if (e.data.type === "subtitleMode") {
       setAdvancedSubtitle(e.data.mode, e.data);
       updateSubtitleOverlay(getMediaTime());
@@ -3103,10 +3254,14 @@ document.addEventListener("DOMContentLoaded", async function () {
   document
     .getElementById("volumeControl")
     .addEventListener("input", (event) => {
-      const volume = parseFloat(event.target.value);
-      if (gainNode) {
-        gainNode.gain.setValueAtTime(volume, audioContext.currentTime);
-      }
+      setVolumeLevel(parseFloat(event.target.value));
+    });
+  document
+    .getElementById("muteButton")
+    ?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleMute();
+      showOverlay();
     });
 
   function subtitleClock() {
@@ -3135,6 +3290,147 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
     return mediaTimeSecs;
   }
+
+  // --- Media Session + Screen Wake Lock -----------------------------------
+  // Media Session exposes the player to OS media keys, lock screens,
+  // notifications and hardware buttons. Everything is feature-detected and
+  // never changes playback timing.
+  function sourceTitleFromUrl(url) {
+    try {
+      const u = new URL(url, location.href);
+      const base = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "");
+      return base.replace(/\.[a-z0-9]{2,5}$/i, "") || "";
+    } catch {
+      return "";
+    }
+  }
+  function updateMediaSessionMetadata() {
+    if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
+    const meta = lastContainerMetadata && typeof lastContainerMetadata === "object"
+      ? lastContainerMetadata : {};
+    const title = String(
+      meta.title || currentSourceLabel || sourceTitleFromUrl(lastMediaInfo?.url) || "AVera Player",
+    );
+    const artist = String(meta.artist || "AVera Player");
+    const album = String(meta.album || "AVera Player");
+    const artwork = [{
+      src: new URL("./media-session-artwork.png", location.href).href,
+      sizes: "512x512",
+      type: "image/png",
+    }];
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork });
+    } catch (e) {
+      console.debug("[media-session] metadata unavailable:", e?.message ?? e);
+    }
+  }
+  function updateMediaSessionPlaybackState() {
+    if (!navigator.mediaSession) return;
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+    } catch {}
+  }
+  function updateMediaSessionPosition(positionOverride = null) {
+    if (!navigator.mediaSession?.setPositionState) return;
+    const duration = Number(totalTime);
+    if (!(duration > 0) || !Number.isFinite(duration)) return;
+    let position = positionOverride == null ? Number(getMediaTime()) : Number(positionOverride);
+    if (!Number.isFinite(position)) return;
+    position = Math.min(duration, Math.max(0, position));
+    try {
+      navigator.mediaSession.setPositionState({ duration, playbackRate: 1, position });
+    } catch {}
+  }
+  function seekByMediaSession(deltaSeconds) {
+    if (!(totalTime > 0)) return;
+    const target = Math.min(totalTime, Math.max(0, getMediaTime() + deltaSeconds));
+    seekTimeline(target, target / totalTime);
+    updateMediaSessionPosition(target);
+  }
+  function setupMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    const handlers = {
+      play: () => {
+        if (!isPlaying && !playStopButton.disabled) void toggleVideo();
+      },
+      pause: () => {
+        if (isPlaying) void toggleVideo();
+      },
+      stop: () => {
+        if (isPlaying) void toggleVideo();
+      },
+      seekbackward: (details) => {
+        seekByMediaSession(-(Number(details?.seekOffset) || 10));
+      },
+      seekforward: (details) => {
+        seekByMediaSession(Number(details?.seekOffset) || 10);
+      },
+    };
+    // seekto is absolute, not relative.
+    handlers.seekto = (details) => {
+      if (!Number.isFinite(details?.seekTime) || !(totalTime > 0)) return;
+      const target = Math.min(totalTime, Math.max(0, details.seekTime));
+      seekTimeline(target, target / totalTime);
+      updateMediaSessionPosition(target);
+    };
+    for (const [action, handler] of Object.entries(handlers)) {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler);
+      } catch {}
+    }
+    updateMediaSessionMetadata();
+    updateMediaSessionPlaybackState();
+    updateMediaSessionPosition();
+    setInterval(() => {
+      if (isPlaying) updateMediaSessionPosition();
+    }, 1000);
+  }
+
+  async function acquireWakeLock() {
+    if (!("wakeLock" in navigator) || !isPlaying || document.visibilityState !== "visible") return;
+    if (wakeLockSentinel) return;
+    if (wakeLockPending) return wakeLockPending;
+    wakeLockPending = (async () => {
+      try {
+        const sentinel = await navigator.wakeLock.request("screen");
+        if (!isPlaying) {
+          try { await sentinel.release(); } catch {}
+          return;
+        }
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener?.("release", () => {
+          if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+        });
+      } catch (e) {
+        if (!wakeLockWarned) {
+          wakeLockWarned = true;
+          console.info("[wake-lock] unavailable:", e?.message ?? e);
+        }
+      } finally {
+        wakeLockPending = null;
+      }
+    })();
+    return wakeLockPending;
+  }
+  async function releaseWakeLock() {
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    if (!sentinel) return;
+    try { await sentinel.release(); } catch {}
+  }
+  function setupWakeLock() {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        if (isPlaying) void acquireWakeLock();
+      } else {
+        void releaseWakeLock();
+      }
+    });
+    window.addEventListener("pagehide", () => { void releaseWakeLock(); });
+  }
+
+  setupMediaSession();
+  setupWakeLock();
 
   let mediaTimeUpdateInterval = null;
   let uiRafId = null;

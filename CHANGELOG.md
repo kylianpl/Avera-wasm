@@ -4,6 +4,34 @@ All notable changes to AVera Player. This project follows semantic
 versioning once it reaches 1.0; while it is 0.x, minor releases may contain
 breaking changes.
 
+## [0.2.7] — 2026-12-13
+
+### Added
+
+- **Media Session API.** The player now publishes title/artist/album and
+  artwork to the OS, handles play/pause/stop/seekbackward/seekforward/seekto
+  from media keys, lock screens, notifications and headsets, and updates
+  `playbackState`/position state. Feature-detected; no-op where unsupported.
+- **Screen Wake Lock.** A screen wake lock is held while playback is active,
+  released on pause/stop/page hide, and re-acquired on `visibilitychange`
+  when playback is still active. Unsupported or denied requests are ignored.
+- **Mobile touch UI (#46).** A tap on the video now only reveals the overlay;
+  play/pause stays on the explicit button. Double-tap is reserved. Touches on
+  the controls, timeline, menus and notices never toggle playback. On touch
+  devices the volume slider is hidden and replaced by a persistent mute
+  button (OS volume); desktop/keyboard keeps the slider. Entering fullscreen
+  on a touch device with a landscape video requests a landscape orientation
+  lock and releases it on exit, with a clean fallback when unsupported.
+
+### Tests
+
+- 159/159 unit tests, 265/265 E2E checks (+3 skipped).
+- Mobile Chromium emulation (448×998, DPR 2.25, touch): volume slider hidden,
+  mute visible/persisted, tap/timeline seek without pausing, landscape lock
+  requested in fullscreen, wake lock acquired/released.
+- Desktop Chromium + Firefox: Media Session metadata/playback state, overlay,
+  volume wheel, PiP and existing playback paths unchanged.
+
 ## [0.2.6] — 2026-12-13
 
 ### Fixed
@@ -300,6 +328,7 @@ browsers, mobile and touch devices are untested (that is the point of the
   are skipped in CI.
 - **Mobile/touch** layouts and non-desktop browsers have not been validated.
 
+[0.2.7]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.7
 [0.2.6]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.6
 [0.2.5]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.5
 [0.2.4]: https://git.kytech.fr/Kylian/avera-wasm/releases/tag/v0.2.4
